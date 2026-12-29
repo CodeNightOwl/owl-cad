@@ -12,6 +12,7 @@ import StlViewer from '../components/StlViewer.vue'
 import ChatPanel from '../components/ChatPanel.vue'
 import VersionPanel from '../components/VersionPanel.vue'
 import SvgModal from '../components/SvgModal.vue'
+import SectionViewModal from '../components/SectionViewModal.vue'
 import CodeModal from '../components/CodeModal.vue'
 import ParamPanel from '../components/ParamPanel.vue'
 import FeatureTreePanel from '../components/FeatureTreePanel.vue'
@@ -59,6 +60,8 @@ const viewerRef = ref<InstanceType<typeof StlViewer> | null>(null)
 const treeRef = ref<InstanceType<typeof FeatureTreePanel> | null>(null)
 // 3D 视区当前拾取的面/边元素（用于 ChatPanel 上下文与拾取驱动编辑）
 const viewerPick = ref<PickInfo | null>(null)
+// 3D 视区剖切状态（由 StlViewer 的 section 事件同步，用于剖面图弹窗默认位置与 3D/2D 联动）
+const viewerSection = ref<{ enabled: boolean; axis: 'x' | 'y' | 'z'; pos: number; flip: boolean } | null>(null)
 function onTreeSelect(p: TreePick | null) {
   treeSel.value = p
   // 特征树高亮与 3D 元素点选高亮互斥：选中特征树节点时先清掉面/边点选高亮
@@ -185,7 +188,7 @@ const previewingId = ref<number | null>(null)
 const restoring = ref(false)
 
 // 弹窗
-const modal = ref<'' | 'drawing' | 'flat' | 'code'>('')
+const modal = ref<'' | 'drawing' | 'section' | 'flat' | 'code'>('')
 const dlKey = ref('')
 
 // v1.1：分享 / 版本对比 / 更多导出 / 另存模板 / 参数重建
@@ -696,6 +699,12 @@ onMounted(initialLoad)
           <button class="btn btn-sm btn-dxf" :disabled="!curVersion?.drawing_dxf_url || dlKey === 'dxf'" title="导出 2D 工程图 DXF（AutoCAD / 中望 / 浩辰 / SolidWorks 可直接打开并另存为 DWG）" @click="downloadDrawingDxf">
             <Icon :name="dlKey === 'dxf' ? 'refresh' : 'download'" :size="15" :class="{ spin: dlKey === 'dxf' }" /><span>DXF (CAD)</span>
           </button>
+          <button class="btn btn-sm" :disabled="!curVersion?.files?.stl" title="剖面图：沿 X/Y/Z 平面（或 3D 剖切当前位置）精确剖切模型，生成带 45° 剖面线、尺寸与标题栏的 2D 剖面图，可下载 SVG / DXF / PDF" @click="modal = 'section'">
+            <Icon name="layers" :size="15" /><span>剖面图</span>
+          </button>
+          <button class="btn btn-sm" title="UG 制图式 3D→2D 高级工程图：四视图 / 剖视图 / 局部放大 / 孔表 / 形位公差 / 明细栏 BOM，多页 SVG / DXF / PDF" @click="openStudio('drawingadv')">
+            <Icon name="doc" :size="15" /><span>高级工程图</span>
+          </button>
           <button class="btn btn-sm" :disabled="!hasFlat" title="查看/下载钣金展开图" @click="modal = 'flat'">
             <Icon name="layers" :size="15" /><span>展开图</span>
           </button>
@@ -736,7 +745,7 @@ onMounted(initialLoad)
       <div class="ws-body">
         <section class="stage" :class="{ 'm-hide': mPane !== 'model' }">
           <div class="viewer-card card">
-            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" :appearance="appearance" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" />
+            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" :appearance="appearance" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" @section="viewerSection = $event" />
             <!-- 浮动模型树（UG / Pro/E 风格，停靠 3D 视区左侧） -->
             <div v-if="!previewMode" class="tree-dock" :class="{ collapsed: treeCollapsed }">
               <div v-show="!treeCollapsed" class="tree-dock-panel">
@@ -937,6 +946,16 @@ onMounted(initialLoad)
         :subtitle="proj.name"
         :url="curVersion.drawing_url"
         :downloads="drawingDownloads"
+        @close="modal = ''"
+      />
+
+      <!-- 剖面图（3D 剖切 → 2D 剖面图，与 3D 视区「剖切」联动） -->
+      <SectionViewModal
+        v-if="modal === 'section' && curVersion"
+        :pid="proj.id"
+        :version="curVersion.version"
+        :name="proj.name"
+        :initial="viewerSection && viewerSection.enabled ? { axis: viewerSection.axis, pos: viewerSection.pos } : null"
         @close="modal = ''"
       />
 

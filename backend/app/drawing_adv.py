@@ -117,79 +117,318 @@ def make_view(edges3: np.ndarray, tris: np.ndarray, name: str) -> dict:
 
 # ═══════════════════════ 剖视图 ═══════════════════════
 
-def section_cut(tris: np.ndarray, axis: str = "x", frac: float = 0.5, max_cells: int = 52) -> dict:
-    """平面剖切：返回平面内的剖面轮廓段与 45° 剖面线，以及包围盒（平面坐标）。"""
-    from . import assembly
+PLANE_LABELS = {"x": "YZ 平面", "y": "XZ 平面", "z": "XY 平面"}
 
+
+def _plane_frame(axis: str = "x", normal=None):
+    """剖切平面坐标系：返回 (法向 n, 平面内基 u/v, 轴名, o1, o2)。
+    轴向 x/y/z 时 u/v 分别沿另外两坐标轴（x → YZ，y → XZ，z → XY）。"""
+    if normal is not None:
+        n = _unit(normal)
+        if float(np.dot(n, n)) < 1e-12:
+            raise ValueError("剖切法向量不能为零向量")
+        ref = np.array([0.0, 0.0, 1.0]) if abs(float(n[2])) < 0.9 else np.array([1.0, 0.0, 0.0])
+        u = _unit(np.cross(ref, n))
+        v = _unit(np.cross(n, u))
+        return n, u, v, "n", None, None
+    ax = str(axis or "x").lower()
+    if ax not in ("x", "y", "z"):
+        raise ValueError("剖切方向须为 X / Y / Z（或提供法向量）")
+    k = {"x": 0, "y": 1, "z": 2}[ax]
+    n = np.zeros(3)
+    n[k] = 1.0
+    o1, o2 = [i for i in range(3) if i != k]
+    u = np.zeros(3)
+    u[o1] = 1.0
+    v = np.zeros(3)
+    v[o2] = 1.0
+    return n, u, v, ax, o1, o2
+
+
+def _loop_area(pts) -> float:
+    """二维多边形有向面积（鞋带公式）。"""
+    a = 0.0
+    m = len(pts)
+    for i in range(m):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % m]
+        a += x1 * y2 - x2 * y1
+    return 0.5 * a
+
+
+def _pt_in_loop(pt, lp) -> bool:
+    """射线法判断二维点是否在环内。"""
+    x, y = float(pt[0]), float(pt[1])
+    inside = False
+    m = len(lp)
+    for i in range(m):
+        x1, y1 = lp[i]
+        x2, y2 = lp[(i + 1) % m]
+        if (y1 > y) != (y2 > y):
+            xc = x1 + (y - y1) / (y2 - y1) * (x2 - x1)
+            if x < xc:
+                inside = not inside
+    return inside
+
+
+def _loops_area(loops) -> float:
+    """多环轮廓毛面积：按嵌套深度奇偶加减，与环走向无关（外环+、内孔-、孔中岛+…）。"""
+    valid = [lp for lp in loops if len(lp) >= 3]
+    absa = [abs(_loop_area(lp)) for lp in valid]
+    total = 0.0
+    for i, lp in enumerate(valid):
+        depth = 0
+        for j, other in enumerate(valid):
+            if j == i or absa[j] <= absa[i] + 1e-12:
+                continue
+            if _pt_in_loop(lp[0], other):
+                depth += 1
+        total += absa[i] if depth % 2 == 0 else -absa[i]
+    return max(0.0, total)
+
+
+def _hatch_loops(loops, spacing: float = 3.0) -> list:
+    """在闭合轮廓环内生成 45° 剖面线（奇偶规则求交），输出每段两点的折线。"""
+    inv = 1.0 / math.sqrt(2.0)
+    polys = []
+    s_min, s_max = float("inf"), float("-inf")
+    for lp in loops:
+        if len(lp) < 3:
+            continue
+        q = [((x + y) * inv, (x - y) * inv) for x, y in lp]
+        polys.append(q)
+        for s, _t in q:
+            if s < s_min:
+                s_min = s
+            if s > s_max:
+                s_max = s
+    out = []
+    if not polys or not math.isfinite(s_min) or spacing <= 1e-9:
+        return out
+    sp = max(float(spacing), 1e-6)
+    s0 = math.ceil(s_min / sp) * sp
+    guard = 0
+    while s0 <= s_max + 1e-9 and guard < 6000:
+        guard += 1
+        ts = []
+        for q in polys:
+            m = len(q)
+            for i in range(m):
+                s1, t1 = q[i]
+                s2, t2 = q[(i + 1) % m]
+                if (s1 <= s0 < s2) or (s2 <= s0 < s1):
+                    ts.append(t1 + (s0 - s1) / (s2 - s1) * (t2 - t1))
+        ts.sort()
+        for i in range(0, len(ts) - 1, 2):
+            ta, tb = ts[i], ts[i + 1]
+            if tb - ta < 1e-9:
+                continue
+            out.append([((s0 + ta) * inv, (s0 - ta) * inv), ((s0 + tb) * inv, (s0 - tb) * inv)])
+        s0 += sp
+    return out
+
+
+def _stitch_loops(seg2: list, tol: float = 1e-4) -> tuple[list, list]:
+    """把 2D 剖面线段缝合成闭合环与开放折线。"""
+    if not seg2:
+        return [], []
+    q = max(float(tol), 1e-7)
+
+    def key(p):
+        return (int(round(p[0] / q)), int(round(p[1] / q)))
+
+    segs = []
+    seen = set()
+    for a, b in seg2:
+        ka, kb = key(a), key(b)
+        if ka == kb:
+            continue
+        ek = (ka, kb) if ka <= kb else (kb, ka)
+        if ek in seen:
+            continue
+        seen.add(ek)
+        segs.append((a, b, ka, kb))
+    adj: dict[tuple, list[int]] = {}
+    for i, (_a, _b, ka, kb) in enumerate(segs):
+        adj.setdefault(ka, []).append(i)
+        adj.setdefault(kb, []).append(i)
+    used = [False] * len(segs)
+
+    def extend(start_k, start_pt, i0):
+        pts = [start_pt]
+        k = start_k
+        i = i0
+        guard = 0
+        while guard < len(segs) + 5:
+            guard += 1
+            if used[i]:
+                break
+            used[i] = True
+            _a, _b, ka, kb = segs[i]
+            if ka == k:
+                k2, p2 = kb, _b
+            else:
+                k2, p2 = ka, _a
+            pts.append(p2)
+            if k2 == start_k:
+                return pts, True
+            nxt = [j for j in adj.get(k2, []) if not used[j]]
+            if not nxt:
+                return pts, False
+            i = nxt[0]
+            k = k2
+        return pts, False
+
+    loops, chains = [], []
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        _a, _b, ka, _kb = segs[i]
+        pts, closed = extend(ka, _a, i)
+        if closed:
+            if len(pts) >= 4:
+                loops.append(pts[:-1])
+        else:
+            chains.append(pts)
+    return loops, chains
+
+
+def section_cut(tris: np.ndarray, axis: str = "x", frac: float = 0.5, max_cells: int = 52,
+                pos: float | None = None, normal=None, label: str = "A") -> dict:
+    """精确平面剖切（平面-三角网格求交）：返回剖面轮廓段、闭合环、45° 剖面线与剖面面积。
+    axis 为 x/y/z 时 pos 是剖切平面的绝对坐标（mm）；normal 为自定义法向量时 pos 是沿法向
+    相对包围盒中心的偏移（mm）。pos 为空时按包围盒比例 frac 定位（落在空腔会自动就近重试）。"""
     if len(tris) == 0:
-        return {"ok": False, "segments": [], "hatch": [], "bounds": [0, 0, 0, 0], "reason": "空网格"}
-    k = {"x": 0, "y": 1, "z": 2}.get(str(axis).lower(), 0)
+        return {"ok": False, "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0], "reason": "空网格"}
+    try:
+        n, u, v, ax, o1, o2 = _plane_frame(axis, normal)
+    except ValueError as e:
+        return {"ok": False, "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0], "reason": str(e)}
     allp = tris.reshape(-1, 3)
     bmin, bmax = allp.min(axis=0), allp.max(axis=0)
-    pos = float(bmin[k] + (bmax[k] - bmin[k]) * min(0.98, max(0.02, float(frac))))
-    o1, o2 = [i for i in range(3) if i != k]
-    e1, e2 = float(bmax[o1] - bmin[o1]), float(bmax[o2] - bmin[o2])
-    if e1 <= 1e-6 or e2 <= 1e-6:
-        return {"ok": False, "segments": [], "hatch": [], "bounds": [0, 0, 0, 0], "reason": "该方向尺寸为零，无法剖切"}
-    budget = 28_000_000.0
-    res = int(max(16, min(max_cells, math.sqrt(budget / max(1, len(tris))))))
-    if e1 >= e2:
-        nu = res
-        nv = max(8, int(round(res * e2 / e1)))
+    center = (bmin + bmax) / 2.0
+    diag = float(np.linalg.norm(bmax - bmin))
+    scale = max(diag, 1e-6)
+    eps = max(1e-6, 1e-6 * scale)
+    attempts: list[float] = []
+    if ax == "n":
+        ext = float(np.abs(bmax - bmin) @ np.abs(n))
+        rng = [-ext / 2.0, ext / 2.0]
+        if pos is not None:
+            off = float(pos)
+            if off < rng[0] - 1e-6 or off > rng[1] + 1e-6:
+                return {"ok": False, "axis": ax, "normal": [round(float(x), 6) for x in n], "pos": round(off, 3),
+                        "range": [round(float(rng[0]), 3), round(float(rng[1]), 3)],
+                        "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0],
+                        "reason": "剖切位置 %.2f mm 超出模型范围（%.2f ~ %.2f mm）" % (off, rng[0], rng[1])}
+            attempts = [off]
+        else:
+            attempts = [0.0, 0.15 * ext, -0.15 * ext, 0.3 * ext, -0.3 * ext]
+        pos_ret = attempts[0]
     else:
-        nv = res
-        nu = max(8, int(round(res * e1 / e2)))
-    us = bmin[o1] + (np.arange(nu) + 0.5) * e1 / nu
-    vs = bmin[o2] + (np.arange(nv) + 0.5) * e2 / nv
-    UU, VV = np.meshgrid(us, vs, indexing="ij")                 # (nu, nv)
-    P = np.zeros((nu * nv, 3))
-    P[:, k] = pos
-    P[:, o1] = UU.reshape(-1)
-    P[:, o2] = VV.reshape(-1)
-    inside = assembly._inside_mask(P, tris).reshape(nu, nv)
-    if not inside.any():
-        # 平面落在空腔：向两侧尝试几个位置
-        for f2 in (0.35, 0.65, 0.5, 0.25, 0.75):
-            pos2 = float(bmin[k] + (bmax[k] - bmin[k]) * f2)
-            P[:, k] = pos2
-            inside = assembly._inside_mask(P, tris).reshape(nu, nv)
-            if inside.any():
-                pos = pos2
-                break
-    if not inside.any():
-        return {"ok": False, "segments": [], "hatch": [], "bounds": [float(bmin[o1]), float(bmin[o2]), float(bmax[o1]), float(bmax[o2])], "reason": "剖面为空"}
-    du, dv = e1 / nu, e2 / nv
-    segs = []
-    # 竖向边界：相邻两列单元状态不同
-    diff_u = inside[1:, :] != inside[:-1, :]
-    ii, jj = np.nonzero(diff_u)
-    for i, j in zip(ii.tolist(), jj.tolist()):
-        x = bmin[o1] + (i + 1) * du
-        y0 = bmin[o2] + j * dv
-        segs.append(((x, y0), (x, y0 + dv)))
-    diff_v = inside[:, 1:] != inside[:, :-1]
-    ii, jj = np.nonzero(diff_v)
-    for i, j in zip(ii.tolist(), jj.tolist()):
-        y = bmin[o2] + (j + 1) * dv
-        x0 = bmin[o1] + i * du
-        segs.append(((x0, y), (x0 + du, y)))
-    # 45° 剖面线（沿 i+1,j+1 方向），线距约 8 个单元
-    step = max(4, int(res / 6))
-    hatch = []
-    for d0 in range(-(nv - 1), nu, step):
-        run: list[tuple[float, float]] = []
-        for i in range(nu):
-            j = i - d0
-            if 0 <= j < nv and inside[i, j]:
-                run.append((float(us[i]), float(vs[j])))
-            else:
-                if len(run) >= 2:
-                    hatch.append(run)
-                run = []
-        if len(run) >= 2:
-            hatch.append(run)
-    return {"ok": True, "axis": "xyz"[k], "pos": round(pos, 3), "res": [nu, nv], "segments": segs, "hatch": hatch,
-            "bounds": [float(bmin[o1]), float(bmin[o2]), float(bmax[o1]), float(bmax[o2])], "inside_ratio": round(float(inside.mean()), 3)}
+        k = {"x": 0, "y": 1, "z": 2}[ax]
+        rng = [float(bmin[k]), float(bmax[k])]
+        if rng[1] - rng[0] <= 1e-6:
+            return {"ok": False, "axis": ax, "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0],
+                    "range": [round(rng[0], 3), round(rng[1], 3)], "reason": "该方向尺寸为零，无法剖切"}
+        if pos is not None:
+            pval = float(pos)
+            if pval < rng[0] - 1e-6 or pval > rng[1] + 1e-6:
+                return {"ok": False, "axis": ax, "pos": round(pval, 3), "range": [round(rng[0], 3), round(rng[1], 3)],
+                        "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0],
+                        "reason": "剖切位置 %s = %.2f mm 超出模型范围（%.2f ~ %.2f mm）" % (ax.upper(), pval, rng[0], rng[1])}
+            attempts = [pval]
+        else:
+            fr = min(0.98, max(0.02, float(frac)))
+            attempts = [rng[0] + (rng[1] - rng[0]) * f for f in (fr,) + tuple(x for x in (0.5, 0.35, 0.65, 0.25, 0.75) if abs(x - fr) > 1e-6)]
+        pos_ret = attempts[0]
+
+    def _cut_at(dpos: float) -> list:
+        D = (allp @ n - dpos).reshape(len(tris), 3)
+        S = np.where(np.abs(D) <= eps, 0, np.where(D > 0, 1, -1))
+        smin = S.min(axis=1)
+        smax = S.max(axis=1)
+        cand = np.nonzero((smin <= 0) & (smax >= 0) & ~((smin == 0) & (smax == 0)))[0]
+        out = []
+        for ti in cand.tolist():
+            tri = tris[ti]
+            ds = D[ti]
+            ss = S[ti]
+            pts: list[np.ndarray] = []
+            for a in range(3):
+                b = (a + 1) % 3
+                sa, sb = int(ss[a]), int(ss[b])
+                if sa == 0:
+                    if not any(float(np.linalg.norm(tri[a] - q)) <= eps * 4 for q in pts):
+                        pts.append(tri[a])
+                if sa * sb < 0:
+                    t = float(ds[a]) / (float(ds[a]) - float(ds[b]))
+                    pt = tri[a] + (tri[b] - tri[a]) * t
+                    if not any(float(np.linalg.norm(pt - q)) <= eps * 4 for q in pts):
+                        pts.append(pt)
+            if len(pts) >= 2:
+                a2 = (float(pts[0] @ u), float(pts[0] @ v))
+                b2 = (float(pts[1] @ u), float(pts[1] @ v))
+                if abs(a2[0] - b2[0]) + abs(a2[1] - b2[1]) > eps * 0.5:
+                    out.append((a2, b2))
+        return out
+
+    seg2: list = []
+    for off in attempts:
+        dpos = float(np.dot(n, center + n * off)) if ax == "n" else float(off)
+        s_try = _cut_at(dpos)
+        if s_try:
+            seg2 = s_try
+            pos_ret = float(off)
+            break
+    if seg2:
+        # 同一条交界边可能被相邻三角面各输出一次，按端点量化去重
+        dq = max(1e-5, scale * 1e-6)
+
+        def _pk(p):
+            return (int(round(p[0] / dq)), int(round(p[1] / dq)))
+
+        seen_seg = set()
+        uniq = []
+        for a, b in seg2:
+            ka, kb = _pk(a), _pk(b)
+            if ka == kb:
+                continue
+            ek = (ka, kb) if ka <= kb else (kb, ka)
+            if ek in seen_seg:
+                continue
+            seen_seg.add(ek)
+            uniq.append((a, b))
+        seg2 = uniq
+    if not seg2:
+        return {"ok": False, "axis": ax, "normal": [round(float(x), 6) for x in n], "pos": round(float(pos_ret), 3),
+                "range": [round(float(rng[0]), 3), round(float(rng[1]), 3)],
+                "segments": [], "loops": [], "hatch": [], "bounds": [0, 0, 0, 0], "reason": "剖切平面未与模型相交"}
+
+    loops, chains = _stitch_loops(seg2, tol=max(1e-5, scale * 1e-6))
+    if ax != "n":
+        bu = [float(bmin @ u), float(bmax @ u)]
+        bv = [float(bmin @ v), float(bmax @ v)]
+        bounds = [min(bu), min(bv), max(bu), max(bv)]
+    else:
+        U = allp @ u
+        V = allp @ v
+        bounds = [float(U.min()), float(V.min()), float(U.max()), float(V.max())]
+    area = _loops_area(loops)
+    hatch_sp = max(0.8, min(6.0, max(bounds[2] - bounds[0], bounds[3] - bounds[1]) / 42.0))
+    hatch = _hatch_loops(loops, hatch_sp)
+    bw = max(bounds[2] - bounds[0], 1e-9)
+    bh = max(bounds[3] - bounds[1], 1e-9)
+    return {"ok": True, "axis": ax, "normal": [round(float(x), 6) for x in n], "pos": round(float(pos_ret), 3),
+            "plane": {"x": "X", "y": "Y", "z": "Z"}.get(ax, "N"),
+            "plane_label": PLANE_LABELS.get(ax, "法向剖面"), "label": label,
+            "range": [round(float(rng[0]), 3), round(float(rng[1]), 3)],
+            "segments": [[[round(float(a[0]), 4), round(float(a[1]), 4)], [round(float(b[0]), 4), round(float(b[1]), 4)]] for a, b in seg2],
+            "loops": [[[round(float(x), 4), round(float(y), 4)] for x, y in lp] for lp in loops],
+            "chains": [[[round(float(x), 4), round(float(y), 4)] for x, y in ch] for ch in chains],
+            "hatch": [[[round(float(x), 4), round(float(y), 4)] for x, y in run] for run in hatch],
+            "bounds": [round(float(x), 4) for x in bounds], "closed": bool(loops) and not chains,
+            "area": round(float(area), 3), "inside_ratio": round(min(1.0, area / (bw * bh)), 3)}
 
 
 # ═══════════════════════ 数据组装 ═══════════════════════
@@ -198,7 +437,8 @@ def default_spec(name: str = "") -> dict:
     return {
         "title": name or "零件图", "doc_no": "", "material": "", "designer": "", "company": "", "date": "",
         "projection": "first", "notes": ["未注公差按 GB/T 1804-m", "未注圆角 R1~R2，去除毛刺锐边"],
-        "views": ["front", "top", "right", "iso"], "section": {"enabled": True, "axis": "x", "frac": 0.5},
+        "views": ["front", "top", "right", "iso"],
+        "section": {"enabled": True, "axis": "x", "frac": 0.5, "pos": None, "normal": None},
         "detail": True, "holes_table": True, "bom": [], "gdt": [], "bom_title": "明细表",
     }
 
@@ -275,14 +515,40 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
         views[vn] = make_view(edges3, tris, vn)
     # 剖视
     section = None
+    section_error = None
     sec_cfg = sp.get("section") or {}
     if sec_cfg.get("enabled", True) and len(tris) > 0:
-        sc = section_cut(tris, sec_cfg.get("axis", "x"), sec_cfg.get("frac", 0.5))
+        nrm = sec_cfg.get("normal")
+        if isinstance(nrm, (list, tuple)) and len(nrm) == 3:
+            try:
+                nrm = [float(x) for x in nrm]
+            except (TypeError, ValueError):
+                nrm = None
+            if nrm is not None and sum(abs(x) for x in nrm) < 1e-9:
+                nrm = None
+        else:
+            nrm = None
+        axis = "x" if nrm is not None else str(sec_cfg.get("axis") or "x").lower()
+        pv = sec_cfg.get("pos")
+        try:
+            p_num = float(pv) if pv not in (None, "") else None
+        except (TypeError, ValueError):
+            p_num = None
+        try:
+            fr = float(sec_cfg.get("frac", 0.5))
+        except (TypeError, ValueError):
+            fr = 0.5
+        if nrm is not None:
+            sc = section_cut(tris, "x", pos=(0.0 if p_num is None else p_num), normal=nrm)
+        elif p_num is not None:
+            sc = section_cut(tris, axis, pos=p_num)
+        else:
+            sc = section_cut(tris, axis, frac=fr)
         if sc.get("ok"):
-            sec_ax = sc["axis"]
-            sc["label"] = "%s—%s" % (sc.get("label", "A"), "A")
-            sc["plane"] = {"x": "X", "y": "Y", "z": "Z"}[sec_ax]
+            sc["label"] = "A—A"
             section = sc
+        else:
+            section_error = str(sc.get("reason") or "剖切失败")
     # 局部放大：俯视图上取最大孔
     detail = None
     rows = hole_rows(meta)
@@ -307,7 +573,7 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
         "notes": sp.get("notes") or [], "bom_title": sp.get("bom_title") or "明细表",
     }
     return {"ok": True, "bbox": bbox, "bmin": [round(float(x), 3) for x in bmin], "bmax": [round(float(x), 3) for x in bmax],
-            "views": views, "view_order": views_wanted, "section": section, "detail": detail, "holes": rows,
+            "views": views, "view_order": views_wanted, "section": section, "section_error": section_error, "detail": detail, "holes": rows,
             "bom": sp.get("bom") or [], "gdt": gdt, "title": title, "spec": sp,
             "edge_count": int(len(edges3)), "triangles": int(len(tris))}
 
@@ -486,14 +752,21 @@ def compose_sheets(dw: dict) -> list[dict]:
         def PS(u, v_, cu=cu, cv=cv, cx=cx, cy=cy, s2=s2):
             return (cx + (u - cu) * s2, cy - (v_ - cv) * s2)
 
-        pl = {"x": "YZ 平面", "y": "XZ 平面", "z": "XY 平面"}.get(sec["axis"], "")
-        p2.append(_txt("A—A 剖视图（%s，%s = %.1f mm）  比例 %g:1" % (pl, sec["plane"], sec["pos"], s2), sbox[0], sbox[1] - 4, 3.4, "SECTION"))
+        pl = sec.get("plane_label") or PLANE_LABELS.get(sec["axis"], "")
+        if sec.get("axis") == "n":
+            nrm = sec.get("normal") or [0, 0, 1]
+            cap = "A—A 剖视图（法向 (%.2f, %.2f, %.2f)，偏移 %.2f mm）  比例 %g:1" % (nrm[0], nrm[1], nrm[2], sec["pos"], s2)
+        else:
+            cap = "A—A 剖视图（%s，%s = %.1f mm）  比例 %g:1" % (pl, sec.get("plane", "X"), sec["pos"], s2)
+        p2.append(_txt(cap, sbox[0], sbox[1] - 4, 3.4, "SECTION"))
         for a, b2 in sec["segments"]:
             p2.append(_line(PS(*a), PS(*b2), "SECTION"))
-        for run in sec["hatch"]:
+        loops = sec.get("loops") or []
+        hh = _hatch_loops(loops, 2.4 / max(s2, 1e-6)) if loops else (sec.get("hatch") or [])
+        for run in hh:
             pts = [PS(u, v_) for u, v_ in run]
             p2.append(_poly(pts, "HATCH"))
-        p2.append(_txt("剖面线：45° 细实线", sbox[0], sbox[3] + 6, 2.8, "TEXT"))
+        p2.append(_txt("剖面线：45° 细实线 · 剖面面积 %.1f mm²" % float(sec.get("area") or 0), sbox[0], sbox[3] + 6, 2.8, "TEXT"))
         # 剖面尺寸
         pa, pb = PS(b[0], b[1]), PS(b[2], b[1])
         dy = 9.0
@@ -502,7 +775,7 @@ def compose_sheets(dw: dict) -> list[dict]:
         p2.append(_line((pa[0] - 1, pa[1] + dy + 11), (pb[0] + 1, pb[1] + dy + 11), "DIM"))
         p2.append(_txt("%.1f" % (b[2] - b[0]), (pa[0] + pb[0]) / 2.0, pa[1] + dy + 10.0, 3.0, "DIM", "middle"))
     else:
-        p2.append(_txt("当前模型未生成剖视图（剖切平面为空或已关闭）", sbox[0], sbox[1] + 10, 3.2, "TEXT"))
+        p2.append(_txt("当前模型未生成剖视图：%s" % (dw.get("section_error") or "剖切平面为空或已关闭"), sbox[0], sbox[1] + 10, 3.2, "TEXT"))
     # 局部放大
     det = dw.get("detail")
     dbox = (256.0, 34.0, 404.0, 150.0)
@@ -602,6 +875,115 @@ def compose_sheets(dw: dict) -> list[dict]:
         p3.append(_txt("说明：装配明细由装配体各部件汇总，材料/单重来自项目估算（默认密度）", x0 + 2, yy + 15, 2.8, "TEXT"))
         sheets.append({"index": 3, "title": title["bom_title"], "prims": p3})
     return sheets
+
+
+# ═══════════════════════ 单页剖面图（3D → 2D 剖面） ═══════════════════════
+
+def _scale_txt(sc: float) -> str:
+    return ("1:%g" % (1.0 / sc)) if sc < 1 else ("%g:1" % sc)
+
+
+def build_section_only(tris: np.ndarray, meta: dict | None = None, axis: str = "x", frac: float | None = None,
+                       pos: float | None = None, normal=None, title: str = "", doc_no: str = "",
+                       material: str = "") -> dict:
+    """单页剖面图数据：精确剖切 + 标题/图号/面积/可调范围。剖切失败抛出 ValueError。"""
+    meta = meta or {}
+    if len(tris) == 0:
+        raise ValueError("当前版本没有可剖切的网格模型")
+    ax = "x" if normal is not None else str(axis or "x").lower()
+    if normal is None and ax not in ("x", "y", "z"):
+        raise ValueError("剖切方向须为 X / Y / Z")
+    sc = section_cut(tris, ax, frac=(0.5 if frac is None else float(frac)), pos=pos, normal=normal)
+    if not sc.get("ok"):
+        raise ValueError(str(sc.get("reason") or "剖切平面未与模型相交"))
+    sc["label"] = "A—A"
+    allp = tris.reshape(-1, 3)
+    bmin, bmax = allp.min(axis=0), allp.max(axis=0)
+    bbox = [round(float((bmax - bmin)[i]), 3) for i in range(3)]
+    t = title or str(meta.get("name") or "零件")
+    return {"ok": True, "section": sc, "bbox": bbox,
+            "bmin": [round(float(x), 3) for x in bmin], "bmax": [round(float(x), 3) for x in bmax],
+            "title": {"title": t, "doc_no": doc_no or ("OWL-SEC-%s" % date.today().strftime("%Y%m%d")),
+                      "material": material or str(meta.get("material") or "—"), "date": date.today().isoformat(),
+                      "company": "Owl-cad"},
+            "range": sc.get("range") or [0.0, 0.0]}
+
+
+def compose_section_sheet(dw: dict) -> dict:
+    """把单剖面数据合成一页 A3 横向图纸（图元坐标 mm，Y 向下）。"""
+    sec = dw["section"]
+    title = dw["title"]
+    prims: list[dict] = [_rect((10, 10), (PAGE_W - 10, PAGE_H - 10), "BORDER")]
+    sbox = (30.0, 42.0, PAGE_W - 30.0, 236.0)
+    b = sec["bounds"]
+    ew, eh = max(1e-6, b[2] - b[0]), max(1e-6, b[3] - b[1])
+    sc = _round_scale(min((sbox[2] - sbox[0]) * 0.72 / ew, (sbox[3] - sbox[1]) * 0.68 / eh, 10.0))
+    cu, cv = (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0
+    cx, cy = (sbox[0] + sbox[2]) / 2.0, (sbox[1] + sbox[3]) / 2.0 - 3.0
+
+    def P(u, v_, cu=cu, cv=cv, cx=cx, cy=cy, sc=sc):
+        return (cx + (u - cu) * sc, cy - (v_ - cv) * sc)
+
+    pl = sec.get("plane_label") or PLANE_LABELS.get(sec["axis"], "剖面")
+    if sec.get("axis") == "n":
+        nrm = sec.get("normal") or [0, 0, 1]
+        where = "法向 (%.2f, %.2f, %.2f)，偏移 %.2f mm" % (nrm[0], nrm[1], nrm[2], sec["pos"])
+    else:
+        where = "%s，%s = %.2f mm" % (pl, sec.get("plane", "X"), sec["pos"])
+    cap = "A—A 剖视图（%s）  比例 %s" % (where, _scale_txt(sc))
+    prims.append(_txt(cap, sbox[0], sbox[1] - 10, 4.2, "SECTION", "start", True))
+    for a, b2 in sec.get("segments") or []:
+        prims.append(_line(P(*a), P(*b2), "SECTION"))
+    loops = sec.get("loops") or []
+    hh = _hatch_loops(loops, 2.4 / max(sc, 1e-6)) if loops else (sec.get("hatch") or [])
+    for run in hh:
+        prims.append(_poly([P(u, v_) for u, v_ in run], "HATCH"))
+    # 尺寸：下方水平（u 向）与左侧垂直（v 向）
+    x0, y0 = P(b[0], b[1])
+    x1, y1 = P(b[2], b[3])
+    dy = 10.0
+    yb = max(y0, y1) + 10.0
+    prims.append(_line((x0, yb - 6), (x0, yb + dy), "DIM"))
+    prims.append(_line((x1, yb - 6), (x1, yb + dy), "DIM"))
+    prims.append(_line((x0 - 1, yb + dy), (x1 + 1, yb + dy), "DIM"))
+    prims.append(_txt("%.1f" % (b[2] - b[0]), (x0 + x1) / 2.0, yb + dy - 1.4, 3.2, "DIM", "middle"))
+    xl = min(x0, x1) - 10.0
+    yt, ybot = min(y0, y1), max(y0, y1)
+    prims.append(_line((xl - 6, yt), (xl + 6, yt), "DIM"))
+    prims.append(_line((xl - 6, ybot), (xl + 6, ybot), "DIM"))
+    prims.append(_line((xl - 6, yt - 1), (xl - 6, ybot + 1), "DIM"))
+    prims.append({"t": "text", "s": "%.1f" % (b[3] - b[1]), "x": xl - 1.8, "y": (yt + ybot) / 2.0, "h": 3.2, "layer": "DIM",
+                  "anchor": "middle", "bold": False, "rot": -90})
+    # 说明
+    notes = [
+        "剖切平面：%s" % where,
+        "剖面面积：%.2f mm²（轮廓 %d 段，闭合环 %d 个）" % (float(sec.get("area") or 0), len(sec.get("segments") or []), len(loops)),
+        "剖面线：45° 细实线；模型外形尺寸：%.2f × %.2f × %.2f mm" % tuple((dw.get("bbox") or [0, 0, 0])[:3]),
+    ]
+    ny = PAGE_H - 50.0
+    for i, s in enumerate(notes):
+        prims.append(_txt("%d. %s" % (i + 1, s), 30.0, ny + i * 5.2, 3.0, "TEXT"))
+    # 标题栏
+    tx0, tx1, ty0, ty1 = 236.0, PAGE_W - 10.0, PAGE_H - 42.0, PAGE_H - 10.0
+    prims.append(_rect((tx0, ty0), (tx1, ty1), "TITLE"))
+    prims.append(_line((tx0, ty0 + 12), (tx1, ty0 + 12), "TITLE"))
+    prims.append(_txt(str(title.get("title") or "零件")[:22], (tx0 + tx1) / 2.0, ty0 + 8.2, 5.0, "TEXT", "middle", True))
+    prims.append(_line((tx0, ty0 + 19.5), (tx1, ty0 + 19.5), "TITLE"))
+    prims.append(_line((tx0, ty0 + 26.0), (tx1, ty0 + 26.0), "TITLE"))
+    prims.append(_txt("图号 %s" % title.get("doc_no", ""), tx0 + 2.0, ty0 + 17.2, 2.8, "TEXT"))
+    prims.append(_txt("比例 %s" % _scale_txt(sc), tx0 + 98.0, ty0 + 17.2, 2.8, "TEXT"))
+    prims.append(_txt("材料 %s" % title.get("material", "—"), tx0 + 2.0, ty0 + 23.8, 2.8, "TEXT"))
+    prims.append(_txt("日期 %s" % title.get("date", ""), tx0 + 98.0, ty0 + 23.8, 2.8, "TEXT"))
+    prims.append(_txt("Owl-cad  ·  第 1 页 共 1 页", tx0 + 2.0, ty0 + 29.8, 2.6, "TEXT"))
+    return {"index": 1, "title": "A—A 剖视图", "prims": prims}
+
+
+def section_svg(dw: dict) -> str:
+    return drawing_svg({}, [compose_section_sheet(dw)])
+
+
+def section_dxf(dw: dict) -> str:
+    return drawing_dxf({}, [compose_section_sheet(dw)])
 
 
 # ═══════════════════════ SVG 输出 ═══════════════════════

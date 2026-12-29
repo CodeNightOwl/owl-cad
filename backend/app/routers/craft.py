@@ -8,6 +8,7 @@ import base64
 import binascii
 import difflib
 import json
+import math
 import re
 import shutil
 from urllib.parse import quote
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import (
-    agent, config as app_config, dfm_mold, drawing_adv, ecad, fea, import2d, llm, mesh_adv, motion, nest_cam,
+    agent, config as app_config, dfm_mold, drawing_adv, ecad, exports, fea, import2d, llm, mesh_adv, motion, nest_cam,
     params as params_mod, print3d, sheet_adv, stdparts, tolerance, topopt,
 )
 from ..database import get_db
@@ -936,13 +937,32 @@ def _dw_saved_spec(db, p: Project, override: dict | None) -> dict:
     return drawing_adv.merge_spec(base, p.name)
 
 
+def _tris_ranges(tris) -> dict:
+    """模型在 X/Y/Z 三个方向的坐标范围（剖切位置的可选区间）。"""
+    try:
+        if tris is None or len(tris) == 0:
+            return {}
+        allp = tris.reshape(-1, 3)
+        bmin, bmax = allp.min(axis=0), allp.max(axis=0)
+        return {k: [round(float(bmin[i]), 3), round(float(bmax[i]), 3)] for i, k in enumerate(("x", "y", "z"))}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 @router.get("/projects/{pid}/drawing-adv")
 def drawing_adv_get(pid: str, version: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     p = get_owned(db, user, pid)
     spec = _dw_saved_spec(db, p, None)
+    ranges: dict = {}
+    ver = int(version or p.current_version or 1)
+    try:
+        ver, tris, _meta = _dw_inputs(db, p, version)
+        ranges = _tris_ranges(tris)
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "spec": spec, "default": drawing_adv.default_spec(p.name),
             "views": [{"key": k, "name": v} for k, v in drawing_adv.VIEW_NAMES.items()],
-            "scales": drawing_adv.STD_SCALES, "version": int(version or p.current_version or 1)}
+            "scales": drawing_adv.STD_SCALES, "version": ver, "ranges": ranges}
 
 
 class DrawingAdvIn(BaseModel):
@@ -966,12 +986,16 @@ def drawing_adv_build(pid: str, data: DrawingAdvIn, user: User = Depends(get_cur
     tok = new_id()
     (folder / (tok + ".svg")).write_text(svg, encoding="utf-8")
     (folder / (tok + ".dxf")).write_text(dxf, encoding="utf-8")
-    _cleanup_files(folder, 8, tok)
+    for sfx in (".svg", ".dxf", ".pdf"):
+        _cleanup_files(folder, 8, tok, sfx)
     base = "/api/projects/%s/drawing-adv" % p.id
     return {"ok": True, "token": tok, "version": ver, "svg_url": base + "/preview/" + tok + ".svg", "dxf_url": base + "/preview/" + tok + ".dxf",
+            "pdf_url": base + "/preview/" + tok + ".pdf",
             "pages": [{"index": s["index"], "title": s.get("title") or ("第 %d 页" % s["index"])} for s in sheets],
             "title": dw["title"], "holes": dw["holes"], "gdt": dw["gdt"], "bom": dw["bom"], "view_order": dw["view_order"],
-            "section": dw["section"], "detail": dw["detail"], "edge_count": dw["edge_count"], "spec": dw["spec"], "svg": svg}
+            "section": dw["section"], "section_error": dw.get("section_error"), "detail": dw["detail"],
+            "edge_count": dw["edge_count"], "spec": dw["spec"], "svg": svg,
+            "ranges": _tris_ranges(tris), "bbox": dw["bbox"], "bmin": dw["bmin"], "bmax": dw["bmax"]}
 
 
 @router.get("/projects/{pid}/drawing-adv.svg")
@@ -1020,6 +1044,166 @@ def drawing_adv_preview_dxf(pid: str, token: str, download: bool = Query(True), 
         raise HTTPException(status_code=404, detail="文件不存在")
     f = project_dir(p.id) / "drawing_adv" / (token + ".dxf")
     return _serve(f, "application/dxf", "%s-工程图.dxf" % p.name, "drawing-adv.dxf", download)
+
+
+def _dxf_preview_pdf(folder, token: str, filename: str, ascii_name: str, download: bool):
+    """按需把预览目录里的 <token>.dxf 渲染成 <token>.pdf 并返回（缺 matplotlib/ezdxf 时 503）。"""
+    if not _TOK.match(token):
+        raise HTTPException(status_code=404, detail="文件不存在")
+    dxf = folder / (token + ".dxf")
+    if not dxf.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在或已过期")
+    pdf = folder / (token + ".pdf")
+    need = True
+    try:
+        need = (not pdf.is_file()) or pdf.stat().st_mtime < dxf.stat().st_mtime or pdf.stat().st_size <= 500
+    except OSError:
+        need = True
+    if need and not exports.dxf_to_pdf(dxf, pdf):
+        raise HTTPException(status_code=503, detail="PDF 渲染不可用（服务端缺少 matplotlib / ezdxf）")
+    return _serve(pdf, "application/pdf", filename, ascii_name, download)
+
+
+@router.get("/projects/{pid}/drawing-adv/preview/{token}.pdf")
+def drawing_adv_preview_pdf(pid: str, token: str, download: bool = Query(True), user: User = Depends(get_current_user),
+                            db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    return _dxf_preview_pdf(project_dir(p.id) / "drawing_adv", token, "%s-工程图.pdf" % p.name, "drawing-adv.pdf", download)
+
+
+# ═══════════════════════════ ⑩-B 单页剖面图（3D → 2D 剖面） ═══════════════════════════
+
+class SectionIn(BaseModel):
+    axis: str = "x"
+    normal: list[float] | None = None
+    pos: float | None = None
+    frac: float | None = None
+    version: int | None = None
+    title: str = ""
+
+
+def _parse_sec_args(axis: str, normal, pos, frac):
+    """校验并归一化剖切参数：返回 (axis, normal_list|None, pos, frac)。"""
+    ax = str(axis or "x").lower()
+    nrm = normal
+    if isinstance(nrm, str):
+        parts = [t for t in re.split(r"[,\s]+", nrm.strip()) if t]
+        if not parts:
+            nrm = None
+        else:
+            try:
+                nrm = [float(t) for t in parts]
+            except ValueError:
+                raise HTTPException(status_code=400, detail="剖切法向量必须为 3 个数字（如 1,0,0）")
+    if nrm is not None:
+        try:
+            nrm = [float(x) for x in nrm]
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="剖切法向量必须为 3 个数字")
+        if len(nrm) != 3:
+            raise HTTPException(status_code=400, detail="剖切法向量须包含 3 个分量 (nx, ny, nz)")
+        if sum(abs(x) for x in nrm) < 1e-9 or not all(math.isfinite(x) for x in nrm):
+            raise HTTPException(status_code=400, detail="剖切法向量不能为零向量")
+    elif ax not in ("x", "y", "z"):
+        raise HTTPException(status_code=400, detail="剖切方向须为 X / Y / Z（或提供法向量 normal）")
+    try:
+        pv = None if pos in (None, "") else float(pos)
+        fv = None if frac in (None, "") else float(frac)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="剖切位置/比例必须为数字")
+    if pv is not None and not math.isfinite(pv):
+        raise HTTPException(status_code=400, detail="剖切位置必须为有限数字")
+    return ax, nrm, pv, fv
+
+
+def _sec_data(p: Project, tris, meta: dict, ax: str, nrm, pos, frac, title: str = "") -> dict:
+    try:
+        return drawing_adv.build_section_only(tris, meta, axis=ax, frac=frac, pos=pos, normal=nrm, title=title or p.name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/projects/{pid}/section")
+def section_build(pid: str, data: SectionIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    ax, nrm, pv, fv = _parse_sec_args(data.axis, data.normal, data.pos, data.frac)
+    ver, tris, meta = _dw_inputs(db, p, data.version)
+    dw = _sec_data(p, tris, meta, ax, nrm, pv, fv, data.title)
+    svg = drawing_adv.section_svg(dw)
+    dxf = drawing_adv.section_dxf(dw)
+    folder = project_dir(p.id) / "section"
+    folder.mkdir(parents=True, exist_ok=True)
+    tok = new_id()
+    (folder / (tok + ".svg")).write_text(svg, encoding="utf-8")
+    (folder / (tok + ".dxf")).write_text(dxf, encoding="utf-8")
+    for sfx in (".svg", ".dxf", ".pdf"):
+        _cleanup_files(folder, 8, tok, sfx)
+    base = "/api/projects/%s/section" % p.id
+    sc = dw["section"]
+    return {"ok": True, "token": tok, "version": ver, "axis": sc["axis"], "normal": sc["normal"], "pos": sc["pos"],
+            "plane": sc["plane"], "plane_label": sc["plane_label"], "range": sc["range"], "ranges": _tris_ranges(tris),
+            "area": sc["area"], "closed": sc["closed"], "bounds": sc["bounds"], "segments": len(sc["segments"]),
+            "loops": len(sc["loops"]), "hatch": len(sc["hatch"]),
+            "svg_url": base + "/preview/" + tok + ".svg", "dxf_url": base + "/preview/" + tok + ".dxf",
+            "pdf_url": base + "/preview/" + tok + ".pdf",
+            "title": dw["title"], "bbox": dw["bbox"], "bmin": dw["bmin"], "bmax": dw["bmax"], "svg": svg}
+
+
+@router.get("/projects/{pid}/section.svg")
+def section_svg_get(pid: str, axis: str = Query("x"), pos: str | None = Query(None), frac: str | None = Query(None),
+                    normal: str | None = Query(None), version: int | None = None, title: str = Query(""),
+                    download: bool = Query(False), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    ax, nrm, pv, fv = _parse_sec_args(axis, normal, pos, frac)
+    ver, tris, meta = _dw_inputs(db, p, version)
+    dw = _sec_data(p, tris, meta, ax, nrm, pv, fv, title)
+    svg = drawing_adv.section_svg(dw)
+    return Response(content=svg.encode("utf-8"), media_type="image/svg+xml; charset=utf-8",
+                    headers=_cd("%s-剖面图-v%d.svg" % (p.name, ver), "section-v%d.svg" % ver, download))
+
+
+@router.get("/projects/{pid}/section.dxf")
+def section_dxf_get(pid: str, axis: str = Query("x"), pos: str | None = Query(None), frac: str | None = Query(None),
+                    normal: str | None = Query(None), version: int | None = None, title: str = Query(""),
+                    download: bool = Query(True), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    ax, nrm, pv, fv = _parse_sec_args(axis, normal, pos, frac)
+    ver, tris, meta = _dw_inputs(db, p, version)
+    dw = _sec_data(p, tris, meta, ax, nrm, pv, fv, title)
+    dxf = drawing_adv.section_dxf(dw)
+    return Response(content=dxf.encode("utf-8"), media_type="application/dxf",
+                    headers=_cd("%s-剖面图-v%d.dxf" % (p.name, ver), "section-v%d.dxf" % ver, download))
+
+
+@router.get("/projects/{pid}/section/preview/{token}.svg")
+def section_preview_svg(pid: str, token: str, download: bool = Query(False), user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    if not _TOK.match(token):
+        raise HTTPException(status_code=404, detail="文件不存在")
+    f = project_dir(p.id) / "section" / (token + ".svg")
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在或已过期")
+    if download:
+        return _serve(f, "image/svg+xml", "%s-剖面图.svg" % p.name, "section.svg", True)
+    return FileResponse(str(f), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/projects/{pid}/section/preview/{token}.dxf")
+def section_preview_dxf(pid: str, token: str, download: bool = Query(True), user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    if not _TOK.match(token):
+        raise HTTPException(status_code=404, detail="文件不存在")
+    f = project_dir(p.id) / "section" / (token + ".dxf")
+    return _serve(f, "application/dxf", "%s-剖面图.dxf" % p.name, "section.dxf", download)
+
+
+@router.get("/projects/{pid}/section/preview/{token}.pdf")
+def section_preview_pdf(pid: str, token: str, download: bool = Query(True), user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    return _dxf_preview_pdf(project_dir(p.id) / "section", token, "%s-剖面图.pdf" % p.name, "section.pdf", download)
 
 
 # ═══════════════════════════ ⑪ 运动仿真 ═══════════════════════════

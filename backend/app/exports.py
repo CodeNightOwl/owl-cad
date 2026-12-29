@@ -72,18 +72,11 @@ def ensure_drawing_dxf(pid: str, version: int, p, v: Version) -> Path | None:
     return cache if cache.is_file() else None
 
 
-def ensure_drawing_pdf(pid: str, version: int, p, v: Version) -> Path | None:
-    """把工程图 DXF 用 ezdxf + matplotlib 渲染为矢量 PDF（缓存 drawing.pdf）。"""
-    d = version_dir(pid, version)
-    dxf_path = ensure_drawing_dxf(pid, version, p, v)
-    if dxf_path is None:
-        return None
-    cache = d / "drawing.pdf"
-    try:
-        if cache.is_file() and cache.stat().st_mtime >= dxf_path.stat().st_mtime and cache.stat().st_size > 500:
-            return cache
-    except OSError:
-        pass
+def dxf_to_pdf(dxf_path, pdf_path) -> bool:
+    """用 ezdxf + matplotlib 把 DXF 渲染为矢量 PDF（先写临时文件再原子替换）。失败返回 False。"""
+    dxf_path = Path(dxf_path)
+    pdf_path = Path(pdf_path)
+    fig = None
     try:
         import matplotlib
         matplotlib.use("Agg", force=True)
@@ -103,7 +96,7 @@ def ensure_drawing_pdf(pid: str, version: int, p, v: Version) -> Path | None:
         msp = doc.modelspace()
         ext = ezbbox.extents(msp)
         if not ext.has_data:
-            return None
+            return False
         w_mm = max(float(ext.size.x), 10.0)
         h_mm = max(float(ext.size.y), 10.0)
         # 限制到最大 24 英寸边长
@@ -125,13 +118,37 @@ def ensure_drawing_pdf(pid: str, version: int, p, v: Version) -> Path | None:
         ax.set_xlim(float(ext.extmin.x) - pad, float(ext.extmax.x) + pad)
         ax.set_ylim(float(ext.extmin.y) - pad, float(ext.extmax.y) + pad)
         ax.set_aspect("equal")
-        tmp = str(cache) + ".tmp"
+        tmp = str(pdf_path) + ".tmp"
         fig.savefig(tmp, format="pdf", facecolor="white")
         plt.close(fig)
-        os.replace(tmp, str(cache))
-        return cache
+        fig = None
+        os.replace(tmp, str(pdf_path))
+        return True
     except Exception:  # noqa: BLE001
+        if fig is not None:
+            try:
+                import matplotlib.pyplot as plt
+                plt.close(fig)
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+
+
+def ensure_drawing_pdf(pid: str, version: int, p, v: Version) -> Path | None:
+    """把工程图 DXF 用 ezdxf + matplotlib 渲染为矢量 PDF（缓存 drawing.pdf）。"""
+    d = version_dir(pid, version)
+    dxf_path = ensure_drawing_dxf(pid, version, p, v)
+    if dxf_path is None:
         return None
+    cache = d / "drawing.pdf"
+    try:
+        if cache.is_file() and cache.stat().st_mtime >= dxf_path.stat().st_mtime and cache.stat().st_size > 500:
+            return cache
+    except OSError:
+        pass
+    if dxf_to_pdf(dxf_path, cache) and cache.is_file():
+        return cache
+    return None
 
 
 def ensure_drawing_svg(pid: str, version: int, p, v: Version) -> Path | None:

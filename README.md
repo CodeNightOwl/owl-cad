@@ -263,6 +263,9 @@ GitHub 仓库：<https://github.com/CodeNightOwl/owl-cad>
 ### 12. 2D 工程图（SVG / DXF / PDF）
 
 - 工作区顶部「2D 工程图」打开工程图弹窗：自动生成**主视图、俯视图、右视图、等轴测图**四视图并标注外形尺寸与主要孔径。
+- **3D 剖切预览**：3D 视区工具条「剖切」可沿 X / Y / Z 平面实时切开模型（滑块或输入坐标，可反向保留另一侧），剖面轮廓以黄色高亮显示。
+- **单页剖面图**：工作区顶部「剖面图」把 3D 模型沿 X / Y / Z 平面精确剖切（平面-三角网格求交），生成 A3 单页 2D 剖面图：45° 剖面线、剖面轮廓、外形尺寸、剖面面积与标题栏，可下载 SVG / DXF / PDF；剖切位置与 3D「剖切」联动。
+- **高级工程图（UG 制图式 3D→2D）**：工作区顶部「高级工程图」或编辑工作室中的同名页签生成多页工程图：三视图 + 等轴测、A—A 精确轮廓剖视图（45° 剖面线，可按比例或按坐标 mm 定位，支持自定义剖切法向量）、局部放大、孔表、形位公差、技术要求与明细栏 BOM，可下载 SVG / DXF / PDF。
 - 可导出：
   - `drawing.svg` — 矢量工程图，用于浏览器查看与打印
   - `drawing.dxf` — AutoCAD R2010 DXF（ezdxf 生成，含真实标注实体）
@@ -529,7 +532,8 @@ v1.5 在高级编辑工作室中新增 **15 个页签**（左侧共 27 个），
 | 拓扑晶格 | 拓扑优化：在给定体积分数与载荷/约束下迭代删减低效材料并保留传力路径（输出收敛历史、实体单元数与预览）；晶格填充：把实体替换为 Gyroid / Diamond / Schwarz / Cubic 多孔晶格（可设胞元尺寸、壁厚与最大尺寸） | `POST /topopt`、`POST /lattice` |
 | 板壳配合 | 解析 KiCad `.kicad_pcb`（或加载演示板）提取板框、安装孔、连接器、元件高度与限高区；与塑壳内腔、安全间隙、支撑柱、壳体壁厚校核高度/限高/开孔/支撑柱位置，给出通过 / 提醒 / 失败清单，可导出板框 DXF 与布局 SVG | `GET /ecad`、`POST /ecad/parse\|demo\|analyze`、`GET /ecad/board.dxf\|board.svg` |
 | 2D/图片 | 2D 轮廓 → 3D：粘贴或上传 SVG（path / polygon / rect / circle / ellipse）或 DXF（闭合多段线 / 圆 / 弧 / 样条），自动识别外轮廓与内孔并拉伸为实体；图片转模型：照片按灰度生成高度浮雕、Logo / 文字按阈值生成平面凸起铭牌，可选 AI 识图自动推荐参数 | `POST /import/2d`、`POST /image-to-model`、`POST /ai/image-to-model` |
-| 高级工程图 | 自动出图之上增加：标题栏（图名 / 图号 / 材料 / 设计 / 公司 / 日期）、第一/第三角投影、视图选择、剖视图（轴与位置）、局部放大图、孔表、形位公差、技术要求，实时预览 SVG 并导出 SVG / DXF | `GET/POST /drawing-adv`、`GET /drawing-adv.svg\|.dxf` |
+| 高级工程图 | 自动出图之上增加：标题栏（图名 / 图号 / 材料 / 设计 / 公司 / 日期）、第一/第三角投影、视图选择、A—A 剖视图（精确轮廓 + 45° 剖面线，可按比例或按坐标 mm 定位，支持自定义法向量）、局部放大图、孔表、形位公差、技术要求，实时预览 SVG 并导出 SVG / DXF / PDF（`POST` 返回 `pdf_url`） | `GET/POST /drawing-adv`、`GET /drawing-adv.svg\|.dxf`、`GET /drawing-adv/preview/{token}.pdf` |
+| 单页剖面图 | 沿 X / Y / Z（或自定义法向量）精确剖切模型，输出 A3 单页剖面图（45° 剖面线、尺寸、剖面面积、标题栏），SVG / DXF / PDF；3D 视区支持实时剖切预览 | `POST /section`、`GET /section.svg\|.dxf`、`GET /section/preview/{token}.svg\|.dxf\|.pdf` |
 | 运动仿真 | 为装配体生成运动仿真：旋转 / 爆炸动画，按帧计算并在指定间隔做干涉检查，输出逐帧时间轴、碰撞表与 GIF 动图 | `GET/POST /assembly/motion`、`GET /motion/{token}.gif` |
 | 实时协作 | 基于 WebSocket 的房间协作：在线成员与颜色、所在页签实时同步、聊天（保留最近历史）、编辑锁（同一目标同时仅一人编辑，抢占时提示持有者）、光标共享；断线自动指数退避重连并回退到成员轮询，鉴权失败 / 满员有明确提示 | `WS /api/projects/{pid}/collab?token=`、`GET /collab/members` |
 | 钣金成形 | 钣金成形工艺校核：百叶窗（长宽 / 数量 / 节距 / 翻边）、冲桥、压铆螺母/螺柱（PEM）、沉头/沉孔（含剩余板厚校核）、折弯释放槽、包边/压死边，逐项给出通过 / 提醒与尺寸建议；并可基于上方板厚 / 材料 / 折弯内 R 生成项目展开图（SVG 预览 + DXF 下载） | `POST /sheet/forming-calc`、`POST /sheet/unfold`、`GET /sheet/unfold.dxf\|.svg` |
@@ -550,7 +554,7 @@ v1.5 在高级编辑工作室中新增 **15 个页签**（左侧共 27 个），
 | 仪表盘 | 我的项目、搜索项目、导入备份、导入模型（STEP/STL）、Webhook、操作日志、API Token、从模板创建、新建项目 |
 | 模板库 | 分类筛选 + «我的模板» + 导出 / 导入模板包（`.owlpack`）+ 新建代码模板；模板卡片展示参数数量与说明 |
 | 计算页 | 6 个选型校核计算器：分组筛选、动态表单、结论 / 结果 / 过程 / 说明、恢复默认值 |
-| 工作区 · 顶部 | 项目名、编辑（高级编辑工作室）、2D 工程图、DXF、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
+| 工作区 · 顶部 | 项目名、编辑（高级编辑工作室）、2D 工程图、DXF、剖面图、高级工程图、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
 | 工作区 · 3D | StlViewer：复位 / 线框 / 边线 / 标注 / 自动旋转 / 截图 / 全屏 + 预设视角；底部操作提示；拾取面/边后右上角出现快捷操作条（边：倒圆 / 倒角 / 可变圆角 / 移动边 / 偏置边 / 边法兰 / 沿边扫掠；平面：打孔 / 推拉 / 倾斜 / 替换面 / 镜像 / 复制面 / 放样混合；面：偏置区域 / 曲面加厚 / 删除面 / 抽壳 / 移动面 / 面倒圆，圆柱面：阵列面，圆角面或倒角面：删圆角 / 改圆角；侧面/曲面：拔模；直接编辑 / 问 AI） |
 | 工作区 · 左侧 | 浮动特征树（展开 / 折叠 / 收起 / 清除高亮 / 重新解析），图例：加料 / 切除 / 修饰 / 基体·零件 |
 | 工作区 · 右侧 | 对话 / 版本 / 参数 / 分析 / 规格 五个标签页 |
@@ -800,6 +804,8 @@ cadforge/
 | | `GET /api/projects/{pid}/ecad` `POST …/ecad/parse\|demo\|analyze` `GET …/ecad/board.dxf\|board.svg` | ECAD 板壳配合：保存的参数、KiCad 解析、演示板、配合校核与板框导出 |
 | | `POST /api/projects/{pid}/import/2d` `POST …/image-to-model` `POST …/ai/image-to-model` | SVG/DXF 轮廓拉伸；图片转浮雕/铭牌；AI 识图推荐参数 |
 | | `GET/POST /api/projects/{pid}/drawing-adv` `GET …/drawing-adv.svg\|.dxf` | 高级工程图配置、生成、预览与下载 |
+| | `POST /api/projects/{pid}/section` `GET …/section.svg\|.dxf` | 单页剖面图生成（`axis` / `pos` / `frac` / `normal`）与直接下载 |
+| | `GET /api/projects/{pid}/section/preview/{token}.svg\|.dxf\|.pdf` | 剖面图预览 / 下载（SVG、DXF、A3 PDF） |
 | | `GET/POST /api/projects/{pid}/assembly/motion` `GET …/motion/{token}.gif` | 装配运动仿真（旋转 / 爆炸）与 GIF 下载 |
 | | `WS /api/projects/{pid}/collab?token=&tab=` `GET …/collab/members` | WebSocket 实时协作；成员轮询兜底 |
 | | `POST /api/projects/{pid}/sheet/forming-calc` `POST …/sheet/unfold` `GET …/sheet/unfold.dxf\|.svg` | 钣金成形工艺校核；按折弯表展开与下载 |

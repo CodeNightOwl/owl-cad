@@ -17,10 +17,17 @@ const props = defineProps<{
   /** 外观覆盖（材质颜色/金属度/粗糙度/透明度），为空时使用默认外观 */
   appearance?: Partial<Appearance> | null
 }>()
+interface ViewerSection {
+  enabled: boolean
+  axis: 'x' | 'y' | 'z'
+  pos: number
+  flip: boolean
+}
 const emit = defineEmits<{
   (e: 'loaded', info: { triangles: number; dims: [number, number, number] }): void
   (e: 'error', msg: string): void
   (e: 'pick', info: PickPayload | null): void
+  (e: 'section', info: ViewerSection): void
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
@@ -60,6 +67,15 @@ let hlMesh: THREE.Mesh | null = null
 let hlEdges: THREE.LineSegments | null = null
 let hlAppliedKey = ''
 let hlSeq = 0
+
+// ── 3D 剖切预览（本地裁剪平面 + 剖面轮廓线）──
+const secOn = ref(false)
+const secAxis = ref<'x' | 'y' | 'z'>('x')
+const secPos = ref(0)
+const secFlip = ref(false)
+let triLocal: Float32Array | null = null
+let sectionLine: THREE.LineSegments | null = null
+const SEC_AXES: Array<'x' | 'y' | 'z'> = ['x', 'y', 'z']
 
 // ── 面/边拾取（pick.bin，CFPK 格式，坐标与 model.stl 一致）──
 interface PickFaceMeta { t: string; a: number; s: number; n: number; nrm?: number[]; r?: number; l?: number; ax?: number[]; p?: number }
@@ -142,6 +158,7 @@ function init() {
   const el = host.value
   if (!el) return
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true })
+  renderer.localClippingEnabled = true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.setSize(el.clientWidth || 600, el.clientHeight || 400)
   renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -1076,6 +1093,8 @@ function disposeMesh() {
   disposeFx()
   disposeHighlight()
   disposePick()
+  clearSectionClip()
+  triLocal = null
   if (mesh) {
     scene?.remove(mesh)
     mesh.geometry.dispose()
@@ -1159,6 +1178,198 @@ function buildEdges(geo: THREE.BufferGeometry) {
   scene.add(edgeLines)
 }
 
+// ── 3D 剖切预览 ──
+function axisVal(v: THREE.Vector3, a: 'x' | 'y' | 'z'): number {
+  return a === 'x' ? v.x : a === 'y' ? v.y : v.z
+}
+// 当前剖切轴在模型原始坐标系下的可选范围（与后端 /section pos 一致）
+const secRange = computed<[number, number]>(() => {
+  if (!hasModel.value) return [0, 0]
+  const a = secAxis.value
+  const m = axisVal(modelCenter, a)
+  const k = axisVal(sizeVec, a)
+  return [m - k / 2, m + k / 2]
+})
+const secStep = computed(() => {
+  const r = secRange.value
+  return Math.max(0.01, Math.round(Math.max(r[1] - r[0], 1) / 200 * 100) / 100)
+})
+
+function disposeSectionLine() {
+  if (sectionLine) {
+    scene?.remove(sectionLine)
+    sectionLine.geometry.dispose()
+    ;(sectionLine.material as THREE.Material).dispose()
+    sectionLine = null
+  }
+}
+
+function clearSectionClip() {
+  if (mesh) {
+    const mm = mesh.material as THREE.MeshPhysicalMaterial
+    if (mm.clippingPlanes && mm.clippingPlanes.length) {
+      mm.clippingPlanes = []
+      mm.needsUpdate = true
+    }
+  }
+  if (edgeLines) {
+    const em = edgeLines.material as THREE.LineBasicMaterial
+    if (em.clippingPlanes && em.clippingPlanes.length) {
+      em.clippingPlanes = []
+      em.needsUpdate = true
+    }
+  }
+  disposeSectionLine()
+}
+
+// 平面-三角网格求交：在本地坐标中提取 axisIdx 坐标 = t0 的剖面轮廓线段
+function buildSectionLine(axisIdx: number, t0: number) {
+  disposeSectionLine()
+  if (!triLocal || !scene || triLocal.length < 9) return
+  const arr = triLocal
+  const eps = Math.max(1e-5, Math.max(sizeVec.x, sizeVec.y, sizeVec.z) * 1e-6)
+  const nTri = Math.floor(arr.length / 9)
+  const seg: number[] = []
+  const V: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  for (let ti = 0; ti < nTri; ti++) {
+    const o = ti * 9
+    for (let k = 0; k < 3; k++) {
+      V[k][0] = arr[o + k * 3]
+      V[k][1] = arr[o + k * 3 + 1]
+      V[k][2] = arr[o + k * 3 + 2]
+    }
+    const D = [V[0][axisIdx] - t0, V[1][axisIdx] - t0, V[2][axisIdx] - t0]
+    const S = D.map((d) => (Math.abs(d) <= eps ? 0 : d > 0 ? 1 : -1))
+    // 整面在同一侧（含仅贴边/贴点/共面）直接跳过
+    if ((S[0] >= 0 && S[1] >= 0 && S[2] >= 0) || (S[0] <= 0 && S[1] <= 0 && S[2] <= 0)) continue
+    const pts: number[][] = []
+    for (let k = 0; k < 3; k++) {
+      if (S[k] === 0) pts.push([V[k][0], V[k][1], V[k][2]])
+    }
+    for (let k = 0; k < 3; k++) {
+      const k2 = (k + 1) % 3
+      if (S[k] * S[k2] < 0) {
+        const t = D[k] / (D[k] - D[k2])
+        pts.push([
+          V[k][0] + (V[k2][0] - V[k][0]) * t,
+          V[k][1] + (V[k2][1] - V[k][1]) * t,
+          V[k][2] + (V[k2][2] - V[k][2]) * t,
+        ])
+      }
+    }
+    if (pts.length < 2) continue
+    const p0 = pts[0]
+    const i1 = (axisIdx + 1) % 3
+    const i2 = (axisIdx + 2) % 3
+    let p1: number[] | null = null
+    for (let k = 1; k < pts.length; k++) {
+      if (Math.hypot(pts[k][i1] - p0[i1], pts[k][i2] - p0[i2]) > eps * 2) {
+        p1 = pts[k]
+        break
+      }
+    }
+    if (!p1) continue
+    seg.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2])
+  }
+  if (!seg.length) return
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(seg), 3))
+  const m = new THREE.LineBasicMaterial({ color: 0xffd166, depthTest: false, transparent: true, opacity: 0.95 })
+  sectionLine = new THREE.LineSegments(g, m)
+  sectionLine.renderOrder = 12
+  sectionLine.frustumCulled = false
+  scene.add(sectionLine)
+}
+
+function applySection() {
+  if (!mesh) return
+  if (!secOn.value) {
+    clearSectionClip()
+    return
+  }
+  const axis = secAxis.value
+  const ai = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
+  const sign = secFlip.value ? 1 : -1           // 默认保留 坐标 <= pos 一侧；反向保留 >= pos 一侧
+  const local = secPos.value - axisVal(modelCenter, axis)
+  const n = new THREE.Vector3(axis === 'x' ? sign : 0, axis === 'y' ? sign : 0, axis === 'z' ? sign : 0)
+  const plane = new THREE.Plane(n, -sign * local)
+  const planes = [plane]
+  const mm = mesh.material as THREE.MeshPhysicalMaterial
+  mm.clippingPlanes = planes
+  mm.clipShadows = true
+  mm.needsUpdate = true
+  if (edgeLines) {
+    const em = edgeLines.material as THREE.LineBasicMaterial
+    em.clippingPlanes = planes
+    em.needsUpdate = true
+  }
+  buildSectionLine(ai, local)
+}
+
+function emitSection() {
+  emit('section', { enabled: secOn.value, axis: secAxis.value, pos: secPos.value, flip: secFlip.value })
+}
+
+function clampSecPos(v: number): number {
+  const r = secRange.value
+  return Math.min(r[1], Math.max(r[0], v))
+}
+
+function toggleSection() {
+  if (!hasModel.value) return
+  secOn.value = !secOn.value
+  if (secOn.value) {
+    const r = secRange.value
+    const mid = (r[0] + r[1]) / 2
+    if (secPos.value <= r[0] + 1e-9 || secPos.value >= r[1] - 1e-9) secPos.value = mid
+  }
+  applySection()
+  emitSection()
+}
+
+function setSecAxis(a: 'x' | 'y' | 'z') {
+  if (secAxis.value === a && secOn.value) return
+  secAxis.value = a
+  const r = secRange.value
+  secPos.value = (r[0] + r[1]) / 2
+  if (secOn.value) applySection()
+  emitSection()
+}
+
+function toggleSecFlip() {
+  secFlip.value = !secFlip.value
+  if (secOn.value) applySection()
+  emitSection()
+}
+
+function onSecPosSlide(e: Event) {
+  const el = e.target as HTMLInputElement
+  const v = el.valueAsNumber
+  if (!Number.isFinite(v)) return
+  secPos.value = clampSecPos(v)
+  if (secOn.value) applySection()
+  emitSection()
+}
+
+function onSecPosInput(e: Event) {
+  const el = e.target as HTMLInputElement
+  const v = el.valueAsNumber
+  if (Number.isFinite(v)) {
+    secPos.value = clampSecPos(v)
+    if (secOn.value) applySection()
+    emitSection()
+  }
+  el.value = secPos.value.toFixed(2)
+}
+
+function resetSectionForModel() {
+  secOn.value = false
+  secFlip.value = false
+  secPos.value = axisVal(modelCenter, secAxis.value)
+  applySection()
+  emitSection()
+}
+
 function resetView() {
   if (!camera || !controls || !mesh) return
   const geo = mesh.geometry
@@ -1226,7 +1437,9 @@ async function load(url: string | null) {
     mesh = new THREE.Mesh(geo, makeMaterial())
     scene.add(mesh)
     buildEdges(geo)
+    triLocal = (geo.attributes.position.array as Float32Array).slice()
     hasModel.value = true
+    resetSectionForModel()
 
     const maxDim = Math.max(size.x, size.y, size.z, 1)
     const hud = themeColor('--hud', '#38bdf8')
@@ -1461,9 +1674,34 @@ onBeforeUnmount(() => {
       <button class="vbtn" :class="{ on: wireframe }" title="线框模式" @click="toggleWire"><Icon name="grid" :size="16" /><span>线框</span></button>
       <button class="vbtn" :class="{ on: edgesOn }" title="显示轮廓边线" @click="toggleEdges"><Icon name="edges" :size="16" /><span>边线</span></button>
       <button class="vbtn" :class="{ on: showDims }" title="显示尺寸标注" @click="toggleDims"><Icon name="ruler" :size="16" /><span>标注</span></button>
+      <button class="vbtn" :class="{ on: secOn }" :disabled="!hasModel" title="3D 剖切预览：沿 X/Y/Z 平面切开模型，显示剖面轮廓" @click="toggleSection"><Icon name="layers" :size="16" /><span>剖切</span></button>
       <button class="vbtn" :class="{ on: autoRotate }" title="自动旋转" @click="toggleRotate"><Icon name="rotate" :size="16" /><span>旋转</span></button>
       <button class="vbtn" title="保存截图 PNG" @click="downloadShot"><Icon name="camera" :size="16" /><span>截图</span></button>
       <button class="vbtn" :title="isFullAny ? '退出全屏' : '全屏查看'" @click="toggleFull"><Icon :name="isFullAny ? 'shrink' : 'fullscreen'" :size="16" /><span>{{ isFullAny ? '退出' : '全屏' }}</span></button>
+    </div>
+
+    <!-- 3D 剖切控制 -->
+    <div v-if="hasModel && secOn" class="v-sec" role="group" aria-label="剖切控制">
+      <div class="vs-row">
+        <span class="vs-lbl">剖切面</span>
+        <div class="vs-axes">
+          <button v-for="a in SEC_AXES" :key="a" class="vs-ax" :class="{ on: secAxis === a }" :title="'沿 ' + a.toUpperCase() + ' 方向剖切'" @click="setSecAxis(a)">{{ a.toUpperCase() }}</button>
+        </div>
+        <button class="vs-flip" :class="{ on: secFlip }" title="反向：保留另一侧" @click="toggleSecFlip"><Icon name="rotate" :size="12" />反向</button>
+      </div>
+      <div class="vs-row">
+        <span class="vs-lbl">{{ secAxis.toUpperCase() }} =</span>
+        <input class="vs-num mono tnum" type="number" :min="secRange[0]" :max="secRange[1]" :step="secStep" :value="secPos.toFixed(2)" @change="onSecPosInput" />
+        <span class="vs-unit">mm</span>
+        <span class="vs-cur">保留 {{ secFlip ? '≥' : '≤' }} 该坐标</span>
+      </div>
+      <div class="vs-row">
+        <input class="vs-range" type="range" :min="secRange[0]" :max="secRange[1]" :step="secStep" :value="secPos" @input="onSecPosSlide" />
+      </div>
+      <div class="vs-foot">
+        <span class="vs-rng">范围 {{ secRange[0].toFixed(1) }} ~ {{ secRange[1].toFixed(1) }} mm</span>
+        <span class="vs-tip">黄线为剖面轮廓 · 剖切预览不封盖</span>
+      </div>
     </div>
 
     <div v-show="!pickInfo" class="v-hint">{{ coarse ? '单指旋转 · 双指缩放/平移 · 点按拾取面/边 · Z 轴向上' : '左键旋转 · 右键平移 · 滚轮缩放 · 单击拾取面/边 · Z 轴向上' }}</div>
@@ -1525,7 +1763,28 @@ onBeforeUnmount(() => {
 .vbtn { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: #c3cfe6; cursor: pointer; font-size: 12.5px; white-space: nowrap; transition: background 0.14s, color 0.14s; }
 .vbtn:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
 .vbtn.on { background: var(--brand-soft, rgba(99, 102, 241, 0.5)); color: #fff; box-shadow: 0 0 0 1px var(--brand-line, rgba(129, 140, 248, 0.5)) inset; }
+.vbtn:disabled { opacity: 0.38; cursor: not-allowed; }
 .v-hint { position: absolute; left: 12px; bottom: 10px; font-size: 11.5px; color: #6b7b9a; pointer-events: none; z-index: 5; }
+
+/* 3D 剖切控制浮层 */
+.v-sec { position: absolute; top: 12px; left: 12px; z-index: 6; display: flex; flex-direction: column; gap: 6px; width: 264px; max-width: calc(100% - 24px); padding: 9px 10px; border-radius: 12px; background: rgba(10, 15, 29, 0.82); border: 1px solid rgba(251, 191, 36, 0.35); box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: #dbe4f3; font-size: 12px; }
+.vs-row { display: flex; align-items: center; gap: 6px; }
+.vs-lbl { color: #94a3b8; font-size: 11.5px; white-space: nowrap; }
+.vs-axes { display: flex; gap: 3px; }
+.vs-ax { width: 28px; height: 24px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(148, 163, 184, 0.08); color: #c3cfe6; font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 0; }
+.vs-ax:hover { background: rgba(148, 163, 184, 0.2); color: #fff; }
+.vs-ax.on { background: rgba(251, 191, 36, 0.22); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; box-shadow: 0 0 10px rgba(251, 191, 36, 0.25); }
+.vs-flip { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(148, 163, 184, 0.08); color: #c3cfe6; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.vs-flip:hover { background: rgba(148, 163, 184, 0.2); color: #fff; }
+.vs-flip.on { background: rgba(251, 191, 36, 0.22); border-color: rgba(251, 191, 36, 0.65); color: #fde68a; }
+.vs-num { width: 76px; height: 24px; padding: 0 6px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(5, 8, 15, 0.6); color: #fde68a; font-size: 12px; outline: none; }
+.vs-num:focus { border-color: rgba(251, 191, 36, 0.65); }
+.vs-unit { color: #94a3b8; font-size: 11px; }
+.vs-cur { margin-left: auto; color: #7d8ca8; font-size: 10.5px; white-space: nowrap; }
+.vs-range { flex: 1; width: 100%; min-width: 0; accent-color: #fbbf24; height: 18px; cursor: pointer; }
+.vs-foot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 10.5px; color: #7d8ca8; }
+.vs-rng { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vs-tip { color: #a18b4e; }
 
 /* 已选元素信息浮条（面 / 边） */
 .v-pick { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 6px 8px 6px 10px; border-radius: 12px; background: rgba(10, 15, 29, 0.88); border: 1px solid rgba(251, 191, 36, 0.45); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 14px rgba(251, 191, 36, 0.16); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: #e2e8f0; font-size: 12px; line-height: 1.2; white-space: nowrap; overflow: hidden; }
@@ -1555,6 +1814,8 @@ onBeforeUnmount(() => {
   .vcb { width: 26px; height: 26px; font-size: 11.5px; }
   .v-scale { left: 26px; bottom: 58px; }
   .v-dim { font-size: 10px; padding: 3px 5px; }
+  .v-sec { top: 44px; left: 8px; width: calc(100% - 78px); max-width: 280px; padding: 7px 8px; gap: 4px; }
+  .vs-tip { display: none; }
   .v-pick { left: 8px; right: 8px; bottom: calc(100px + env(safe-area-inset-bottom)); transform: none; max-width: none; overflow-x: auto; scrollbar-width: none; gap: 6px; font-size: 11.5px; }
   .v-pick::-webkit-scrollbar { display: none; }
   .pk-x { display: none; }

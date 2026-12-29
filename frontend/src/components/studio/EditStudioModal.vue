@@ -73,7 +73,7 @@ const TABS: TabDef[] = [
   { key: 'topopt', label: '拓扑晶格', icon: 'target', hint: 'SIMP 拓扑优化与 TPMS 晶格填充轻量化', comp: TopoptPanel },
   { key: 'ecad', label: '板壳配合', icon: 'bolt', hint: '导入 KiCad PCB，校核外壳内腔、限高、侧壁开孔与支撑柱', comp: EcadPanel },
   { key: 'import2d', label: '2D/图片', icon: 'image', hint: 'SVG/DXF 轮廓拉伸为 3D；图片转高度浮雕 / 铭牌（支持 AI 识图）', comp: Import2dPanel },
-  { key: 'drawingadv', label: '高级工程图', icon: 'doc', hint: '多页工程图：标题栏、剖视、局部放大、孔表、形位公差与明细栏', comp: DrawingAdvPanel },
+  { key: 'drawingadv', label: '高级工程图', icon: 'doc', hint: 'UG 制图式 3D→2D 多页工程图：三视图+等轴测、精确轮廓剖视图（45° 剖面线，按比例或按坐标 mm 定位）、标题栏、局部放大、孔表、形位公差与明细栏，导出 SVG/DXF/PDF', comp: DrawingAdvPanel },
   { key: 'motion', label: '运动仿真', icon: 'play', hint: '装配体旋转 / 爆炸动画 GIF，沿时间轴逐帧干涉检查', comp: MotionPanel },
   { key: 'realtime', label: '实时协作', icon: 'chat', hint: 'WebSocket 多人协作：在线成员、光标/页签同步、聊天与编辑锁', comp: RealtimePanel },
   { key: 'forming', label: '钣金成形', icon: 'archive', hint: '百叶窗、冲桥、压铆、沉孔、释放槽、包边校核与展开图', comp: FormingPanel },
