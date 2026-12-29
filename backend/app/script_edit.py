@@ -551,6 +551,12 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             lines = ["_L = max(result.bounding_box().size) * 2 + 10"]
         else:
             lines = ["_L = %s" % _fmt(max(0.5, g("depth", 10.0)))]
+        if htype == "tapered":
+            ta = min(60.0, max(0.5, g("taper", 5.0)))
+            lines.append("_tool = Pos(%s, %s, %s) * %sCone(%s, %s + _L * %s, _L, align=(Align.CENTER, Align.CENTER, Align.MIN))" % (
+                _fmt(x), _fmt(y), _fmt(z), rot, _fmt(r), _fmt(r), _fmt(math.tan(math.radians(ta)))))
+            lines.append("result = result - _tool")
+            return "# 锥形孔：入口直径 %s mm，锥角 %s°，孔底向外扩大\n" % (_fmt(d), _fmt(ta)) + "\n".join(lines)
         tools = ["Pos(0, 0, -1) * Cylinder(%s, _L + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))" % _fmt(r)]
         if htype == "counterbore":
             cb_r = max(r + 0.05, g("cb_d", d * 1.6) / 2.0)
@@ -572,6 +578,45 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
     if k == "shell":
         t = g("t", 2.0)
         opening = str(p.get("opening") or "top").lower()
+        direction = str(p.get("direction") or "inward").lower()
+        outward = direction in ("outward", "out", "外", "向外")
+        if outward:
+            sh_err = "抽壳失败：当前实体无法按壁厚 %s mm 向外偏置（实体形状过小或存在尖角），请减小壁厚" % _fmt(t)
+            lines = [
+                "_bb = result.bounding_box()",
+                "try:\n    _outer = offset(result, amount=%s, kind=Kind.INTERSECTION)\nexcept Exception as _e:\n    raise ValueError('%s') from _e" % (_fmt(t), sh_err),
+                "if _outer is None:\n    raise ValueError('%s')" % sh_err,
+                "result = _outer - result",
+            ]
+            if opening in ("top", "bottom", "both"):
+                cap_h = t + 2.0
+                if opening in ("top", "both"):
+                    lines += [
+                        "_cap = Pos(_bb.center().X, _bb.center().Y, _bb.max.Z + %s / 2) * Box(_bb.size.X + %s, _bb.size.Y + %s, %s)" % (
+                            _fmt(cap_h), _fmt(2 * t + 2), _fmt(2 * t + 2), _fmt(cap_h)),
+                        "result = result - _cap",
+                    ]
+                if opening in ("bottom", "both"):
+                    lines += [
+                        "_cap = Pos(_bb.center().X, _bb.center().Y, _bb.min.Z - %s / 2) * Box(_bb.size.X + %s, _bb.size.Y + %s, %s)" % (
+                            _fmt(cap_h), _fmt(2 * t + 2), _fmt(2 * t + 2), _fmt(cap_h)),
+                        "result = result - _cap",
+                    ]
+            elif opening == "pick":
+                x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+                nrm = vec3("nrm")
+                _n = ("Vector(%s, %s, %s)" % (_fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2]))) if nrm else None
+                pt = "Vector(%s, %s, %s)" % (_fmt(x), _fmt(y), _fmt(z))
+                if _n is None:
+                    _n = "min(result.faces(), key=lambda _f: _f.distance_to(%s)).normal_at()" % pt
+                lines += [
+                    "_S = max(result.bounding_box().size) * 2 + 20",
+                    "_pt = %s" % pt,
+                    "_pn = %s" % _n,
+                    "_cap = Plane(origin=_pt, z_dir=_pn) * Box(_S, _S, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))" % _fmt(2 * t + 2.0),
+                    "result = result - _cap",
+                ]
+            return "\n".join(lines)
         shell_err = "抽壳失败：当前实体无法按壁厚 %s mm 向内偏置（实体已有薄壁/柱体或形状过小），请减小壁厚" % _fmt(t)
         lines = [
             "_bb = result.bounding_box()",
@@ -636,20 +681,32 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             pl = plane if abs(off) < 1e-9 else "%s.offset(%s)" % (plane, _fmt(off))
         return ("_pl = %s\n_m = mirror(result, about=_pl)\nresult = result + _m if %s else _m") % (
             pl, "True" if keep_orig else "False")
-    if k == "boolean_box":
-        mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
-        return ("_tool = Pos(%s, %s, %s) * Box(%s, %s, %s)\n%s") % (
-            _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("l", 20)), _fmt(g("w", 20)), _fmt(g("h", 20)), mode)
-    if k == "boolean_cylinder":
-        mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
-        return ("_tool = Pos(%s, %s, %s) * Cylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))\n%s") % (
-            _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("d", 10) / 2.0), _fmt(g("h", 20)), mode)
+    if k in ("boolean_box", "boolean_cylinder", "boolean_cone"):
+        mode = str(p.get("mode") or "subtract").lower()
+        if k == "boolean_box":
+            tool = "_tool = Pos(%s, %s, %s) * Box(%s, %s, %s)" % (
+                _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("l", 20)), _fmt(g("w", 20)), _fmt(g("h", 20)))
+        elif k == "boolean_cylinder":
+            tool = "_tool = Pos(%s, %s, %s) * Cylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))" % (
+                _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("d", 10) / 2.0), _fmt(g("h", 20)))
+        else:
+            tool = "_tool = Pos(%s, %s, %s) * Cone(%s, %s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))" % (
+                _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("d", 10) / 2.0), _fmt(g("d2", 20) / 2.0), _fmt(g("h", 20)))
+        if mode in ("add", "union", "fuse"):
+            op = "result = result + _tool"
+        elif mode in ("intersect", "common", "intersection"):
+            op = ("try:\n    _tmp = result & _tool\nexcept Exception as _e:\n    raise ValueError('布尔相交失败：实体与工具没有重叠区域') from _e\n"
+                  "if _tmp is None or _tmp.volume <= 1e-6:\n    raise ValueError('布尔相交失败：实体与工具没有重叠区域')\nresult = _tmp")
+        else:
+            op = "result = result - _tool"
+        return tool + "\n" + op
     if k in ("push_pull", "offset_face"):
         x, y, z = g("x", 0), g("y", 0), g("z", 0)
         delta = g("delta", 2.0)
         if abs(delta) < 1e-9:
             delta = 2.0
         return (
+            "import math\n"
             "_pt = Vector(%s, %s, %s)\n"
             "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
             "if _face.geom_type != GeomType.PLANE:\n"
@@ -807,6 +864,273 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             "_rib = extrude(%s * make_face(Polyline((0, 0), (%s, 0), (0, %s), close=True)), amount=%s / 2, both=True)\n"
             "_tool = Pos(%s, %s, %s) * _rib\n%s"
         ) % (plane, _fmt(L), _fmt(H), _fmt(W), _fmt(x), _fmt(y), _fmt(z), mode)
+    if k == "offset_region":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        delta = g("delta", 2.0)
+        if abs(delta) < 1e-9:
+            delta = 2.0
+        return (
+            "import math\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "_gt = _face.geom_type\n"
+            "_d = %s\n"
+            "if _gt == GeomType.PLANE:\n"
+            "    try:\n"
+            "        _pad = extrude(_face, amount=abs(_d) if _d > 0 else -abs(_d))\n"
+            "    except Exception as _e:\n"
+            "        raise ValueError('偏置区域失败：偏置量过大或与相邻特征冲突') from _e\n"
+            "    result = result + _pad if _d > 0 else result - _pad\n"
+            "elif _gt == GeomType.CYLINDER:\n"
+            "    from cadlib import cylinder_params\n"
+            "    _C, _A, _r = cylinder_params(_face)\n"
+            "    _ax = max(range(3), key=lambda i: abs((_A.X, _A.Y, _A.Z)[i]))\n"
+            "    _av = (_A.X, _A.Y, _A.Z)[_ax]\n"
+            "    if abs(_av) < 0.99:\n"
+            "        raise ValueError('偏置区域失败：圆柱面仅支持与坐标轴平行的完整圆柱面')\n"
+            "    _A0 = _A * (1.0 if _av > 0 else -1.0)\n"
+            "    _bb = _face.bounding_box()\n"
+            "    _mn = (_bb.min.X, _bb.min.Y, _bb.min.Z)[_ax]\n"
+            "    _mx = (_bb.max.X, _bb.max.Y, _bb.max.Z)[_ax]\n"
+            "    _cc = (_C.X, _C.Y, _C.Z)[_ax]\n"
+            "    _O = _C + _A0 * (_mn - _cc)\n"
+            "    _h = _mx - _mn\n"
+            "    if _face.area < 0.9 * 2 * math.pi * _r * _h:\n"
+            "        raise ValueError('偏置区域失败：仅支持完整整圈圆柱面（部分圆柱面请用替换面或删除圆角）')\n"
+            "    _fp = _face.position_at(0.5, 0.5)\n"
+            "    _fn = _face.normal_at()\n"
+            "    _boss = (_fp - _C).dot(_fn) > 0\n"
+            "    _rb = _r + _d if _boss else _r - _d\n"
+            "    if _rb <= 0.05:\n"
+            "        raise ValueError('偏置区域失败：偏置后半径 ' + str(round(_rb, 2)) + ' mm 无效，请减小偏置量')\n"
+            "    _pl = Plane(origin=_O, z_dir=_A0)\n"
+            "    _ring = _pl * Cylinder(max(_r, _rb), _h, align=(Align.CENTER, Align.CENTER, Align.MIN)) - _pl * Cylinder(min(_r, _rb), _h, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+            "    try:\n"
+            "        result = result + _ring if _d > 0 else result - _ring\n"
+            "    except Exception as _e:\n"
+            "        raise ValueError('偏置区域失败：圆柱面偏置后与相邻结构冲突') from _e\n"
+            "else:\n"
+            "    raise ValueError('偏置区域失败：请拾取平面或完整圆柱面（其他曲面请用整体偏置/加厚）')"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(delta))
+    if k in ("delete_blend", "resize_blend"):
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        resize = k == "resize_blend"
+        verb = "调整圆角/倒角" if resize else "删除圆角/倒角"
+        lines = [
+            "import math",
+            "_pt = Vector(%s, %s, %s)" % (_fmt(x), _fmt(y), _fmt(z)),
+            "_faces = list(result.faces())",
+            "_fi = min(range(len(_faces)), key=lambda i: _faces[i].distance_to(_pt))",
+            "_face = _faces[_fi]",
+            "_S = max(result.bounding_box().size) * 4 + 200",
+            "_BIG = Box(_S, _S, _S)",
+            "_gt = _face.geom_type",
+            "if _gt == GeomType.CYLINDER:",
+            "    _kind = 'fillet'",
+            "    from cadlib import cylinder_params",
+            "    _C, _A, _r = cylinder_params(_face)",
+            "    _ax = max(range(3), key=lambda i: abs((_A.X, _A.Y, _A.Z)[i]))",
+            "    _av = (_A.X, _A.Y, _A.Z)[_ax]",
+            "    if abs(_av) < 0.99:",
+            "        raise ValueError('%s失败：仅支持与坐标轴平行的圆柱圆角面')" % verb,
+            "    _A0 = _A * (1.0 if _av > 0 else -1.0)",
+            "    _bb = _face.bounding_box()",
+            "    _mn = (_bb.min.X, _bb.min.Y, _bb.min.Z)[_ax]",
+            "    _mx = (_bb.max.X, _bb.max.Y, _bb.max.Z)[_ax]",
+            "    _cc = (_C.X, _C.Y, _C.Z)[_ax]",
+            "    _O = _C + _A0 * (_mn - _cc)",
+            "    _h = _mx - _mn",
+            "    _fc = _face.position_at(0.5, 0.5)",
+            "    _fn = _face.normal_at()",
+            "elif _gt == GeomType.PLANE:",
+            "    _kind = 'chamfer'",
+            "    _fc = _face.position_at(0.5, 0.5)",
+            "    _fn = _face.normal_at()",
+            "    _long = max(_face.edges(), key=lambda _e: _e.length)",
+            "    _A0 = _long.tangent_at(0.5)",
+            "else:",
+            "    raise ValueError('%s失败：请拾取圆角面（圆柱面）或倒角面（平面）')" % verb,
+            "_nb = []",
+            "for _j in range(len(_faces)):",
+            "    if _j == _fi:",
+            "        continue",
+            "    _g = _faces[_j]",
+            "    _hit = False",
+            "    for _e in _face.edges():",
+            "        _ec = _e.center()",
+            "        for _e2 in _g.edges():",
+            "            if (_e2.center() - _ec).length < 1e-3:",
+            "                _hit = True",
+            "                break",
+            "        if _hit:",
+            "            break",
+            "    if _hit:",
+            "        _nb.append(_j)",
+            "if len(_nb) < 3:",
+            "    raise ValueError('%s失败：未找到与该面相邻的平面，该面不是可识别的圆角/倒角')" % verb,
+            "_sides = []",
+            "_ends = []",
+            "for _j in _nb:",
+            "    _g = _faces[_j]",
+            "    if _g.geom_type != GeomType.PLANE:",
+            "        raise ValueError('%s失败：相邻面不是平面，不是可识别的圆角/倒角')" % verb,
+            "    _n = _g.normal_at()",
+            "    if abs(_n.dot(_A0)) < 0.05:",
+            "        _sides.append(_j)",
+            "    elif abs(_n.dot(_A0)) > 0.95:",
+            "        _ends.append(_j)",
+            "if len(_sides) != 2 or len(_ends) < 1 or len(_sides) + len(_ends) != len(_nb):",
+            "    raise ValueError('%s失败：拾取面相邻结构不是标准圆角/倒角（需与两个侧面及端面相邻）')" % verb,
+            "_f1 = _faces[_sides[0]]",
+            "_f2 = _faces[_sides[1]]",
+            "_p1 = _f1.position_at(0.5, 0.5)",
+            "_n1 = _f1.normal_at()",
+            "_p2 = _f2.position_at(0.5, 0.5)",
+            "_n2 = _f2.normal_at()",
+            "_k = _n1.dot(_n2)",
+            "_det = 1.0 - _k * _k",
+            "if _det < 0.01:",
+            "    raise ValueError('%s失败：两侧相邻面互相平行，无法恢复尖角')" % verb,
+            "_d1 = _n1.dot(_fc - _p1)",
+            "_d2 = _n2.dot(_fc - _p2)",
+            "_Q = _fc + _n1 * ((-_d1 + _k * _d2) / _det) + _n2 * ((-_d2 + _k * _d1) / _det)",
+            "_cuts = []",
+            "for _j in _ends:",
+            "    _g = _faces[_j]",
+            "    _cuts.append((_g.position_at(0.5, 0.5), _g.normal_at()))",
+            "if _kind == 'chamfer':",
+            "    _sf = 1.0 if _fn.dot(_Q - _fc) >= 0 else -1.0",
+            "    _cuts.append((_fc, _fn * (-_sf)))",
+            "    _sl = _BIG",
+            "    for _j in _sides:",
+            "        _g = _faces[_j]",
+            "        _pg = _g.position_at(0.5, 0.5)",
+            "        _n = _g.normal_at()",
+            "        _sg = 1.0 if _n.dot(_fc - _pg) >= 0 else -1.0",
+            "        _cuts.append((_pg, _n * (-_sg)))",
+            "else:",
+            "    _sl = _BIG - Plane(origin=_C - _A0 * (_S / 2), z_dir=_A0) * Cylinder(_r, _S, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+            "    for _j in _sides:",
+            "        _g = _faces[_j]",
+            "        _pg = _g.position_at(0.5, 0.5)",
+            "        _n = _g.normal_at()",
+            "        _sg = 1.0 if _n.dot(_C - _pg) >= 0 else -1.0",
+            "        _cuts.append((_pg, _n * (-_sg)))",
+            "        _sc = 1.0 if _n.dot(_Q - _C) >= 0 else -1.0",
+            "        _cuts.append((_C, _n * (-_sc)))",
+            "for _o, _w in _cuts:",
+            "    _hp = Plane(origin=_o, z_dir=_w) * Box(_S, _S, _S, align=(Align.CENTER, Align.CENTER, Align.MAX))",
+            "    try:",
+            "        _sl = _sl & _hp",
+            "    except Exception as _e:",
+            "        raise ValueError('%s失败：无法构造恢复尖角所需的区域') from _e" % verb,
+            "    if _sl is None or _sl.volume <= 1e-6:",
+            "        raise ValueError('%s失败：未能识别该圆角/倒角周围的结构')" % verb,
+            "try:",
+            "    _inside = result.is_inside(_sl.center())",
+            "except Exception:",
+            "    _inside = False",
+            "try:",
+            "    result = result - _sl if _inside else result + _sl",
+            "except Exception as _e:",
+            "    raise ValueError('%s失败：恢复尖角的布尔运算失败') from _e" % verb,
+            "try:",
+            "    result = result.clean()",
+            "except Exception:",
+            "    pass",
+        ]
+        if resize:
+            new_r = max(0.05, g("r", g("radius", 2.0)))
+            l1 = max(0.05, g("length", 2.0))
+            l2 = max(0.0, g("length2", 0.0))
+            lines += [
+                "_edges = []",
+                "for _e in result.edges():",
+                "    _vs = _e.vertices()",
+                "    if len(_vs) < 2:",
+                "        continue",
+                "    _ok = True",
+                "    for _v in _vs:",
+                "        _vp = Vector(_v.X, _v.Y, _v.Z)",
+                "        if abs(_n1.dot(_vp - _p1)) > 1e-3 or abs(_n2.dot(_vp - _p2)) > 1e-3:",
+                "            _ok = False",
+                "            break",
+                "    if _ok:",
+                "        _edges.append(_e)",
+                "if not _edges:",
+                "    raise ValueError('调整圆角/倒角失败：恢复尖角后未找到对应的棱边')",
+                "if _kind == 'fillet':",
+                "    try:",
+                "        result = fillet(_edges, radius=%s)" % _fmt(new_r),
+                "    except Exception as _e:",
+                "        raise ValueError('调整圆角失败：新半径 %s mm 过大或与相邻特征冲突，请减小半径') from _e" % _fmt(new_r),
+                "else:",
+                "    try:",
+            ]
+            if l2 > 0.01 and abs(l2 - l1) > 1e-6:
+                lines += [
+                    "        result = chamfer(_edges, length=%s, length2=%s)" % (_fmt(l1), _fmt(l2)),
+                    "    except Exception as _e:",
+                    "        raise ValueError('调整倒角失败：倒角尺寸 %s/%s mm 过大或不支持非对称倒角，请调整尺寸') from _e" % (_fmt(l1), _fmt(l2)),
+                ]
+            else:
+                lines += [
+                    "        result = chamfer(_edges, length=%s)" % _fmt(l1),
+                    "    except Exception as _e:",
+                    "        raise ValueError('调整倒角失败：新倒角尺寸 %s mm 过大或与相邻特征冲突，请减小尺寸') from _e" % _fmt(l1),
+                ]
+        return "\n".join(lines)
+    if k == "rotate_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        axis = str(p.get("axis") or "y").lower()
+        if axis not in ("x", "y", "z"):
+            axis = "y"
+        ev = {"x": "Vector(1, 0, 0)", "y": "Vector(0, 1, 0)", "z": "Vector(0, 0, 1)"}[axis]
+        ang = g("angle", 10.0)
+        return (
+            "import math\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "if _face.geom_type != GeomType.PLANE:\n"
+            "    raise ValueError('旋转面失败：请拾取平面（倾斜平面）')\n"
+            "_n0 = _face.normal_at()\n"
+            "_fc = _face.position_at(0.5, 0.5)\n"
+            "_e = %s\n"
+            "_ang = math.radians(%s)\n"
+            "_cs = math.cos(_ang)\n"
+            "_sn = math.sin(_ang)\n"
+            "_R = lambda v: v * _cs + _e.cross(v) * _sn + _e * (_e.dot(v) * (1.0 - _cs))\n"
+            "_piv = _pt - _n0 * _n0.dot(_pt - _fc)\n"
+            "_n1 = _R(_n0)\n"
+            "_p1 = _piv + _R(_fc - _piv)\n"
+            "_bb = result.bounding_box()\n"
+            "_w = _n1 if _n1.dot(_bb.center() - _p1) < 0 else _n1 * -1.0\n"
+            "_S = max(_bb.size) * 2 + 100\n"
+            "_half = Plane(origin=_p1, z_dir=_w) * Box(_S, _S, _S, align=(Align.CENTER, Align.CENTER, Align.MAX))\n"
+            "try:\n"
+            "    _base = result & _half\n"
+            "except Exception:\n"
+            "    _base = None\n"
+            "if _base is None or _base.volume <= 1e-6:\n"
+            "    raise ValueError('旋转面失败：旋转角度过大，实体被完全切除')\n"
+            "_den = _n1.dot(_n0)\n"
+            "_ext = None\n"
+            "if abs(_den) > 0.05:\n"
+            "    _fb = _face.bounding_box()\n"
+            "    _H = max(_n1.dot(_p1 - Vector(_qx, _qy, _qz)) for _qx in (_fb.min.X, _fb.max.X) for _qy in (_fb.min.Y, _fb.max.Y) for _qz in (_fb.min.Z, _fb.max.Z)) / _den\n"
+            "    if _H > 0.01:\n"
+            "        try:\n"
+            "            _ext = extrude(_face, amount=_H) & _half\n"
+            "        except Exception:\n"
+            "            _ext = None\n"
+            "if _ext is not None and _ext.volume > 1e-6:\n"
+            "    try:\n"
+            "        result = _base + _ext\n"
+            "    except Exception as _e:\n"
+            "        raise ValueError('旋转面失败：旋转后的延伸区域无法与原实体合并') from _e\n"
+            "else:\n"
+            "    result = _base"
+        ) % (_fmt(x), _fmt(y), _fmt(z), ev, _fmt(ang))
     if k == "clean":
         return "try:\n    result = result.clean()\nexcept Exception:\n    pass"
     raise ValueError("不支持的特征类型：%s" % kind)

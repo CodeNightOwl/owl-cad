@@ -90,6 +90,12 @@ const pickIsPlane = computed(() => {
   const p = viewerPick.value
   return !!p && p.kind === 'face' && p.meta?.t === 'plane'
 })
+// 圆角面是圆柱面、倒角面是平面：可做删除/调整圆角倒角
+const pickIsBlend = computed(() => {
+  const p = viewerPick.value
+  if (!p || p.kind !== 'face') return false
+  return p.meta?.t === 'cylinder' || p.meta?.t === 'plane'
+})
 // 竖直侧面（法向近似水平）才能按默认 +Z 脱模方向拔模；曲面（圆柱/圆锥等）也可拔模
 const pickCanDraft = computed(() => {
   const p = viewerPick.value
@@ -755,10 +761,16 @@ onMounted(initialLoad)
               <template v-if="pickIsPlane">
                 <button class="btn btn-sm" title="在拾取的平面上打孔（可选沉头/埋头/螺纹孔/通孔）" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
                 <button class="btn btn-sm" title="把拾取的平面沿法线推拉偏移" @click="openStudio('direct', 'push_pull')"><Icon name="layers" :size="14" /><span>推拉</span></button>
+                <button class="btn btn-sm" title="让拾取的平面绕坐标轴倾斜一个角度（旋转面）" @click="openStudio('direct', 'rotate_face')"><Icon name="edit" :size="14" /><span>倾斜</span></button>
                 <button class="btn btn-sm" title="把拾取的平面替换到新的位置" @click="openStudio('direct', 'replace_face')"><Icon name="edit" :size="14" /><span>替换面</span></button>
                 <button class="btn btn-sm" title="以拾取的平面为镜像面对镜像" @click="openStudio('direct', 'mirror')"><Icon name="layers" :size="14" /><span>镜像</span></button>
               </template>
-              <button v-if="pickIsFace" class="btn btn-sm" title="以拾取的面作为开口抽壳" @click="openStudio('direct', 'shell')"><Icon name="box" :size="14" /><span>抽壳</span></button>
+              <template v-if="pickIsFace">
+                <button class="btn btn-sm" title="偏置拾取的面：平面推拉偏移，完整圆柱面改变孔/凸台半径" @click="openStudio('direct', 'offset_region')"><Icon name="layers" :size="14" /><span>偏置区域</span></button>
+                <button v-if="pickIsBlend" class="btn btn-sm" title="删除拾取的圆角（圆柱面）或倒角（平面），恢复尖角" @click="openStudio('direct', 'delete_blend')"><Icon name="edges" :size="14" /><span>删圆角</span></button>
+                <button v-if="pickIsBlend" class="btn btn-sm" title="调整拾取的圆角半径或倒角距离" @click="openStudio('direct', 'resize_blend')"><Icon name="ruler" :size="14" /><span>改圆角</span></button>
+                <button class="btn btn-sm" title="以拾取的面作为开口抽壳" @click="openStudio('direct', 'shell')"><Icon name="box" :size="14" /><span>抽壳</span></button>
+              </template>
               <button v-if="pickIsFace && pickCanDraft" class="btn btn-sm" title="对拾取的面拔模（可改角度/脱模方向/中性面）" @click="openStudio('direct', 'draft')"><Icon name="ruler" :size="14" /><span>拔模</span></button>
               <button class="btn btn-sm" title="打开直接编辑（拾取驱动）" @click="openStudio('direct', '')"><Icon name="wrench" :size="14" /><span>直接编辑</span></button>
               <button class="btn btn-sm" title="把拾取元素带入 AI 对话上下文，让 AI 针对该元素修改" @click="usePickInChat"><Icon name="chat" :size="14" /><span>问 AI</span></button>

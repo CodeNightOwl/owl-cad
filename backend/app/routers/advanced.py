@@ -429,6 +429,27 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
             prm["axis"] = axis
         if prm.get("offset") in (None, ""):
             prm["offset"] = (cx, cy, cz)[{"x": 0, "y": 1, "z": 2}[axis]]
+    elif kind in ("delete_blend", "resize_blend"):
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="删除/调整圆角需要拾取圆角面（圆柱面）或倒角面（平面）：请点击模型表面")
+        if face_t and face_t not in ("plane", "cylinder"):
+            raise HTTPException(status_code=400, detail="仅支持圆角面（圆柱面）或倒角面（平面）：当前拾取的不是圆角/倒角面")
+    elif kind == "offset_region":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="偏置区域需要拾取平面或完整圆柱面：请点击模型表面")
+        if face_t and face_t not in ("plane", "cylinder"):
+            raise HTTPException(status_code=400, detail="偏置区域仅支持平面或完整圆柱面（其他曲面请用整体偏置/加厚）")
+    elif kind == "rotate_face":
+        if pick_type != "face" or (face_t and face_t != "plane"):
+            raise HTTPException(status_code=400, detail="旋转面（倾斜）需要拾取平面：请点击模型上的平面表面")
+        axis = str(prm.get("axis") or "").lower()
+        if axis not in ("x", "y", "z"):
+            if nrm_v is not None:
+                ax = max(range(3), key=lambda i: abs(nrm_v[i]))
+                axis = ("y", "x", "y")[ax]
+            else:
+                axis = "y"
+            prm["axis"] = axis
     elif kind == "mirror":
         if pick_type == "face":
             if face_t and face_t != "plane":

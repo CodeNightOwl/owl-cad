@@ -17,6 +17,7 @@ __all__ = [
     "rounded_box", "shell", "lid", "closed_enclosure",
     "boss", "corner_bosses", "standoffs", "rib", "ribs",
     "vent_grille", "rect_cutout", "round_cutout", "panel_cutouts",
+    "cylinder_params",
 ]
 
 
@@ -255,3 +256,13 @@ def panel_cutouts(width, height, thickness, items, x=0.0, y=0.0, z=0.0, rotate_z
     if rotate_z:
         part = Rot(0, 0, float(rotate_z)) * part
     return part.translate((x, y, z))
+
+
+def cylinder_params(face):
+    """读取圆柱面的几何参数，返回 (轴上一点 Vector, 轴向单位 Vector, 半径 float)。"""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    cyl = BRepAdaptor_Surface(face.wrapped).Cylinder()
+    loc = cyl.Location()
+    d = cyl.Axis().Direction()
+    return Vector(loc.X(), loc.Y(), loc.Z()), Vector(d.X(), d.Y(), d.Z()), float(cyl.Radius())

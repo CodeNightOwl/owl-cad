@@ -49,7 +49,7 @@ function resetForm() {
   // 拾取模式下用拾取点预填坐标/方向
   const p = pick.value
   if (p && usePickNow.value) {
-    if (['push_pull', 'boolean_box', 'boolean_cylinder', 'draft', 'replace_face', 'hole'].includes(op.value)) {
+    if (['push_pull', 'boolean_box', 'boolean_cylinder', 'boolean_cone', 'draft', 'replace_face', 'hole', 'offset_region', 'rotate_face', 'delete_blend', 'resize_blend'].includes(op.value)) {
       const c = pickCenter()
       setXYZ(base, c)
     }
@@ -71,6 +71,12 @@ function resetForm() {
       const ai = n.indexOf(Math.max(n[0], n[1], n[2]))
       base.axis = ['x', 'y', 'z'][ai]
       base.offset = String(Number(fmtNum(pickCenter()[ai], 2)))
+    }
+    if (op.value === 'rotate_face' && nrm) {
+      // 旋转轴默认取与拾取面主法向垂直的水平轴：顶/底面(z)→y，侧面(y)→x，侧面(x)→y
+      const n = nrm.map((x) => Math.abs(x))
+      const ai = n.indexOf(Math.max(n[0], n[1], n[2]))
+      base.axis = ['y', 'x', 'y'][ai]
     }
     if (op.value === 'shell' && p.kind === 'face') base.opening = 'pick'
     if (op.value === 'draft') base.selector = 'pick'
@@ -99,6 +105,17 @@ const fields = computed<OpField[]>(() => {
     else if (op.value === 'hole') list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
     else if (op.value === 'draft') list = list.filter((f) => !['selector', 'x', 'y', 'z'].includes(f.key))
     else if (op.value === 'replace_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
+    else if (op.value === 'rotate_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
+    else if (['delete_blend', 'offset_region'].includes(op.value)) list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
+    else if (op.value === 'resize_blend') {
+      // 圆角面只显示半径，倒角面只显示倒角距离
+      const isCyl = pick.value?.meta?.t === 'cylinder'
+      list = list.filter((f) => {
+        if (['x', 'y', 'z'].includes(f.key)) return false
+        if (isCyl) return f.key === 'r'
+        return f.key === 'length' || f.key === 'length2'
+      })
+    }
     else if (['mirror', 'split', 'trim'].includes(op.value)) list = list.filter((f) => !['plane', 'offset'].includes(f.key))
     else if (op.value === 'shell') list = list.filter((f) => f.key !== 'opening')
   }

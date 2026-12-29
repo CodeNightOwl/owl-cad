@@ -35,6 +35,12 @@ const SEL_EDGE = [
 const MODES = [
   { value: 'subtract', label: '切除' },
   { value: 'add', label: '合并（加料）' },
+  { value: 'intersect', label: '相交（取交集）' },
+]
+
+const SHELL_DIRS = [
+  { value: 'inward', label: '向内（保留外形）' },
+  { value: 'outward', label: '向外（外形加厚）' },
 ]
 
 const PLANES = [
@@ -60,6 +66,7 @@ const HOLE_TYPES = [
   { value: 'counterbore', label: '沉头孔（柱形沉孔）' },
   { value: 'countersink', label: '埋头孔（锥形沉孔）' },
   { value: 'thread', label: '螺纹孔（按底孔建模）' },
+  { value: 'tapered', label: '锥形孔（锥销/沉孔）' },
 ]
 
 const DRAFT_FACES = [
@@ -106,7 +113,7 @@ export const OP_DEFS: OpDef[] = [
   },
   {
     value: 'hole', label: '打孔 Hole', group: '圆角 · 倒角 · 孔 · 壳',
-    hint: '从拾取平面（或坐标点）向实体内部钻孔：普通孔 / 沉头孔 / 埋头孔 / 螺纹孔，可盲孔或通孔',
+    hint: '从拾取平面（或坐标点）向实体内部钻孔：普通孔 / 沉头孔 / 埋头孔 / 螺纹孔 / 锥形孔，可盲孔或通孔',
     pickOn: ['plane'],
     fields: [
       { key: 'type', label: '孔类型', def: 'simple', type: 'select', options: HOLE_TYPES },
@@ -118,6 +125,7 @@ export const OP_DEFS: OpDef[] = [
       { key: 'cs_d', label: '埋头直径 mm', def: 12, type: 'number', step: 0.5, showIf: { key: 'type', in: ['countersink'] } },
       { key: 'cs_angle', label: '埋头锥角 °', def: 90, type: 'number', step: 5, showIf: { key: 'type', in: ['countersink'] } },
       { key: 'pitch', label: '螺距 mm', def: 1.25, type: 'number', step: 0.25, showIf: { key: 'type', in: ['thread'] } },
+      { key: 'taper', label: '锥角 °（半锥角）', def: 5, type: 'number', step: 0.5, showIf: { key: 'type', in: ['tapered'] } },
       { key: 'axis', label: '轴向', def: 'z', type: 'select', options: AXES },
       { key: 'x', label: 'X', def: 0, type: 'number' },
       { key: 'y', label: 'Y', def: 0, type: 'number' },
@@ -126,15 +134,39 @@ export const OP_DEFS: OpDef[] = [
   },
   {
     value: 'shell', label: '抽壳 Shell', group: '圆角 · 倒角 · 孔 · 壳',
-    hint: '按壁厚掏空实体，可打开顶面/底面或直接以拾取的面作为开口',
+    hint: '按壁厚掏空实体（向内或向外加厚），可打开顶面/底面或直接以拾取的面作为开口',
     pickOn: ['face'],
     fields: [
       { key: 't', label: '壁厚 mm', def: 2, type: 'number', step: 0.5 },
+      { key: 'direction', label: '偏置方向', def: 'inward', type: 'select', options: SHELL_DIRS },
       { key: 'opening', label: '开口', def: 'top', type: 'select', options: [
         { value: 'top', label: '顶面' }, { value: 'bottom', label: '底面' },
         { value: 'both', label: '上下都开' }, { value: 'none', label: '封闭' },
         { value: 'pick', label: '拾取的面（按法向开孔）' },
       ] },
+    ],
+  },
+  {
+    value: 'delete_blend', label: '删除圆角/倒角 Delete Blend', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '拾取圆角面（圆柱面）或倒角面（平面），恢复为原来的尖角',
+    pickOn: ['face'],
+    fields: [
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'resize_blend', label: '调整圆角/倒角 Resize Blend', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '拾取圆角面或倒角面并修改尺寸：圆角用半径，倒角用倒角距离',
+    pickOn: ['face'],
+    fields: [
+      { key: 'r', label: '圆角半径 mm（拾取圆角面时生效）', def: 2, type: 'number', step: 0.5 },
+      { key: 'length', label: '倒角距离 mm（拾取倒角面时生效）', def: 2, type: 'number', step: 0.5 },
+      { key: 'length2', label: '倒角另一面距离 mm（0=对称）', def: 0, type: 'number', step: 0.5 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
     ],
   },
   // ── 面编辑 ──
@@ -170,6 +202,29 @@ export const OP_DEFS: OpDef[] = [
     fields: [
       { key: 'axis', label: '方向轴', def: 'z', type: 'select', options: AXES },
       { key: 'offset', label: '目标位置 mm（从原点量起）', def: '', type: 'number', hint: '留空则使用拾取点在该轴上的坐标' },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'offset_region', label: '偏置区域 Offset Region', group: '面编辑',
+    hint: '偏移拾取的平面（同推拉）或完整圆柱面（改变孔/凸台半径：正=沿面外法向，孔变小/凸台变大）',
+    pickOn: ['face'],
+    fields: [
+      { key: 'delta', label: '偏移 mm（负值反向）', def: 1, type: 'number', step: 0.5 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'rotate_face', label: '旋转面（倾斜）Rotate Face', group: '面编辑',
+    hint: '让拾取的平面绕通过拾取点的坐标轴旋转一个角度（右手法则，相邻面自动延伸/修剪）',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'axis', label: '旋转轴', def: 'y', type: 'select', options: AXES },
+      { key: 'angle', label: '角度 °（右手法则）', def: 10, type: 'number', step: 5 },
       { key: 'x', label: '点 X', def: 0, type: 'number' },
       { key: 'y', label: '点 Y', def: 0, type: 'number' },
       { key: 'z', label: '点 Z', def: 0, type: 'number' },
@@ -267,7 +322,7 @@ export const OP_DEFS: OpDef[] = [
   // ── 布尔 · 筋板 · 清理 ──
   {
     value: 'boolean_box', label: '布尔方块', group: '布尔 · 筋板 · 清理',
-    hint: '加料或切除一个长方体（中心位于 x,y,z）',
+    hint: '加料、切除或取交集一个长方体（中心位于 x,y,z）',
     pickOn: ['edge', 'face', 'plane'],
     fields: [
       { key: 'x', label: 'X', def: 0, type: 'number' },
@@ -281,13 +336,27 @@ export const OP_DEFS: OpDef[] = [
   },
   {
     value: 'boolean_cylinder', label: '布尔圆柱', group: '布尔 · 筋板 · 清理',
-    hint: '加料或切除一个圆柱（底面中心位于 x,y,z）',
+    hint: '加料、切除或取交集一个圆柱（底面中心位于 x,y,z）',
     pickOn: ['edge', 'face', 'plane'],
     fields: [
       { key: 'x', label: 'X', def: 0, type: 'number' },
       { key: 'y', label: 'Y', def: 0, type: 'number' },
       { key: 'z', label: 'Z', def: 0, type: 'number' },
       { key: 'd', label: '直径 mm', def: 10, type: 'number' },
+      { key: 'h', label: '高度 mm', def: 20, type: 'number' },
+      { key: 'mode', label: '方式', def: 'subtract', type: 'select', options: MODES },
+    ],
+  },
+  {
+    value: 'boolean_cone', label: '布尔圆锥/圆台', group: '布尔 · 筋板 · 清理',
+    hint: '加料、切除或取交集一个圆锥/圆台（底面中心位于 x,y,z，沿 +Z 生长；顶径 0 为尖锥）',
+    pickOn: ['edge', 'face', 'plane'],
+    fields: [
+      { key: 'x', label: 'X', def: 0, type: 'number' },
+      { key: 'y', label: 'Y', def: 0, type: 'number' },
+      { key: 'z', label: 'Z', def: 0, type: 'number' },
+      { key: 'd', label: '底径 mm', def: 10, type: 'number' },
+      { key: 'd2', label: '顶径 mm（0=尖顶）', def: 0, type: 'number' },
       { key: 'h', label: '高度 mm', def: 20, type: 'number' },
       { key: 'mode', label: '方式', def: 'subtract', type: 'select', options: MODES },
     ],
