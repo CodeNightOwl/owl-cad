@@ -1,0 +1,38 @@
+{
+  "id": "/",
+  "name": "Owl-cad · AI 3D 建模",
+  "short_name": "Owl-cad",
+  "description": "AI 驱动的 3D 建模工作台：塑胶外壳、钣金外壳、机械零件，描述需求即可生成并导出 STL / STEP / 展开图 / 2D 工程图",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "theme_color": "#070b16",
+  "background_color": "#070b16",
+  "categories": ["productivity", "utilities", "graphics"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "参数化模板库",
+      "short_name": "模板库",
+      "description": "从经过验证的参数化模板快速生成 3D 模型",
+      "url": "/templates",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "我的项目",
+      "short_name": "项目",
+      "description": "查看和继续编辑我的 3D 项目",
+      "url": "/",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

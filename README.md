@@ -1,0 +1,753 @@
+# Owl-cad
+
+**中文** | [English](README.en.md)
+
+> Owl-cad（猫头鹰 CAD）是一个自托管的 **AI 驱动 3D 建模工作台**：用自然语言描述需求，或从参数化模板出发，即可生成可制造的塑胶外壳、钣金件与机械零件；自动输出 3D 模型、2D 工程图、钣金展开图、BOM 清单和加工分析报告。
+
+![工作区](docs/images/workspace.png)
+
+技术栈：后端 **Python + FastAPI + build123d（OpenCASCADE）**，前端 **Vue 3 + TypeScript + Three.js**，数据存储为 SQLite，支持多用户、多版本、只读分享、PWA 离线外壳与 Docker/Systemd 自托管部署。
+
+> 项目早期内部代号为 `cadforge`，为避免破坏已有数据与配置，环境变量（`CADFORGE_*`）、数据库文件名及部分内部标识仍沿用 `cadforge` 前缀，对外品牌名统一为 **Owl-cad**（v1.1.0）。
+
+---
+
+## 目录
+
+- [核心亮点](#核心亮点)
+- [功能详解](#功能详解)
+  - [1. 账号、多用户与安全](#1-账号多用户与安全)
+  - [2. 项目与版本管理](#2-项目与版本管理)
+  - [3. 五种建模分类](#3-五种建模分类)
+  - [4. 30 个内置参数化模板](#4-30-个内置参数化模板)
+  - [5. 我的模板与代码模板](#5-我的模板与代码模板)
+  - [6. AI 对话建模](#6-ai-对话建模)
+  - [7. 外观方案模式（Concept）](#7-外观方案模式concept)
+  - [8. 参数化脚本编辑器](#8-参数化脚本编辑器)
+  - [9. 参数面板](#9-参数面板)
+  - [10. 浮动特征树与点击着色](#10-浮动特征树与点击着色)
+  - [11. 3D 视区：旋转/平移/缩放与面、边点选](#11-3d-视区旋转平移缩放与面边点选)
+  - [12. 2D 工程图（SVG / DXF / PDF）](#12-2d-工程图svg--dxf--pdf)
+  - [13. 钣金展开图](#13-钣金展开图)
+  - [14. 导出格式一览](#14-导出格式一览)
+  - [15. 版本对比与恢复](#15-版本对比与恢复)
+  - [16. 分析面板：DFM、成本、智能报告](#16-分析面板dfm成本智能报告)
+  - [17. 材料库与工艺库](#17-材料库与工艺库)
+  - [18. 分享链接、二维码与公开只读页](#18-分享链接二维码与公开只读页)
+  - [19. API Token 与操作日志](#19-api-token-与操作日志)
+  - [20. 项目备份导入导出](#20-项目备份导入导出)
+  - [21. 批量生成](#21-批量生成)
+  - [22. 命令面板、主题与移动端](#22-命令面板主题与移动端)
+- [界面导览](#界面导览)
+- [快速开始](#快速开始)
+- [配置与环境变量](#配置与环境变量)
+- [建模脚本模型与沙箱](#建模脚本模型与沙箱)
+- [项目结构](#项目结构)
+- [HTTP API 概览](#http-api-概览)
+- [部署指南](#部署指南)
+- [测试](#测试)
+- [示例脚本](#示例脚本)
+- [常见问题](#常见问题)
+- [安全建议](#安全建议)
+- [第三方组件](#第三方组件)
+- [许可证](#许可证)
+
+---
+
+## 核心亮点
+
+| 能力 | 说明 |
+|---|---|
+| 自然语言建模 | 接入任意 OpenAI 兼容接口（如 DeepSeek），描述清楚尺寸、结构、用途即可生成可制造的 CAD 脚本并执行出模型；失败时自动把错误回传给 AI 修正 |
+| 模板驱动 | 30 个开箱即用的参数化模板，涵盖塑胶外壳、钣金、回转体、标准件、支架与通用件，全部参数可调 |
+| 特征树可视化 | 类似 UG / ProE 的浮动特征树，列出加料、切除、修饰、基体与装配零件；点击节点在 3D 中着色高亮 |
+| 面 / 边点选测量 | 3D 视区单击任意平面、圆柱面或边，显示类型、面积、法向、直径、高度、长度等参数 |
+| 工程图与展开图 | 自动生成主/俯/右/等轴测四视图的 2D 工程图（SVG、DXF R2010、PDF）；钣金件自动展开为 DXF/SVG |
+| 多格式导出 | STL、STEP、3MF、DXF、SVG、PDF、BOM CSV、完整包 ZIP |
+| 可制造性分析 | 内置 19 种材料与 6 种工艺的工程经验估算：成本、质量、加工时间、悬垂占比、DFM 检查与 0–100 评分，并可生成审图报告 / 工艺单（Markdown） |
+| 只读分享 | 生成带有效期的公开只读链接与二维码，无需登录即可查看模型与下载文件，不含脚本源码 |
+| 自托管 | 单机 SQLite，无外部服务依赖；除 AI 调用外可完全离线使用 |
+| 移动端与 PWA | 响应式布局，手机端分段切换 3D/对话/版本/规格；可安装为 PWA，离线可打开应用外壳（不缓存任何接口数据） |
+
+---
+
+## 功能详解
+
+### 1. 账号、多用户与安全
+
+- 首次启动自动创建默认管理员 `admin` / `admin123`（可通过环境变量修改或关闭），登录页已预填并提示；**首次登录后请在右上角用户菜单「修改密码」**。
+- 支持注册新用户（`POST /api/auth/register`）、登录、查看当前用户、修改密码。
+- 鉴权使用 JWT Bearer Token（默认有效期 30 天），每个用户只能访问自己的项目、模板、Token 与分享；管理员可查看全站操作日志。
+- 还可为脚本或自动化创建 **API Token**（见[第 19 节](#19-api-token-与操作日志)）。
+
+![登录页](docs/images/login.png)
+
+### 2. 项目与版本管理
+
+- 仪表盘「我的项目」列出所有项目，支持搜索、导入备份、操作日志、API Token 管理、从模板创建与新建项目。
+- 每次生成/修改/参数调整都会产生一个**新版本**（v1、v2…），历史版本保留对应的模型文件、脚本源码、特征树、参数与生成说明，可随时恢复（`POST /api/projects/{pid}/restore`）。
+- 项目可重命名、删除；版本列表显示每个版本的来源（模板参数、参数调整、AI 对话等）。
+
+![项目仪表盘](docs/images/dashboard.png)
+
+![版本面板](docs/images/versions.png)
+
+### 3. 五种建模分类
+
+分类决定 AI 的系统提示词与可用建模库，创建项目时选择：
+
+| 分类 | 图标 | 适用场景 | 外观方案模式 |
+|---|---|---|---|
+| `plastic_enclosure` 塑胶外壳 | box | 注塑/3D 打印电子产品外壳：圆角造型、均匀壁厚、螺丝柱、加强筋、散热格栅、接口开孔、顶盖止口 | 支持 |
+| `sheet_metal` 钣金外壳 | layers | 冷轧钢/不锈钢/铝板折弯件：盒体、支架、机箱、电控箱、盖板；自动生成展开图 DXF 与折弯参数 | 支持 |
+| `mechanical` 机械零件 | gear | 机加工/标准件：法兰、轴、轴套、齿轮、皮带轮、联轴器、轴承座、散热片、螺母、L 形支架；内置 GB 标准孔表 | — |
+| `bracket` 支架/结构件 | wrench | L 形 / U 形安装支架、壁挂板、电机座、加强角码、可调支架 | — |
+| `general` 通用零件 | cube | 手机支架、治具、工装夹具、旋钮手柄、收纳件、摆件等任何其他零件 | — |
+
+### 4. 30 个内置参数化模板
+
+模板库按分类展示，内置 30 个模板，全部带参数定义，点击「使用模板」即可以默认参数生成第一个版本，随后可在参数面板中调整。模板清单：
+
+**塑胶外壳（3）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `pe_box` | 塑胶外壳（开口+螺丝柱） | 圆角空心外壳，四角 M3 螺丝柱，可带 USB-C 开口与侧面散热格栅 |
+| `pe_plain` | 圆角空心外壳 | 纯圆角空心壳体（无内部结构），适合快速改造成任意外壳 |
+| `pe_closed` | 闭合外壳（带止口顶盖） | 外壳 + 带止口顶盖合为一体的闭合外壳 |
+
+**钣金外壳（4）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `sm_box` | 钣金盒体（含展开图） | 开口折弯盒体，自动生成十字形展开图 DXF/SVG，底板可开安装孔 |
+| `sm_lid` | 钣金盖板 | 圆角矩形平板，带安装孔（可当盒盖/顶板/安装板） |
+| `sm_lbracket` | L 形折弯件 | 底板 + 立壁的 L 形折弯钣金件，带折弯圆角与安装孔 |
+| `sm_ubracket` | U 形折弯件 | 底板 + 两侧立壁的 U 形折弯钣金件 |
+
+**机械零件 — 回转体与结构件（8）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `mech_flange` | 带颈法兰盘 | 中心通孔 + 颈部 + 分布圆螺栓通孔的法兰盘 |
+| `mech_shaft` | 阶梯轴 | 2~3 段阶梯轴，端部倒角，可选平键键槽（按 GB 自动查表） |
+| `mech_gear` | 直齿圆柱齿轮 | 渐开线直齿轮：模数、齿数、齿宽、中心孔、轮毂 |
+| `mech_pulley` | V 带轮 | 单槽/多槽 V 带轮，带轮毂，可选键槽 |
+| `mech_coupling` | 夹紧式联轴器 | 刚性夹紧联轴器，带夹紧开口与锁紧螺钉孔 |
+| `mech_bushing` | 轴套 / 衬套 | 带倒角轴套，可选凸缘 |
+| `mech_bearing_block` | 立式轴承座 | 按轴承型号自动定座孔和内腔宽度，带地脚螺钉孔 |
+| `mech_heat_sink` | 散热片 | 底板 + 均布竖直鳍片 |
+
+**机械零件 — 标准件（11）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `mech_nut` | 六角螺母 | 按 GB/T 6170 自动取对边与厚度，底孔为攻丝底孔 |
+| `mech_washer` | 平垫圈 | 平垫圈 |
+| `mech_spacer` | 隔套 | 无倒角圆柱隔套 |
+| `mech_shcs` | 内六角圆柱头螺钉 | GB/T 70.1 内六角圆柱头螺钉（简化），自动取头径、头高与内六角对边 |
+| `mech_hex_bolt` | 六角头螺栓 | GB/T 5782 六角头螺栓（简化，光杆），自动取六角对边与头高 |
+| `mech_pin` | 圆柱销 | GB/T 119.1 圆柱销，端部带倒角 |
+| `mech_key` | 普通平键（A 型） | GB/T 1096 双圆头平键，宽度 × 高度 × 长度自定 |
+| `mech_oring` | O 形密封圈 | O 形圈（圆环体），输入内径与线径 |
+| `mech_spring` | 圆柱螺旋压缩弹簧 | 等节距螺旋弹簧（沿螺旋线扫掠圆截面），可导出 STEP 实体 |
+| `mech_bearing` | 深沟球轴承（简化） | 按 GB/T 276 型号自动取内外径与宽度，含内外圈与钢球（外观/装配示意用） |
+| `mech_collar` | 轴环 / 固定环 | 带径向紧定螺钉底孔的轴环，用于轴向定位 |
+
+**支架 / 结构件（2）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `br_l` | L 形支架（带加强筋） | 底板 + 立板 + 三角加强筋，可带长圆调节孔 |
+| `br_plate` | 安装底板 | 圆角矩形安装板，四角孔或圆周均布孔，可加中心孔 |
+
+**通用零件（2）**
+
+| ID | 名称 | 说明 |
+|---|---|---|
+| `gen_phone_stand` | 桌面手机支架 | 底座 + 前挡边 + 后仰靠背，底部充电线缺口 |
+| `gen_tray` | 多格收纳托盘 | 圆角收纳盒，内部分隔成 NX×NY 格 |
+
+![模板库](docs/images/templates.png)
+
+### 5. 我的模板与代码模板
+
+- **另存为我的模板**：任何项目的当前版本都可以保存为个人模板（`POST /api/projects/{pid}/save-template`），之后在模板库「我的模板」中以自定义参数重新生成。
+- **新建代码模板**：在模板库中直接编写参数化脚本并保存为模板（`POST /api/user-templates`），适合把常用的结构固化成可复用模板。
+- 我的模板支持删除；内置模板为只读。
+
+### 6. AI 对话建模
+
+- 在工作区右侧「对话」标签输入自然语言需求（例如“做一个 90×55×22mm 的遥控器后壳，壁厚 2mm，四角 M3 螺丝柱，顶部开 USB-C 口”），AI 依据当前分类的提示词与建模库生成参数化脚本，在沙箱中执行并返回模型、特征树与说明。
+- **自动修正**：执行失败或几何检查不通过（尺寸、水密性、体积等）时，错误信息会自动回传给 AI 重试一次（`MAX_ATTEMPTS = 2`）。
+- 后续对话可以在当前版本代码基础上增量修改，每次对话产生新版本，不会覆盖历史。
+- 未配置 AI 时，对话功能不可用，但模板、参数面板、手动脚本、分析与导出等全部离线可用。
+
+### 7. 外观方案模式（Concept）
+
+针对**塑胶外壳**与**钣金外壳**两类分类，对话时会先给出多个外观方案卡片（ConceptCard），包含方案说明、渲染预览与预计尺寸；选择满意的方案点击「确认」后才生成最终精确模型（`POST /api/projects/{pid}/concepts/{cid}/confirm`），避免在错误方向上浪费生成次数。
+
+### 8. 参数化脚本编辑器
+
+- 工作区顶部「脚本」按钮打开当前版本的参数化脚本（build123d Python）。
+- 说明：可用库 `build123d`、`cadlib`、`sheetlib`、`mechlib`、`gb` 及标准 `math`，把最终实体赋值给 `result`；钣金件可额外设置 `flat` 为展开实体；脚本在安全沙箱中执行。
+- 直接编辑并运行即可生成新版本（`POST /api/projects/{pid}/run`），适合需要精细控制的场景。
+
+![参数化脚本编辑器](docs/images/script-editor.png)
+
+### 9. 参数面板
+
+- 解析脚本顶层的数字常量（如 `L = 90.0`、`WALL = 2.0`）为参数滑块/输入框，例如遥控器后壳有 14 个参数。
+- 拖动滑块确认后自动重建并生成新版本（`POST /api/projects/{pid}/params`），无需重新调用 AI。
+
+![参数面板](docs/images/params.png)
+
+### 10. 浮动特征树与点击着色
+
+- 特征树浮动在工作区左侧，类似 UG / ProE 的模型树；显示特征类型（加料、切除、修饰、基体·零件）及层级。
+- 支持展开/折叠、收起、清除高亮、重新解析；装配体按零件分组。
+- **点击节点在 3D 中着色高亮**对应特征，再次点击取消；点击「清除高亮」恢复原始外观。
+- 后端为每个版本生成着色 STL（`tree/hl/{sid}.stl`），无需在前端重建几何。
+
+![特征树](docs/images/feature-tree.png)
+
+![特征树点击着色动画](docs/animations/feature-tree.gif)
+
+### 11. 3D 视区：旋转/平移/缩放与面、边点选
+
+- 鼠标操作：**左键旋转、右键平移、滚轮缩放**；触屏：单指旋转、双指缩放/平移、点按拾取。Z 轴向上。
+- **悬停预高亮**：鼠标移到面或边上立即高亮提示。
+- **单击拾取**：单击选中并在视区下方浮条显示信息，点击空白处取消：
+  - **平面**：面积（mm²）、法向（如 +Z）、所属零件 `k/n`
+  - **圆柱面**：面积、直径 Ø、高度、轴向、所属零件
+  - **边**：类型（直线/圆弧等）、长度（如 28 mm）
+- 装配体（如遥控器整机、摄像头整机）可点选任一零件的面与边并显示所属零件序号。
+- 工具栏：复位、线框、边线、标注、自动旋转、截图、全屏，以及顶/底/左/前/右/后/等轴测预设视角。
+- 后端通过 `pick.bin`（压缩二进制格式 `CFPK`）下发三角网格的面/边归属与边点数据，前端纯 GPU 拾取，大模型也流畅。
+
+![点选平面](docs/images/pick-plane.png)
+
+![点选圆柱面](docs/images/pick-cyl.png)
+
+![点选边](docs/images/pick-edge.png)
+
+![3D 点选动画](docs/animations/pick.gif)
+
+![自动旋转动画](docs/animations/orbit.gif)
+
+### 12. 2D 工程图（SVG / DXF / PDF）
+
+- 工作区顶部「2D 工程图」打开工程图弹窗：自动生成**主视图、俯视图、右视图、等轴测图**四视图并标注外形尺寸与主要孔径。
+- 可导出：
+  - `drawing.svg` — 矢量工程图，用于浏览器查看与打印
+  - `drawing.dxf` — AutoCAD R2010 DXF（ezdxf 生成，含真实标注实体）
+  - `drawing.pdf` — PDF 工程图
+  - `drawing.json` — 图纸数据（供二次开发）
+
+![2D 工程图](docs/images/drawing.png)
+
+### 13. 钣金展开图
+
+- 钣金分类的模板与 AI 脚本可在设置 `result` 的同时设置 `flat`（展开实体）。
+- 自动输出 `flat.dxf` 与 `flat.svg`，工作区顶部「展开图」/「DXF」可直接预览和下载，包含折弯线、孔位与外形轮廓。
+
+![钣金展开图](docs/images/flat-pattern.png)
+
+### 14. 导出格式一览
+
+| 文件 | 说明 |
+|---|---|
+| `model.stl` | 三角网格模型，3D 打印/查看 |
+| `model.step` | STEP AP214 实体，供 SolidWorks / UG / Fusion 等继续编辑 |
+| `model.3mf` | 3MF 模型（lib3mf 写入） |
+| `flat.dxf` / `flat.svg` | 钣金展开图（仅钣金件） |
+| `drawing.svg` / `drawing.dxf` / `drawing.pdf` / `drawing.json` | 2D 工程图 |
+| `bom.csv` | BOM 清单（版本、名称、体积、表面积、包围盒、质量估算等） |
+| `package.zip` | 完整包：一次打包上述全部产物，便于归档与交付 |
+
+「更多」菜单中还包含另存为我的模板与导出项目备份。
+
+![更多导出菜单](docs/images/export-menu.png)
+
+### 15. 版本对比与恢复
+
+- 工作区顶部「对比」打开版本对比弹窗，任选两个版本（如 v1 模板参数 vs v2 参数调整）。
+- 对比内容：包围盒、体积、表面积、质量等 7 行指标差异；孔 / 圆柱等特征数量变化；参数变化；**脚本 diff**（逐行增删）。
+- 任意历史版本可恢复为新版本。
+
+![版本对比](docs/images/compare.png)
+
+### 16. 分析面板：DFM、成本、智能报告
+
+工作区右侧「分析」标签提供工程经验估算与可制造性检查（`GET /api/projects/{pid}/analysis`）：
+
+- **可制造性评分**：0–100 环形评分（如 78「需关注」），汇总严重 / 警告 / 提示 / 通过各级 DFM 条目。
+- **材料与工艺**：从 19 种材料、6 种工艺中选择（例如 ABS + FDM 3D 打印），可设置 FDM 填充率、注塑批量。
+- **KPI 估算**：估算成本、质量、加工时间、表面积、悬垂占比。
+- **DFM 检查列表**：按严重程度列出具体问题与建议（如悬垂、壁厚、深孔等）。
+- **智能报告**：
+  - 「审图报告」（`POST /api/projects/{pid}/review`）与「工艺单」（`POST /api/projects/{pid}/process-doc`）生成 Markdown 报告；
+  - 已配置 AI 时由大模型生成（弹窗标记「AI 生成」），未配置时回退本地规则模板（标记「本地规则」）；
+  - 弹窗内可一键复制或下载 `.md`。
+- 面板底部也可直接导出当前版本的 PDF 工程图、3MF、BOM CSV 与完整包 ZIP。
+
+![分析面板](docs/images/analysis.png)
+
+### 17. 材料库与工艺库
+
+**材料（19 种，`GET /api/materials`）**
+
+| 类别 | 材料 | 密度 g/cm³ | 参考价 元/kg | 特点 |
+|---|---|---|---|---|
+| 3D 打印 | PLA | 1.24 | 120 | 易打印、精度好，耐热约 55℃ |
+| 3D 打印 | PETG | 1.27 | 140 | 韧性好、耐化学 |
+| 3D 打印 | ABS | 1.05 | 130 | 耐冲击、可打磨，易翘边 |
+| 3D 打印 | TPU 95A | 1.21 | 320 | 柔性弹性体 |
+| 3D 打印 | 尼龙 PA12 | 1.01 | 480 | 高强度耐磨 |
+| 3D 打印 | PC | 1.20 | 260 | 高耐热、透明可选 |
+| 3D 打印 | 光敏树脂 | 1.15 | 260 | 表面细腻、细节好 |
+| 注塑 | PP 注塑 | 0.91 | 14 | 耐弯折、低成本，收缩大 |
+| 注塑 | ABS 注塑 | 1.05 | 20 | 外壳最常用 |
+| 注塑 | PC 注塑 | 1.20 | 32 | 高强度、透明 |
+| 注塑 | POM 赛钢 | 1.41 | 38 | 低摩擦、尺寸稳定 |
+| 板材 | 亚克力 PMMA | 1.19 | 36 | 透光、易激光切割 |
+| 金属 | 6061 铝合金 | 2.70 | 34 | 通用 CNC 铝，可阳极氧化 |
+| 金属 | 5052 铝合金板 | 2.68 | 32 | 钣金首选，折弯性好 |
+| 金属 | 304 不锈钢 | 7.93 | 24 | 耐腐蚀，加工较难 |
+| 金属 | Q235 碳钢 | 7.85 | 6 | 低成本结构钢 |
+| 金属 | 黄铜 H62 | 8.50 | 68 | 易切削、导电好 |
+| 金属 | 紫铜 T2 | 8.96 | 88 | 导热/导电极佳 |
+| 金属 | TC4 钛合金 | 4.51 | 260 | 比强度高、难加工 |
+
+**工艺（6 种）**
+
+| 工艺 | 估算说明 |
+|---|---|
+| FDM 3D 打印 | 0.4 喷嘴 / 0.2 层高 / 60mm/s 估算，可调填充率 |
+| SLA 光固化 | 0.05 层厚估算 |
+| CNC 铣削 | 三轴加工中心 90 元/小时（含人工） |
+| 注塑 | 按 1000 件批量分摊模具费 |
+| 钣金（激光+折弯） | 激光切割 + 折弯估算 |
+| 车削（数控车） | 数控车 80 元/小时 |
+
+### 18. 分享链接、二维码与公开只读页
+
+- 工作区顶部「分享」打开分享弹窗：填写标题（可选）、选择有效期（长期 / 1 天 / 7 天 / 30 天 / 90 天 / 365 天），点击生成即可得到 `…/s/<token>` 只读链接与二维码（SVG）。
+- 分享卡片显示标题、版本、状态（有效 / 已过期 / 已撤销）、浏览次数、链接、复制链接、复制 Token、打开分享页、显示/隐藏二维码、撤销。
+- 公开分享页**无需登录**，展示模型 3D 预览、KPI、文件下载（STL / 3MF / STEP / PDF / DXF / SVG / BOM / ZIP）与浏览次数，**不包含脚本源码**，不暴露其他项目与用户信息。
+- 撤销后链接立即失效；过期后自动不可访问。
+- 二维码由后端生成（`GET /api/public/share/{token}/qr.svg?origin=…`），可打印或贴到评审文档中。
+
+![分享弹窗与二维码](docs/images/share.png)
+
+![公开只读分享页](docs/images/share-page.png)
+
+### 19. API Token 与操作日志
+
+- **API Token**：在仪表盘「API Token」中创建，明文只显示一次；使用 `Authorization: Bearer <token>` 调用任意 API，适合脚本、CI 或第三方集成。可在同一处撤销（`GET/POST/DELETE /api/tokens`）。
+- **操作日志**：仪表盘「操作日志」按时间查看登录、创建项目、生成版本、分享、删除等操作记录（`GET /api/activity?limit=&kind=&project_id=`）。
+
+### 20. 项目备份导入导出
+
+- 导出：项目「导出备份」得到 `.cadforge.json` 文件（`format: cadforge-project`, `version: 1`），包含项目信息与**全部历史版本**（脚本、参数、版本说明）。
+- 导入：仪表盘「导入备份」选择 `.cadforge.json` 即可在新环境恢复项目与历史（`POST /api/projects/import`）。适合迁移服务器或备份归档。
+
+### 21. 批量生成
+
+- `POST /api/projects/batch` 支持一次创建/生成多个项目（或同一模板不同参数），返回每个任务的创建结果，便于批量出图或做配置对比。
+
+### 22. 命令面板、主题与移动端
+
+- **命令面板**：`Ctrl + K`（macOS `⌘ + K`）打开，可快速跳转页面、执行操作、切换主题、搜索并打开项目。
+- **主题**：内置 4 套主题，可在顶栏切换并记住选择：极光（默认深空极光）、量子青绿、赛博紫红、全息蓝。
+- **移动端**：≤720px 时顶栏精简、卡片单列，工作区改为「3D 模型 / AI 对话 / 版本 / 规格」分段切换，3D 工具栏移到底部；≤640px 弹窗全屏并适配安全区。
+- **PWA**：可安装到主屏幕（standalone）；Service Worker 仅预缓存应用外壳（`/index.html`、入口 JS、图标、manifest），**完全不拦截 `/api/`，不缓存任何接口或用户数据**；离线时能打开应用外壳，联网后自动更新。
+
+![命令面板](docs/images/command-palette.png)
+
+| 移动端仪表盘 | 移动端工作区 | 移动端点选平面 | 移动端点选圆柱面 |
+|---|---|---|---|
+| ![移动端仪表盘](docs/images/mobile-dashboard.png) | ![移动端工作区](docs/images/mobile-workspace.png) | ![移动端点选平面](docs/images/mobile-pick-plane.png) | ![移动端点选圆柱面](docs/images/mobile-pick-cyl.png) |
+
+---
+
+## 界面导览
+
+| 区域 | 内容 |
+|---|---|
+| 顶栏 | 品牌与版本号、项目 / 模板库导航、命令面板（Ctrl K）、主题切换、用户菜单（修改密码 / 退出登录） |
+| 仪表盘 | 我的项目、搜索项目、导入备份、操作日志、API Token、从模板创建、新建项目 |
+| 模板库 | 分类筛选 + «我的模板» + 新建代码模板；模板卡片展示参数数量与说明 |
+| 工作区 · 顶部 | 项目名、2D 工程图、DXF、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
+| 工作区 · 3D | StlViewer：复位 / 线框 / 边线 / 标注 / 自动旋转 / 截图 / 全屏 + 预设视角；底部操作提示 |
+| 工作区 · 左侧 | 浮动特征树（展开 / 折叠 / 收起 / 清除高亮 / 重新解析），图例：加料 / 切除 / 修饰 / 基体·零件 |
+| 工作区 · 右侧 | 对话 / 版本 / 参数 / 分析 / 规格 五个标签页 |
+
+---
+
+## 快速开始
+
+环境要求：**Python 3.11+**（推荐 3.12）、**Node.js 18+**、npm。`build123d` 及其 OCCT 依赖以 wheel 形式提供，主流 Windows / Linux / macOS 平台可直接安装。
+
+### 1. 后端
+
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+python run.py --port 8000          # 默认监听 127.0.0.1:8000
+```
+
+首次启动会在 `backend/data/` 生成 SQLite 数据库、JWT 密钥与文件目录，并创建默认账号 `admin` / `admin123`。
+
+### 2. 前端开发（热更新）
+
+```bash
+cd frontend
+npm install
+npm run dev                        # http://127.0.0.1:5173，/api 代理到 127.0.0.1:8000
+```
+
+### 3. 生产构建（由后端直接托管）
+
+```bash
+cd frontend
+npm run build                      # 产物在 frontend/dist
+```
+
+后端启动时自动探测 `frontend/dist`（或 `CADFORGE_STATIC` 指定的目录），访问 `http://127.0.0.1:8000/` 即可使用完整应用。
+
+### 4. 配置 AI（可选）
+
+```bash
+cp backend/config.example.json backend/config.json
+```
+
+编辑 `backend/config.json`：
+
+```json
+{
+  "ai_api": {
+    "url": "https://api.deepseek.com/v1/chat/completions",
+    "model": "deepseek-chat",
+    "api_key": "sk-你的密钥"
+  }
+}
+```
+
+`url` 可以是任意 OpenAI 兼容的 `/chat/completions` 接口。也可以通过环境变量 `CADFORGE_AI_KEY`、`CADFORGE_AI_URL` 覆盖。模型名在 `config.json` 的 `ai_api.model` 中指定。**`config.json` 含密钥，必须加入 .gitignore，且不得放入任何静态目录或公开仓库。**
+
+未配置 AI 时：模板、参数面板、脚本编辑、特征树、点选、分析、工程图、导出、分享等全部可用；AI 对话与「AI 生成」报告不可用（报告自动回退本地规则模板）。
+
+---
+
+## 配置与环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `CADFORGE_CONFIG` | `backend/config.json` | 配置文件路径（含 AI Key，权限建议 600） |
+| `CADFORGE_DATA_DIR` | `backend/data` | 数据目录：`cadforge.db`、`files/<项目>/v<N>/`、`jwt_secret.key` |
+| `CADFORGE_STATIC` | 自动探测 | 前端构建产物目录（`frontend/dist` 或 `backend/web`） |
+| `CADFORGE_HOST` / `CADFORGE_PORT` | `127.0.0.1` / `8000` | 监听地址（`run.py --host/--port` 亦可） |
+| `CADFORGE_AI_KEY` / `CADFORGE_AI_URL` | — | 覆盖配置文件中的 AI Key / URL（模型名在 `ai_api.model` 中指定） |
+| `CADFORGE_JWT_SECRET` | 自动生成 | 不设置则首次启动生成并保存到数据目录 |
+| `CADFORGE_DEFAULT_USER` | `admin` | 默认管理员用户名；不存在时自动创建，设为空字符串关闭。已存在的同名用户不会重置密码 |
+| `CADFORGE_DEFAULT_PASSWORD` | `admin123` | 默认管理员密码（仅在自动创建时生效） |
+
+其它内置限制：单次脚本执行超时 60 秒（`WORKER_TIMEOUT`）、模型包围盒最大边长 2000 mm（`MAX_DIM_MM`）、生成失败自动重试 1 次（`MAX_ATTEMPTS = 2`）、AI 调用超时 180 秒（`AI_TIMEOUT`）、JWT 有效期 30 天。
+
+---
+
+## 建模脚本模型与沙箱
+
+AI、模板和手动编辑生成的脚本均为 **build123d 参数化 Python 脚本**，在独立子进程中执行：
+
+```
+python -I app/worker.py code.py out.stl workdir out.step out.dxf out.flat.svg out.drawing.json out.pick.bin
+```
+
+- **可用库**：`build123d`、`cadlib`（外壳/孔/凸台/槽等常用封装）、`sheetlib`（钣金折弯与展开）、`mechlib`（齿轮、带轮、法兰、阶梯轴、轴承座等）、`gb`（GB 标准查表）以及标准 `math` 等计算模块。
+- **输出约定**：把最终实体赋值给 `result`（单个实体或实体列表）；钣金件可额外设置 `flat` 为展开实体。
+- **沙箱**：worker 以 `python -I` 隔离模式启动，通过审计钩子（`sys.addaudithook`）：
+  - 禁止网络访问（`socket.connect/bind/sendto/getaddrinfo`、`urllib.Request` 等）；
+  - 禁止子进程与进程控制（`subprocess.Popen`、`os.system`、`os.exec*`、`os.fork`、`os.kill` 等）；
+  - 禁止读写工作目录（workdir）之外的文件；
+  - 仅允许白名单模块导入，移除 `open`、`eval`、`exec`、`compile`、`input`、`exit` 等内建函数。
+- **主进程校验**：产物体积 > 0、包围盒 ≤ 2000 mm、几何有效性与水密性；失败时把错误信息回传给 AI 自动修正。
+- **拾取数据**：worker 同时导出 `pick.bin`（`CFPK` 格式：`"CFPK" | u32 版本 | u32 metaLen | u32 nTri | u32 nEdgePts | meta JSON | Float32 顶点 | Uint32 三角面归属 | Float32 边点`），供前端 3D 点选面/边使用；上限 8 MB、6000 面、4000 边。
+
+> 沙箱用于防止生成脚本误用系统资源，并非面向恶意代码的强安全边界；请勿开放不可信用户的注册，或将其部署在不受信任的网络中。
+
+---
+
+## 项目结构
+
+```
+cadforge/
+├── backend/                       # FastAPI 后端
+│   ├── run.py                     # 启动入口：python run.py [--host] [--port]
+│   ├── requirements.txt           # 固定版本依赖
+│   ├── config.example.json        # 配置示例（复制为 config.json 填 API Key，勿提交）
+│   └── app/
+│       ├── main.py                # FastAPI 入口、/api/health、SPA 静态托管
+│       ├── config.py              # 路径 / AI 配置 / JWT 密钥 / 限制参数
+│       ├── database.py models.py security.py schemas.py service.py
+│       ├── categories.py          # 5 大分类定义
+│       ├── prompts.py llm.py      # 提示词与 LLM 调用（OpenAI 兼容接口）
+│       ├── generation.py          # 对话建模 / 外观方案 / 确认生成 / 自动修正
+│       ├── templates.py           # 30 个内置参数化模板
+│       ├── utemplates.py          # 我的模板 / 代码模板
+│       ├── params.py              # 顶层数字常量解析为参数
+│       ├── worker.py              # 沙箱子进程：受限执行建模脚本并导出
+│       ├── runner.py              # 主进程调用 worker、校验产物
+│       ├── cadlib.py              # 塑胶/通用建模封装
+│       ├── sheetlib.py            # 钣金折弯、展开、DXF/SVG 展开图
+│       ├── mechlib.py             # 机械零件建模
+│       ├── gb.py                  # GB 标准查表
+│       ├── materials.py           # 19 种材料、6 种工艺、成本与 DFM 估算
+│       ├── drawing.py             # 2D 工程图 SVG 渲染
+│       ├── drawing_dxf.py         # 2D 工程图 DXF（ezdxf，R2010）
+│       ├── exports.py threemf.py  # 3MF、PDF、BOM、ZIP 等导出
+│       ├── tracer.py              # 特征树追踪与着色高亮
+│       ├── vendor/segno/          # 内置二维码库（BSD-3-Clause）
+│       └── routers/               # auth projects generate files templates extra
+├── frontend/                      # Vue 3 + TypeScript 前端
+│   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
+│   ├── public/                    # manifest.webmanifest、sw.js、icons/
+│   ├── scripts/gen_icons.py       # 生成 PWA / Apple Touch 图标
+│   ├── src/
+│   │   ├── api.ts router.ts stores/auth.ts toast.ts themes.ts md.ts styles.css
+│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share
+│   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
+│   │                              # FeatureTreePanel ParamPanel AnalysisPanel
+│   │                              # CompareModal ShareModal CommandPalette TopBar ...
+│   └── dist/                      # npm run build 产物（不入库）
+├── tests/                         # 自动化测试：smoke / remote_check / v11_check / ui_check / v11_ui_check / mobile_check
+├── examples/                      # 示例模型脚本
+│   ├── remote/                    # 手持遥控器：后壳 / 前盖 / 按键 / 电池盖 + 整机装配
+│   ├── camera/                    # 枪式摄像头：机身 / 前盖 / 遮阳罩 / 壁挂支架 + 整机装配
+│   ├── make_assembly.py           # 由零件脚本合并生成 00_assembly.py 整机装配
+│   ├── run_demo.py                # 本地沙箱跑通全部示例，输出到 examples/_out/
+│   └── publish_demo.py            # 把示例发布到运行中的实例（我的模板 + 演示项目）
+├── docs/                          # 文档资源
+│   ├── images/                    # 界面截图（23 张）
+│   └── animations/                # 功能演示 GIF（3 个）
+├── .gitignore
+├── LICENSE
+└── README.md / README.en.md
+```
+
+---
+
+## HTTP API 概览
+
+所有接口以 `/api` 为前缀。除 `/api/health`、`/api/categories`、`/api/meta`、注册/登录与公开分享接口外，均需要 `Authorization: Bearer <JWT 或 API Token>`。文件接口同样鉴权并校验资源归属。
+
+| 模块 | 方法与路径 | 说明 |
+|---|---|---|
+| 系统 | `GET /api/health` | `{ok, app, version, ai_configured}` |
+| | `GET /api/categories` / `GET /api/meta` | 分类、材料与工艺等元数据 |
+| 认证 | `POST /api/auth/register` `POST /api/auth/login` `GET /api/auth/me` `POST /api/auth/change-password` | 注册、登录、当前用户、修改密码 |
+| 项目 | `GET/POST /api/projects` `GET/PATCH/DELETE /api/projects/{pid}` | 列表、创建、详情、重命名、删除 |
+| | `POST /api/projects/from-template` | 从内置/我的模板创建项目并生成首版 |
+| | `POST /api/projects/{pid}/run` `POST /api/projects/{pid}/restore` | 运行脚本生成新版本；恢复到指定版本 |
+| | `POST /api/projects/batch` | 批量生成 |
+| | `GET /api/projects/{pid}/export` `POST /api/projects/import` | 项目备份导出 / 导入 |
+| 生成 | `POST /api/projects/{pid}/chat` | AI 对话建模（或外观方案） |
+| | `POST /api/projects/{pid}/concepts/{cid}/confirm` | 确认外观方案生成最终模型 |
+| 模板 | `GET /api/templates` `GET /api/templates/{tid}` `POST /api/templates/{tid}/build` | 内置模板列表、详情、用参数构建 |
+| 我的模板 | `GET/POST /api/user-templates` `DELETE /api/user-templates/{tid}` | 我的模板 CRUD |
+| | `POST /api/projects/{pid}/save-template` | 将项目当前版本另存为我的模板 |
+| 参数/特征 | `GET/POST /api/projects/{pid}/params` | 解析参数；提交参数重建 |
+| | `GET /api/projects/{pid}/versions/{v}/tree` | 特征树 |
+| | `GET /api/projects/{pid}/versions/{v}/tree/hl/{sid}.stl` | 特征着色高亮 STL |
+| | `GET /api/projects/{pid}/versions/{v}/pick.bin` | 面/边拾取数据 |
+| 分析 | `GET /api/materials` | 材料与工艺库 |
+| | `GET /api/projects/{pid}/analysis` | DFM、成本、质量、时间、评分 |
+| | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | 审图报告 / 工艺单（Markdown） |
+| 对比 | `GET /api/projects/{pid}/compare` | 版本指标、特征与脚本对比 |
+| 文件 | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `package.zip` |
+| | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | 外观方案预览模型 |
+| 分享 | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | 创建、列出、撤销分享 |
+| | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | 公开只读信息、二维码、文件下载 |
+| 集成 | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API Token 管理 |
+| | `GET /api/activity?limit=&kind=&project_id=` | 操作日志 |
+
+---
+
+## 部署指南
+
+Owl-cad 是标准 FastAPI 应用，任何能运行 Python 的环境均可部署。推荐架构：
+
+```
+浏览器 ──HTTPS──▶ Nginx ──┬─ /            → 前端静态目录 web/（SPA 回退 index.html）
+                          └─ /api/        → uvicorn 127.0.0.1:8000（读写超时 300s）
+```
+
+### 示例：Linux + systemd + Nginx
+
+```bash
+# 1) 目录
+sudo mkdir -p /opt/owlcad/{web,backend,data}
+sudo useradd -r -s /usr/sbin/nologin owlcad
+
+# 2) 代码与虚拟环境
+sudo cp -r backend/* /opt/owlcad/backend/
+python3 -m venv /opt/owlcad/venv
+/opt/owlcad/venv/bin/pip install -r /opt/owlcad/backend/requirements.txt
+
+# 3) 前端构建
+cd frontend && npm ci && npm run build
+sudo cp -r dist/* /opt/owlcad/web/
+
+# 4) AI 配置（放在静态根目录之外，权限 600）
+sudo cp backend/config.example.json /opt/owlcad/config.json
+sudo chmod 600 /opt/owlcad/config.json      # 然后填入真实 api_key
+sudo chown -R owlcad:owlcad /opt/owlcad
+```
+
+`/etc/systemd/system/owlcad.service`：
+
+```ini
+[Unit]
+Description=Owl-cad
+After=network.target
+
+[Service]
+User=owlcad
+WorkingDirectory=/opt/owlcad/backend
+Environment=CADFORGE_CONFIG=/opt/owlcad/config.json
+Environment=CADFORGE_DATA_DIR=/opt/owlcad/data
+Environment=CADFORGE_STATIC=/opt/owlcad/web
+Environment=CADFORGE_JWT_SECRET=请替换为随机长字符串
+# 首次创建管理员账号（已存在则不会重置密码）
+Environment=CADFORGE_DEFAULT_USER=admin
+Environment=CADFORGE_DEFAULT_PASSWORD=请替换为强密码
+ExecStart=/opt/owlcad/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> 由于工作目录是 `backend/`，`ExecStart` 也可以直接用 `/opt/owlcad/venv/bin/python run.py --port 8000`。
+
+Nginx 站点片段：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cad.example.com;
+    ssl_certificate     /etc/ssl/certs/cad.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/cad.example.com.key;
+
+    root /opt/owlcad/web;
+    index index.html;
+    client_max_body_size 64m;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location = /sw.js               { add_header Cache-Control "no-cache"; }
+    location = /manifest.webmanifest { add_header Cache-Control "no-cache"; }
+    location = /index.html          { add_header Cache-Control "no-cache"; }
+    location /assets/               { add_header Cache-Control "public, max-age=31536000, immutable"; }
+    location /icons/                { add_header Cache-Control "public, max-age=604800"; }
+
+    location / { try_files $uri $uri/ /index.html; }
+}
+```
+
+完成后 `sudo systemctl enable --now owlcad && sudo nginx -s reload`。备份只需打包 `/opt/owlcad/data/` 与 `/opt/owlcad/config.json`。
+
+---
+
+## 测试
+
+```bash
+# 在仓库根目录执行（测试脚本会自动定位 backend/）
+python tests/smoke.py                      # 后端接口冒烟（假 LLM + 临时数据目录）
+python tests/remote_check.py               # 部署后自检（不调用 LLM）
+python tests/v11_check.py                  # v1.1 扩展功能接口回归（分享、Token、备份、分析等）
+python tests/ui_check.py http://127.0.0.1:8000            # Playwright 端到端 UI 检查（桌面 1600×1000）
+python tests/ui_check.py http://127.0.0.1:8000 --chat     # 同上，并调用真实 AI 对话
+python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 扩展功能 UI 检查
+python tests/mobile_check.py http://127.0.0.1:8000        # 移动端布局 + PWA 注册/缓存/离线外壳
+```
+
+需要 `PYTHONIOENCODING=utf-8`（Windows 控制台 GBK）。UI 测试使用 Playwright + 本机 Edge（`channel="msedge"`）。测试使用临时数据目录，不污染正式数据。
+
+---
+
+## 示例脚本
+
+`examples/` 提供两套完整示例，全部用与线上相同的沙箱 runner 执行：
+
+- `examples/remote/`：手持遥控器 — 后壳、前盖、按键、电池盖 + 整机装配
+- `examples/camera/`：室内枪式摄像头 — 机身、前盖、遮阳罩、壁装支架 + 整机装配
+- `examples/run_demo.py`：本地跑通全部零件并输出 STL/STEP/图纸到 `examples/_out/`
+- `examples/make_assembly.py`：生成整机装配的模型脚本（`00_assembly.py`）
+- `examples/publish_demo.py`：把示例发布到运行中的 Owl-cad 实例，可用环境变量 `CF_BASE`（默认 `http://127.0.0.1:8000`）、`CF_USER`、`CF_PASS` 指定地址与账号
+
+```bash
+python examples/run_demo.py
+CF_BASE=http://127.0.0.1:8000 CF_USER=admin CF_PASS=admin123 python examples/publish_demo.py
+```
+
+---
+
+## 常见问题
+
+**Q：没有配置 AI 能用吗？**
+可以。模板库、参数调整、手动脚本、特征树、点选、工程图、展开图、导出、分析（本地规则报告）与分享都不依赖 AI。
+
+**Q：支持哪些 AI 模型？**
+任何提供 OpenAI Chat Completions 兼容接口的模型都能接入，在 `config.json` 的 `ai_api.url` 与 `model` 中指定即可。提示词按中文工程语境设计，中文模型效果通常更好。
+
+**Q：为什么生成的模型尺寸不对或脚本报错？**
+系统会把编译/几何错误自动回传给 AI 修正一次；仍不理想时可在对话中补充更明确的尺寸与结构，或打开「脚本」直接修改，也可以从模板出发在参数面板中微调。
+
+**Q：3D 点选看不到数据？**
+点选数据 `pick.bin` 在生成时创建，仅对 v1.1 之后的新版本可用；旧版本或超过上限（6000 面 / 4000 边 / 8MB）的复杂模型可能不提供点选。
+
+**Q：分享链接会泄露脚本源码吗？**
+不会。公开接口 `GET /api/public/share/{token}` 只返回标题、版本号、KPI 与可下载文件，不返回脚本内容；撤销或过期后立即失效。
+
+**Q：怎么升级？**
+替换代码、重新 `pip install -r requirements.txt` 与 `npm run build` 即可，`data/` 目录与 `config.json` 保持不动。会新增字段时数据库自动兼容旧库。
+
+---
+
+## 安全建议
+
+- 首次登录后立即修改默认密码 `admin123`；生产环境通过 `CADFORGE_DEFAULT_PASSWORD` 指定强密码。
+- `config.json` 含 AI API Key：权限设为 `600`，放在静态目录之外，**永远不要提交到版本库、打包进前端产物或发送给他人**。
+- `backend/data/` 包含数据库、模型文件与 JWT 密钥，同样不入库、不对外暴露；`.gitignore` 已排除。
+- 建议通过 HTTPS 反向代理对外提供服务；服务监听 `127.0.0.1`。
+- 如开放注册，请评估沙箱边界（见[建模脚本模型与沙箱](#建模脚本模型与沙箱)）；自用或小团队使用时建议关闭公开注册入口或置于内网/VPN 之后。
+- 定期备份 `data/` 与 `config.json`；可使用项目的「导出备份」功能做单项目归档。
+
+---
+
+## 第三方组件
+
+Owl-cad 使用了以下优秀的开源项目，感谢它们的作者与社区：
+
+- **后端**：FastAPI、Uvicorn、SQLAlchemy、PyJWT、httpx、build123d / OpenCASCADE（OCCT）、ezdxf、lib3mf、NumPy、SciPy、Matplotlib、Pillow、segno（BSD-3-Clause，内置于 `backend/app/vendor/segno`，许可证见同目录 `LICENSE`）
+- **前端**：Vue 3、Vue Router、Pinia、Three.js、Vite、TypeScript
+- **标准参考**：GB/T 6170、GB/T 70.1、GB/T 5782、GB/T 119.1、GB/T 1096、GB/T 276 等紧固件与轴承标准尺寸表
+
+各组件版权归其各自作者所有，遵循各自的开源许可证。
+
+---
+
+## 许可证
+
+本项目以 [MIT License](LICENSE) 开源，Copyright (c) 2026 Owl-cad contributors。

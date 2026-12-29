@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime data & secrets (never commit)
+backend/config.json
+backend/data/
+tests/tmp/
+*.db
+*.sqlite3
+jwt_secret.key
+.env
+.env.*
+
+# Node / frontend build
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Local build, test & deployment artifacts (private server info)
+examples/_out/
+deploy.py
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

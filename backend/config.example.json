@@ -1,0 +1,7 @@
+{
+  "ai_api": {
+    "url": "https://api.deepseek.com/v1/chat/completions",
+    "model": "deepseek-chat",
+    "api_key": "sk-你的密钥"
+  }
+}

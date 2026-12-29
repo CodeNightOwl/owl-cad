@@ -1,0 +1,753 @@
+# Owl-cad
+
+[中文](README.md) | **English**
+
+> Owl-cad is a self-hosted **AI-driven 3D CAD workbench**: describe what you need in natural language, or start from a parametric template, and get manufacturable plastic enclosures, sheet-metal parts and mechanical components — complete with 3D models, 2D engineering drawings, sheet-metal flat patterns, BOM and manufacturability reports.
+
+![Workspace](docs/images/workspace.png)
+
+Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue 3 + TypeScript + Three.js** on the frontend, SQLite for storage. Multi-user, versioned, read-only sharing, PWA app shell and self-hosted deployment with systemd / Nginx.
+
+> The internal codename is `cadforge`. To stay compatible with existing data and configuration, environment variables (`CADFORGE_*`), the database filename and some internal identifiers keep the `cadforge` prefix, while the product name is **Owl-cad** (v1.1.0).
+
+---
+
+## Table of contents
+
+- [Highlights](#highlights)
+- [Features in detail](#features-in-detail)
+  - [1. Accounts, multi-user and security](#1-accounts-multi-user-and-security)
+  - [2. Projects and versions](#2-projects-and-versions)
+  - [3. Five modeling categories](#3-five-modeling-categories)
+  - [4. 30 built-in parametric templates](#4-30-built-in-parametric-templates)
+  - [5. My templates and code templates](#5-my-templates-and-code-templates)
+  - [6. AI chat modeling](#6-ai-chat-modeling)
+  - [7. Concept mode](#7-concept-mode)
+  - [8. Parametric script editor](#8-parametric-script-editor)
+  - [9. Parameters panel](#9-parameters-panel)
+  - [10. Floating feature tree with click-to-highlight](#10-floating-feature-tree-with-click-to-highlight)
+  - [11. 3D viewport: orbit/pan/zoom and face & edge picking](#11-3d-viewport-orbitpanzoom-and-face--edge-picking)
+  - [12. 2D engineering drawings (SVG / DXF / PDF)](#12-2d-engineering-drawings-svg--dxf--pdf)
+  - [13. Sheet-metal flat patterns](#13-sheet-metal-flat-patterns)
+  - [14. Export formats at a glance](#14-export-formats-at-a-glance)
+  - [15. Version compare and restore](#15-version-compare-and-restore)
+  - [16. Analysis panel: DFM, cost, smart reports](#16-analysis-panel-dfm-cost-smart-reports)
+  - [17. Material and process libraries](#17-material-and-process-libraries)
+  - [18. Share links, QR codes and public read-only pages](#18-share-links-qr-codes-and-public-read-only-pages)
+  - [19. API tokens and activity log](#19-api-tokens-and-activity-log)
+  - [20. Project backup, export and import](#20-project-backup-export-and-import)
+  - [21. Batch generation](#21-batch-generation)
+  - [22. Command palette, themes and mobile](#22-command-palette-themes-and-mobile)
+- [Interface tour](#interface-tour)
+- [Quick start](#quick-start)
+- [Configuration and environment variables](#configuration-and-environment-variables)
+- [Modeling script model and sandbox](#modeling-script-model-and-sandbox)
+- [Project structure](#project-structure)
+- [HTTP API overview](#http-api-overview)
+- [Deployment guide](#deployment-guide)
+- [Tests](#tests)
+- [Example scripts](#example-scripts)
+- [FAQ](#faq)
+- [Security recommendations](#security-recommendations)
+- [Third-party components](#third-party-components)
+- [License](#license)
+
+---
+
+## Highlights
+
+| Capability | Description |
+|---|---|
+| Natural-language modeling | Connect any OpenAI-compatible endpoint (e.g. DeepSeek); describe dimensions, structure and purpose and Owl-cad writes a manufacturable CAD script and runs it. On failure the error is fed back to the AI for an automatic fix. |
+| Template-driven | 30 ready-to-use parametric templates covering plastic enclosures, sheet metal, turned parts, standard fasteners, brackets and general parts — every parameter is adjustable. |
+| Feature tree visualization | A UG/ProE-style floating feature tree lists add, cut, modify, base and assembly parts; click a node to highlight the feature in 3D. |
+| Face / edge picking | Click any planar face, cylindrical face or edge in the 3D viewport to see its type, area, normal, diameter, height or length. |
+| Drawings and flat patterns | Automatic 2D drawings with front/top/right/isometric views (SVG, DXF R2010, PDF); sheet-metal parts unfold into DXF/SVG flat patterns. |
+| Many export formats | STL, STEP, 3MF, DXF, SVG, PDF, BOM CSV and a complete ZIP package. |
+| Manufacturability analysis | Engineering estimates for 19 materials and 6 processes: cost, mass, machining time, overhang ratio, DFM checks and a 0–100 score, plus review reports / process sheets in Markdown. |
+| Read-only sharing | Time-limited public links with QR codes — view the model and download files without signing in, with no script source exposed. |
+| Self-hosted | Single-node SQLite, no external services; everything except AI calls works fully offline. |
+| Mobile & PWA | Responsive layout with segmented 3D/Chat/Versions/Specs views on phones; installable PWA with an offline app shell (never caches API data). |
+
+---
+
+## Features in detail
+
+### 1. Accounts, multi-user and security
+
+- On first start a default administrator `admin` / `admin123` is created (configurable or disableable via environment variables); the login page is pre-filled with a hint. **Change the password from the user menu in the top-right after first login.**
+- New users can register (`POST /api/auth/register`), log in, view their profile and change passwords.
+- Authentication uses JWT Bearer tokens (30-day TTL by default). Each user can only access their own projects, templates, tokens and shares; administrators can view the site-wide activity log.
+- **API tokens** can be created for scripts and automation (see [section 19](#19-api-tokens-and-activity-log)).
+
+![Login](docs/images/login.png)
+
+### 2. Projects and versions
+
+- The dashboard "My projects" lists all projects with search, backup import, activity log, API token management, create-from-template and new-project actions.
+- Every generation, edit or parameter change creates a **new version** (v1, v2, …). Historical versions keep their model files, script source, feature tree, parameters and notes and can be restored at any time (`POST /api/projects/{pid}/restore`).
+- Projects can be renamed and deleted; the version list shows each version's origin (template parameters, parameter tweak, AI chat, …).
+
+![Dashboard](docs/images/dashboard.png)
+
+![Versions panel](docs/images/versions.png)
+
+### 3. Five modeling categories
+
+The category determines the AI system prompt and the modeling libraries available:
+
+| Category | Icon | Use cases | Concept mode |
+|---|---|---|---|
+| `plastic_enclosure` Plastic enclosure | box | Injection-molded / 3D-printed electronics enclosures: fillets, uniform wall, screw bosses, ribs, vent grilles, port cutouts, lid rabbet | Yes |
+| `sheet_metal` Sheet metal | layers | Bent parts in cold-rolled steel / stainless / aluminium: boxes, brackets, chassis, control cabinets, covers; generates flat-pattern DXF and bend data | Yes |
+| `mechanical` Mechanical parts | gear | Machined parts and standard fasteners: flanges, shafts, bushings, gears, pulleys, couplings, bearing blocks, heat sinks, nuts, L-brackets; built-in GB standard tables | — |
+| `bracket` Brackets / structures | wrench | L / U mounting brackets, wall plates, motor mounts, gussets, adjustable brackets | — |
+| `general` General parts | cube | Phone stands, fixtures, jigs, knobs and handles, organizers, ornaments — anything else | — |
+
+### 4. 30 built-in parametric templates
+
+The template library is organized by category. All 30 built-in templates define parameters; click "Use template" to generate the first version with defaults and then tune it in the Parameters panel.
+
+**Plastic enclosure (3)**
+
+| ID | Name | Description |
+|---|---|---|
+| `pe_box` | Plastic enclosure (open + screw bosses) | Rounded hollow enclosure with four M3 screw bosses, optional USB-C cutout and side vent grilles |
+| `pe_plain` | Rounded hollow enclosure | Plain rounded hollow shell (no internal features) — a quick starting point for any enclosure |
+| `pe_closed` | Closed enclosure (with rabbeted lid) | Body + rabbeted lid as one closed enclosure |
+
+**Sheet metal (4)**
+
+| ID | Name | Description |
+|---|---|---|
+| `sm_box` | Sheet-metal box (with flat pattern) | Open bent box; generates a cross-shaped flat pattern DXF/SVG, optional mounting holes in the base |
+| `sm_lid` | Sheet-metal cover plate | Rounded rectangular plate with mounting holes (lid, top panel or mounting plate) |
+| `sm_lbracket` | L-bent part | Base + upright L-bend sheet-metal part with bend radius and mounting holes |
+| `sm_ubracket` | U-bent part | Base + two side walls U-bend sheet-metal part |
+
+**Mechanical — turned parts and structures (8)**
+
+| ID | Name | Description |
+|---|---|---|
+| `mech_flange` | Necked flange | Central bore + neck + bolt-hole circle flange |
+| `mech_shaft` | Stepped shaft | 2–3 stepped sections with chamfered ends, optional keyway (looked up from GB tables) |
+| `mech_gear` | Spur gear | Involute spur gear: module, teeth, face width, bore, hub |
+| `mech_pulley` | V-belt pulley | Single/multi-groove V-belt pulley with hub, optional keyway |
+| `mech_coupling` | Clamp coupling | Rigid clamp coupling with clamping slit and locking screw holes |
+| `mech_bushing` | Bushing / sleeve | Chamfered bushing with optional flange |
+| `mech_bearing_block` | Pillow block bearing unit | Bore and inner width derived from the bearing designation; foot mounting holes |
+| `mech_heat_sink` | Heat sink | Base plate + evenly spaced vertical fins |
+
+**Mechanical — standard parts (11)**
+
+| ID | Name | Description |
+|---|---|---|
+| `mech_nut` | Hex nut | GB/T 6170 — across-flats and thickness looked up automatically, tapped-hole pilot bore |
+| `mech_washer` | Flat washer | Plain flat washer |
+| `mech_spacer` | Spacer | Cylindrical spacer without chamfers |
+| `mech_shcs` | Hex socket head cap screw | GB/T 70.1 (simplified) — head diameter, head height and hex socket size looked up automatically |
+| `mech_hex_bolt` | Hex head bolt | GB/T 5782 (simplified, plain shank) — across-flats and head height looked up automatically |
+| `mech_pin` | Dowel pin | GB/T 119.1 cylindrical pin with chamfered ends |
+| `mech_key` | Parallel key (type A) | GB/T 1096 round-ended key with custom width × height × length |
+| `mech_oring` | O-ring | Torus O-ring; enter inner diameter and cross-section |
+| `mech_spring` | Helical compression spring | Constant-pitch spring (circle swept along a helix); exports as STEP solid |
+| `mech_bearing` | Deep-groove ball bearing (simplified) | GB/T 276 — bore, OD and width from the designation; inner/outer rings and balls for visualization/assembly |
+| `mech_collar` | Shaft collar | Collar with a radial set-screw pilot hole for axial location |
+
+**Brackets / structures (2)**
+
+| ID | Name | Description |
+|---|---|---|
+| `br_l` | L-bracket (with gusset) | Base + upright + triangular gusset, optional slotted adjustment holes |
+| `br_plate` | Mounting plate | Rounded rectangular plate with corner or bolt-circle holes and an optional center hole |
+
+**General parts (2)**
+
+| ID | Name | Description |
+|---|---|---|
+| `gen_phone_stand` | Desktop phone stand | Base + front lip + reclined backrest with a cable cutout |
+| `gen_tray` | Multi-compartment tray | Rounded organizer box divided into NX×NY compartments |
+
+![Template library](docs/images/templates.png)
+
+### 5. My templates and code templates
+
+- **Save as my template**: any project's current version can be saved as a personal template (`POST /api/projects/{pid}/save-template`) and regenerated later from the "My templates" section with custom parameters.
+- **New code template**: write a parametric script directly in the template library and save it as a template (`POST /api/user-templates`) to turn frequently used structures into reusable templates.
+- User templates can be deleted; built-in templates are read-only.
+
+### 6. AI chat modeling
+
+- In the right-hand "Chat" tab, describe your requirement in natural language (e.g. "a 90×55×22 mm remote-control back shell, 2 mm wall, four M3 screw bosses, USB-C cutout on top"). The AI writes a parametric script using the category's prompt and modeling libraries, which runs in the sandbox and returns the model, feature tree and explanation.
+- **Auto-fix**: if execution fails or geometry checks fail (size, watertightness, volume, …), the error is fed back to the AI for one retry (`MAX_ATTEMPTS = 2`).
+- Follow-up messages modify the current version's code incrementally; each turn produces a new version without overwriting history.
+- Without AI configured, chat is unavailable, but templates, the Parameters panel, manual scripting, analysis and exports all work offline.
+
+### 7. Concept mode
+
+For **plastic enclosure** and **sheet metal** categories, a chat request first returns several concept cards (ConceptCard) with a description, a preview render and estimated dimensions. Pick the concept you like and click "Confirm" (`POST /api/projects/{pid}/concepts/{cid}/confirm`) to generate the final precise model — so generation budget isn't spent on the wrong direction.
+
+### 8. Parametric script editor
+
+- The "Script" button in the workspace top bar opens the current version's parametric script (build123d Python).
+- Available libraries: `build123d`, `cadlib`, `sheetlib`, `mechlib`, `gb` and the standard `math` module. Assign the final solid to `result`; sheet-metal parts may additionally assign `flat` (the unfolded solid). Scripts run in a secure sandbox.
+- Edit and run to create a new version (`POST /api/projects/{pid}/run`) — ideal when you need fine control.
+
+![Parametric script editor](docs/images/script-editor.png)
+
+### 9. Parameters panel
+
+- Numeric constants at the top level of the script (e.g. `L = 90.0`, `WALL = 2.0`) are parsed into sliders/inputs — the remote-control back shell exposes 14 parameters.
+- Confirm a change to rebuild and create a new version (`POST /api/projects/{pid}/params`) without calling the AI again.
+
+![Parameters panel](docs/images/params.png)
+
+### 10. Floating feature tree with click-to-highlight
+
+- The feature tree floats on the left of the workspace like a UG/ProE model tree; it shows feature types (add, cut, modify, base/part) and hierarchy.
+- Expand/collapse, collapse all, clear highlight and re-parse are supported; assemblies are grouped per part.
+- **Click a node to highlight the corresponding feature in color in 3D**; click again to clear, or use "Clear highlight" to restore the original appearance.
+- The backend generates a highlighted STL per feature (`tree/hl/{sid}.stl`), so the frontend needs no geometry rebuild.
+
+![Feature tree](docs/images/feature-tree.png)
+
+![Feature tree click-to-highlight animation](docs/animations/feature-tree.gif)
+
+### 11. 3D viewport: orbit/pan/zoom and face & edge picking
+
+- Mouse: **left-drag to orbit, right-drag to pan, wheel to zoom**; touch: one-finger orbit, pinch to zoom/pan, tap to pick. Z axis up.
+- **Hover pre-highlight**: moving over a face or edge highlights it immediately.
+- **Click to pick**: select and show a floating info bar below the viewport; click empty space to clear:
+  - **Planar face**: area (mm²), normal (e.g. +Z), part `k/n`
+  - **Cylindrical face**: area, diameter Ø, height, axis, part
+  - **Edge**: type (line/arc, …), length (e.g. 28 mm)
+- In assemblies (remote control, camera) faces and edges of any part can be picked and the owning part index is shown.
+- Toolbar: reset, wireframe, edge lines, annotations, auto-rotate, screenshot, fullscreen, plus top/bottom/left/front/right/back/isometric preset views.
+- The backend delivers face/edge attribution and edge points as a compact binary `pick.bin` (`CFPK`), and the frontend does pure GPU picking — smooth even on large models.
+
+![Planar face picked](docs/images/pick-plane.png)
+
+![Cylindrical face picked](docs/images/pick-cyl.png)
+
+![Edge picked](docs/images/pick-edge.png)
+
+![3D picking animation](docs/animations/pick.gif)
+
+![Auto-rotate animation](docs/animations/orbit.gif)
+
+### 12. 2D engineering drawings (SVG / DXF / PDF)
+
+- The "2D drawing" button opens a drawing modal: automatic **front, top, right and isometric views** with overall dimensions and main hole diameters annotated.
+- Exports:
+  - `drawing.svg` — vector drawing for browser viewing and printing
+  - `drawing.dxf` — AutoCAD R2010 DXF (generated with ezdxf, real dimension entities)
+  - `drawing.pdf` — PDF drawing
+  - `drawing.json` — drawing data for further development
+
+![2D engineering drawing](docs/images/drawing.png)
+
+### 13. Sheet-metal flat patterns
+
+- Sheet-metal templates and AI scripts can set `flat` (the unfolded solid) alongside `result`.
+- `flat.dxf` and `flat.svg` are produced automatically; the "Flat pattern" / "DXF" buttons in the workspace preview and download them, including bend lines, holes and outer contour.
+
+![Sheet-metal flat pattern](docs/images/flat-pattern.png)
+
+### 14. Export formats at a glance
+
+| File | Description |
+|---|---|
+| `model.stl` | Triangle mesh for 3D printing/viewing |
+| `model.step` | STEP AP214 solid for SolidWorks / UG / Fusion and other CAD tools |
+| `model.3mf` | 3MF model (written with lib3mf) |
+| `flat.dxf` / `flat.svg` | Sheet-metal flat pattern (sheet-metal parts only) |
+| `drawing.svg` / `drawing.dxf` / `drawing.pdf` / `drawing.json` | 2D drawing |
+| `bom.csv` | BOM (version, name, volume, surface area, bounding box, mass estimate, …) |
+| `package.zip` | Complete package of all outputs above for archiving and hand-off |
+
+The "More" menu also contains "Save as my template" and "Export project backup".
+
+![More export menu](docs/images/export-menu.png)
+
+### 15. Version compare and restore
+
+- The "Compare" button opens the compare modal where any two versions can be selected (e.g. v1 template parameters vs v2 adjusted parameters).
+- Comparison includes: 7 metric rows (bounding box, volume, surface area, mass, …), changes in hole/cylinder counts, parameter changes and a line-by-line **script diff**.
+- Any historical version can be restored as a new version.
+
+![Version compare](docs/images/compare.png)
+
+### 16. Analysis panel: DFM, cost, smart reports
+
+The "Analysis" tab on the right provides engineering estimates and manufacturability checks (`GET /api/projects/{pid}/analysis`):
+
+- **Manufacturability score**: 0–100 ring score (e.g. 78 "Needs attention") summarizing critical/warning/info/pass DFM items.
+- **Material & process**: choose from 19 materials and 6 processes (e.g. ABS + FDM), with FDM infill and injection batch size inputs.
+- **KPI estimates**: estimated cost, mass, machining time, surface area, overhang ratio.
+- **DFM checklist**: concrete issues and suggestions grouped by severity (overhangs, wall thickness, deep holes, …).
+- **Smart reports**:
+  - "Review report" (`POST /api/projects/{pid}/review`) and "Process sheet" (`POST /api/projects/{pid}/process-doc`) produce Markdown;
+  - with AI configured, the LLM writes them (modal badge "AI generated"); otherwise a built-in rule template is used (badge "Local rules");
+  - one-click copy or download as `.md`.
+- At the bottom of the panel you can also export the current version's PDF drawing, 3MF, BOM CSV and complete ZIP package.
+
+![Analysis panel](docs/images/analysis.png)
+
+### 17. Material and process libraries
+
+**Materials (19, `GET /api/materials`)**
+
+| Group | Material | Density g/cm³ | Ref. price CNY/kg | Notes |
+|---|---|---|---|---|
+| 3D printing | PLA | 1.24 | 120 | Easy to print, good accuracy, ~55 °C heat resistance |
+| 3D printing | PETG | 1.27 | 140 | Tough, chemical resistant, good for functional parts |
+| 3D printing | ABS | 1.05 | 130 | Impact resistant, sandable, prone to warping |
+| 3D printing | TPU 95A | 1.21 | 320 | Flexible elastomer |
+| 3D printing | Nylon PA12 | 1.01 | 480 | High strength, wear resistant |
+| 3D printing | PC | 1.20 | 260 | High heat resistance, clear option available |
+| 3D printing | Photopolymer resin | 1.15 | 260 | Fine surface, good detail |
+| Injection | PP (injection) | 0.91 | 14 | Flex-fatigue resistant, low cost, high shrinkage |
+| Injection | ABS (injection) | 1.05 | 20 | Most common enclosure material |
+| Injection | PC (injection) | 1.20 | 32 | High strength, transparent |
+| Injection | POM (acetal) | 1.41 | 38 | Low friction, dimensionally stable |
+| Sheet | Acrylic PMMA | 1.19 | 36 | Transparent, easy to laser cut |
+| Metal | 6061 aluminium alloy | 2.70 | 34 | General CNC aluminium, anodizable |
+| Metal | 5052 aluminium sheet | 2.68 | 32 | First choice for sheet metal, good bendability |
+| Metal | 304 stainless steel | 7.93 | 24 | Corrosion resistant, harder to machine |
+| Metal | Q235 carbon steel | 7.85 | 6 | Low-cost structural steel |
+| Metal | H62 brass | 8.50 | 68 | Free-machining, good conductivity |
+| Metal | T2 copper | 8.96 | 88 | Excellent thermal/electrical conductivity |
+| Metal | TC4 titanium alloy | 4.51 | 260 | High specific strength, hard to machine |
+
+**Processes (6)**
+
+| Process | Estimation basis |
+|---|---|
+| FDM 3D printing | 0.4 mm nozzle / 0.2 mm layer / 60 mm/s, adjustable infill |
+| SLA resin printing | 0.05 mm layer estimate |
+| CNC milling | 3-axis machining center at CNY 90/h (labor included) |
+| Injection molding | Mold cost amortized over a 1000-piece batch |
+| Sheet metal (laser + bending) | Laser cutting + bending estimate |
+| Turning (CNC lathe) | CNC lathe at CNY 80/h |
+
+### 18. Share links, QR codes and public read-only pages
+
+- The "Share" button opens the share modal: enter an optional title, choose a validity period (never / 1 / 7 / 30 / 90 / 365 days) and generate a read-only `…/s/<token>` link plus a QR code (SVG).
+- The share card shows title, version, status (active / expired / revoked), view count, link, copy link, copy token, open share page, toggle QR code and revoke.
+- The public share page needs **no login** and shows a 3D preview, KPIs, file downloads (STL / 3MF / STEP / PDF / DXF / SVG / BOM / ZIP) and view count — **never the script source**, other projects or user information.
+- Revoking invalidates the link immediately; expired links stop working automatically.
+- QR codes are generated server-side (`GET /api/public/share/{token}/qr.svg?origin=…`) for printing or embedding in review documents.
+
+![Share modal with QR code](docs/images/share.png)
+
+![Public read-only share page](docs/images/share-page.png)
+
+### 19. API tokens and activity log
+
+- **API tokens**: create from "API Token" on the dashboard; the plaintext is shown only once. Use `Authorization: Bearer <token>` with any API — handy for scripts, CI or third-party integration. Revoke from the same place (`GET/POST/DELETE /api/tokens`).
+- **Activity log**: the dashboard "Activity log" lists logins, project creation, version generation, sharing, deletion and more (`GET /api/activity?limit=&kind=&project_id=`).
+
+### 20. Project backup, export and import
+
+- Export: "Export backup" produces a `.cadforge.json` file (`format: cadforge-project`, `version: 1`) containing project info and **all historical versions** (scripts, parameters, notes).
+- Import: dashboard "Import backup" restores the project and history on a new instance from a `.cadforge.json` file (`POST /api/projects/import`) — for migrations or archiving.
+
+### 21. Batch generation
+
+- `POST /api/projects/batch` creates/generates several projects in one call (or the same template with different parameters) and returns the result of each item — useful for batch output or configuration comparison.
+
+### 22. Command palette, themes and mobile
+
+- **Command palette**: `Ctrl + K` (macOS `⌘ + K`) to jump between pages, run actions, switch themes and search/open projects.
+- **Themes**: 4 built-in themes switchable from the top bar and remembered: Aurora (default deep-space aurora), Quantum teal, Cyber purple-magenta, Holo blue.
+- **Mobile**: below 720px the top bar is simplified and cards are single-column; the workspace switches between "3D model / AI chat / Versions / Specs" segments and the 3D toolbar moves to the bottom; below 640px modals go fullscreen with safe-area support.
+- **PWA**: installable to the home screen (standalone). The Service Worker only precaches the app shell (`/index.html`, entry JS, icons, manifest), **never intercepts `/api/` and caches no API or user data**; the shell opens offline and updates automatically when online.
+
+![Command palette](docs/images/command-palette.png)
+
+| Mobile dashboard | Mobile workspace | Mobile face pick | Mobile cylinder pick |
+|---|---|---|---|
+| ![Mobile dashboard](docs/images/mobile-dashboard.png) | ![Mobile workspace](docs/images/mobile-workspace.png) | ![Mobile face pick](docs/images/mobile-pick-plane.png) | ![Mobile cylinder pick](docs/images/mobile-pick-cyl.png) |
+
+---
+
+## Interface tour
+
+| Area | Contents |
+|---|---|
+| Top bar | Brand and version, Projects / Templates navigation, command palette (Ctrl K), theme switcher, user menu (change password / sign out) |
+| Dashboard | My projects, search, import backup, activity log, API tokens, create from template, new project |
+| Template library | Category filter + "My templates" + new code template; template cards show parameter count and description |
+| Workspace · top | Project name, 2D drawing, DXF, flat pattern, STL, STEP, Script, Share, Compare, More, version switcher |
+| Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom |
+| Workspace · left | Floating feature tree (expand / collapse / collapse all / clear highlight / re-parse); legend: add / cut / modify / base·part |
+| Workspace · right | Chat / Versions / Parameters / Analysis / Specs tabs |
+
+---
+
+## Quick start
+
+Requirements: **Python 3.11+** (3.12 recommended), **Node.js 18+** and npm. `build123d` and its OCCT dependencies ship as wheels for mainstream Windows / Linux / macOS platforms.
+
+### 1. Backend
+
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+python run.py --port 8000          # listens on 127.0.0.1:8000 by default
+```
+
+On first start, SQLite database, JWT secret and file storage are created in `backend/data/`, and the default account `admin` / `admin123` is created.
+
+### 2. Frontend dev (hot reload)
+
+```bash
+cd frontend
+npm install
+npm run dev                        # http://127.0.0.1:5173, /api proxied to 127.0.0.1:8000
+```
+
+### 3. Production build (served by the backend)
+
+```bash
+cd frontend
+npm run build                      # output in frontend/dist
+```
+
+The backend auto-detects `frontend/dist` (or the directory given by `CADFORGE_STATIC`) and serves the full app at `http://127.0.0.1:8000/`.
+
+### 4. Configure AI (optional)
+
+```bash
+cp backend/config.example.json backend/config.json
+```
+
+Edit `backend/config.json`:
+
+```json
+{
+  "ai_api": {
+    "url": "https://api.deepseek.com/v1/chat/completions",
+    "model": "deepseek-chat",
+    "api_key": "sk-your-key"
+  }
+}
+```
+
+`url` can be any OpenAI-compatible `/chat/completions` endpoint. It can also be overridden via `CADFORGE_AI_KEY` and `CADFORGE_AI_URL`; the model name is `ai_api.model`. **`config.json` holds secrets: keep it in .gitignore, never put it in any static directory or commit it.**
+
+Without AI configured: templates, the Parameters panel, script editing, feature tree, picking, analysis, drawings, exports and sharing all work; AI chat and "AI generated" reports are unavailable (reports fall back to the local rule template automatically).
+
+---
+
+## Configuration and environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `CADFORGE_CONFIG` | `backend/config.json` | Config file path (contains the AI key; mode 600 recommended) |
+| `CADFORGE_DATA_DIR` | `backend/data` | Data directory: `cadforge.db`, `files/<project>/v<N>/`, `jwt_secret.key` |
+| `CADFORGE_STATIC` | auto-detected | Frontend build output (`frontend/dist` or `backend/web`) |
+| `CADFORGE_HOST` / `CADFORGE_PORT` | `127.0.0.1` / `8000` | Listen address (or `run.py --host/--port`) |
+| `CADFORGE_AI_KEY` / `CADFORGE_AI_URL` | — | Override the AI key / URL from the config file (model name via `ai_api.model`) |
+| `CADFORGE_JWT_SECRET` | auto-generated | Generated on first start and saved in the data directory if unset |
+| `CADFORGE_DEFAULT_USER` | `admin` | Default administrator name; created if missing, empty string disables it. Existing users are never reset |
+| `CADFORGE_DEFAULT_PASSWORD` | `admin123` | Default administrator password (only used at auto-creation) |
+
+Other built-in limits: script execution timeout 60 s (`WORKER_TIMEOUT`), max bounding-box edge 2000 mm (`MAX_DIM_MM`), one automatic retry on generation failure (`MAX_ATTEMPTS = 2`), AI call timeout 180 s (`AI_TIMEOUT`), JWT TTL 30 days.
+
+---
+
+## Modeling script model and sandbox
+
+Scripts produced by the AI, templates or manual editing are **build123d parametric Python scripts** executed in an isolated subprocess:
+
+```
+python -I app/worker.py code.py out.stl workdir out.step out.dxf out.flat.svg out.drawing.json out.pick.bin
+```
+
+- **Libraries**: `build123d`, `cadlib` (enclosures, holes, bosses, slots, …), `sheetlib` (sheet-metal bends and unfolding), `mechlib` (gears, pulleys, flanges, stepped shafts, bearing blocks, …), `gb` (GB standard lookups) and computational modules such as `math`.
+- **Output contract**: assign the final solid to `result` (one solid or a list); sheet-metal parts may additionally assign `flat` (the unfolded solid).
+- **Sandbox**: the worker starts with `python -I` and installs an audit hook (`sys.addaudithook`):
+  - no network access (`socket.connect/bind/sendto/getaddrinfo`, `urllib.Request`, …);
+  - no subprocesses or process control (`subprocess.Popen`, `os.system`, `os.exec*`, `os.fork`, `os.kill`, …);
+  - no reading or writing files outside the working directory;
+  - imports restricted to an allowlist; builtins such as `open`, `eval`, `exec`, `compile`, `input`, `exit` are removed.
+- **Main-process checks**: output volume > 0, bounding box ≤ 2000 mm, geometric validity and watertightness; failures are fed back to the AI for fixing.
+- **Picking data**: the worker also writes `pick.bin` (`CFPK` format: `"CFPK" | u32 version | u32 metaLen | u32 nTri | u32 nEdgePts | meta JSON | Float32 positions | Uint32 triangle-face ids | Float32 edge points`) for frontend face/edge picking; limits: 8 MB, 6000 faces, 4000 edges.
+
+> The sandbox prevents accidental misuse of system resources by generated scripts; it is not a hardened boundary against malicious code. Do not open registration to untrusted users or expose the service on untrusted networks.
+
+---
+
+## Project structure
+
+```
+cadforge/
+├── backend/                       # FastAPI backend
+│   ├── run.py                     # entry point: python run.py [--host] [--port]
+│   ├── requirements.txt           # pinned dependencies
+│   ├── config.example.json        # config sample (copy to config.json, never commit)
+│   └── app/
+│       ├── main.py                # FastAPI entry, /api/health, SPA static serving
+│       ├── config.py              # paths / AI config / JWT secret / limits
+│       ├── database.py models.py security.py schemas.py service.py
+│       ├── categories.py          # 5 modeling categories
+│       ├── prompts.py llm.py      # prompts and LLM calls (OpenAI-compatible)
+│       ├── generation.py          # chat modeling / concept mode / confirm / auto-fix
+│       ├── templates.py           # 30 built-in parametric templates
+│       ├── utemplates.py          # my templates / code templates
+│       ├── params.py              # top-level numeric constants → parameters
+│       ├── worker.py              # sandboxed subprocess: run script and export
+│       ├── runner.py              # main-process worker runner and validation
+│       ├── cadlib.py              # plastic / general modeling helpers
+│       ├── sheetlib.py            # sheet-metal bends, unfolding, DXF/SVG flat patterns
+│       ├── mechlib.py             # mechanical part modeling
+│       ├── gb.py                  # GB standard tables
+│       ├── materials.py           # 19 materials, 6 processes, cost & DFM estimates
+│       ├── drawing.py             # 2D drawing SVG rendering
+│       ├── drawing_dxf.py         # 2D drawing DXF (ezdxf, R2010)
+│       ├── exports.py threemf.py  # 3MF, PDF, BOM, ZIP exports
+│       ├── tracer.py              # feature tree tracing and highlight rendering
+│       ├── vendor/segno/          # bundled QR code library (BSD-3-Clause)
+│       └── routers/               # auth projects generate files templates extra
+├── frontend/                      # Vue 3 + TypeScript frontend
+│   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
+│   ├── public/                    # manifest.webmanifest, sw.js, icons/
+│   ├── scripts/gen_icons.py       # generates PWA / Apple Touch icons
+│   ├── src/
+│   │   ├── api.ts router.ts stores/auth.ts toast.ts themes.ts md.ts styles.css
+│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share
+│   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
+│   │                              # FeatureTreePanel ParamPanel AnalysisPanel
+│   │                              # CompareModal ShareModal CommandPalette TopBar ...
+│   └── dist/                      # npm run build output (not committed)
+├── tests/                         # automated tests: smoke / remote_check / v11_check / ui_check / v11_ui_check / mobile_check
+├── examples/                      # example model scripts
+│   ├── remote/                    # handheld remote control: back shell / front / keypad / battery door + assembly
+│   ├── camera/                    # bullet camera: body / front cover / sunshield / wall bracket + assembly
+│   ├── make_assembly.py           # merges part scripts into 00_assembly.py (full assembly)
+│   ├── run_demo.py                # runs all examples locally in the sandbox, writes examples/_out/
+│   └── publish_demo.py            # publishes examples to a running instance (my templates + demo projects)
+├── docs/                          # documentation assets
+│   ├── images/                    # screenshots (23)
+│   └── animations/                # feature demo GIFs (3)
+├── .gitignore
+├── LICENSE
+└── README.md / README.en.md
+```
+
+---
+
+## HTTP API overview
+
+All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categories`, `/api/meta`, register/login and the public share endpoints, every call needs `Authorization: Bearer <JWT or API token>`. File endpoints are also authenticated and check resource ownership.
+
+| Module | Method and path | Description |
+|---|---|---|
+| System | `GET /api/health` | `{ok, app, version, ai_configured}` |
+| | `GET /api/categories` / `GET /api/meta` | Categories, materials and process metadata |
+| Auth | `POST /api/auth/register` `POST /api/auth/login` `GET /api/auth/me` `POST /api/auth/change-password` | Register, login, current user, change password |
+| Projects | `GET/POST /api/projects` `GET/PATCH/DELETE /api/projects/{pid}` | List, create, detail, rename, delete |
+| | `POST /api/projects/from-template` | Create a project from a built-in/user template and build v1 |
+| | `POST /api/projects/{pid}/run` `POST /api/projects/{pid}/restore` | Run script to create a new version; restore a version |
+| | `POST /api/projects/batch` | Batch generation |
+| | `GET /api/projects/{pid}/export` `POST /api/projects/import` | Project backup export / import |
+| Generation | `POST /api/projects/{pid}/chat` | AI chat modeling (or concept mode) |
+| | `POST /api/projects/{pid}/concepts/{cid}/confirm` | Confirm a concept to build the final model |
+| Templates | `GET /api/templates` `GET /api/templates/{tid}` `POST /api/templates/{tid}/build` | Built-in template list, detail, build with parameters |
+| My templates | `GET/POST /api/user-templates` `DELETE /api/user-templates/{tid}` | User template CRUD |
+| | `POST /api/projects/{pid}/save-template` | Save the current project version as a user template |
+| Parameters / features | `GET/POST /api/projects/{pid}/params` | Parse parameters; rebuild from submitted parameters |
+| | `GET /api/projects/{pid}/versions/{v}/tree` | Feature tree |
+| | `GET /api/projects/{pid}/versions/{v}/tree/hl/{sid}.stl` | Highlight STL for a feature |
+| | `GET /api/projects/{pid}/versions/{v}/pick.bin` | Face/edge picking data |
+| Analysis | `GET /api/materials` | Material and process library |
+| | `GET /api/projects/{pid}/analysis` | DFM, cost, mass, time, score |
+| | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | Review report / process sheet (Markdown) |
+| Compare | `GET /api/projects/{pid}/compare` | Version metrics, features and script diff |
+| Files | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `package.zip` |
+| | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | Concept preview model |
+| Shares | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | Create, list, revoke shares |
+| | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | Public info, QR code, file download |
+| Integration | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API token management |
+| | `GET /api/activity?limit=&kind=&project_id=` | Activity log |
+
+---
+
+## Deployment guide
+
+Owl-cad is a standard FastAPI app and runs anywhere Python runs. Recommended architecture:
+
+```
+Browser ──HTTPS──▶ Nginx ──┬─ /     → frontend static dir web/ (SPA fallback index.html)
+                           └─ /api/ → uvicorn 127.0.0.1:8000 (read/write timeout 300s)
+```
+
+### Example: Linux + systemd + Nginx
+
+```bash
+# 1) Directories
+sudo mkdir -p /opt/owlcad/{web,backend,data}
+sudo useradd -r -s /usr/sbin/nologin owlcad
+
+# 2) Code and virtualenv
+sudo cp -r backend/* /opt/owlcad/backend/
+python3 -m venv /opt/owlcad/venv
+/opt/owlcad/venv/bin/pip install -r /opt/owlcad/backend/requirements.txt
+
+# 3) Frontend build
+cd frontend && npm ci && npm run build
+sudo cp -r dist/* /opt/owlcad/web/
+
+# 4) AI config (outside the static root, mode 600)
+sudo cp backend/config.example.json /opt/owlcad/config.json
+sudo chmod 600 /opt/owlcad/config.json      # then fill in your real api_key
+sudo chown -R owlcad:owlcad /opt/owlcad
+```
+
+`/etc/systemd/system/owlcad.service`:
+
+```ini
+[Unit]
+Description=Owl-cad
+After=network.target
+
+[Service]
+User=owlcad
+WorkingDirectory=/opt/owlcad/backend
+Environment=CADFORGE_CONFIG=/opt/owlcad/config.json
+Environment=CADFORGE_DATA_DIR=/opt/owlcad/data
+Environment=CADFORGE_STATIC=/opt/owlcad/web
+Environment=CADFORGE_JWT_SECRET=replace-with-a-long-random-string
+# Create the admin account on first start (existing users are never reset)
+Environment=CADFORGE_DEFAULT_USER=admin
+Environment=CADFORGE_DEFAULT_PASSWORD=replace-with-a-strong-password
+ExecStart=/opt/owlcad/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> With the working directory set to `backend/`, `ExecStart` can also be `/opt/owlcad/venv/bin/python run.py --port 8000`.
+
+Nginx server snippet:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cad.example.com;
+    ssl_certificate     /etc/ssl/certs/cad.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/cad.example.com.key;
+
+    root /opt/owlcad/web;
+    index index.html;
+    client_max_body_size 64m;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location = /sw.js               { add_header Cache-Control "no-cache"; }
+    location = /manifest.webmanifest { add_header Cache-Control "no-cache"; }
+    location = /index.html          { add_header Cache-Control "no-cache"; }
+    location /assets/               { add_header Cache-Control "public, max-age=31536000, immutable"; }
+    location /icons/                { add_header Cache-Control "public, max-age=604800"; }
+
+    location / { try_files $uri $uri/ /index.html; }
+}
+```
+
+Then `sudo systemctl enable --now owlcad && sudo nginx -s reload`. Backups only need `/opt/owlcad/data/` and `/opt/owlcad/config.json`.
+
+---
+
+## Tests
+
+```bash
+# run from the repository root (the scripts locate backend/ automatically)
+python tests/smoke.py                      # API smoke tests (fake LLM + temp data dir)
+python tests/remote_check.py               # post-deploy self-check (no LLM calls)
+python tests/v11_check.py                  # v1.1 API regression (shares, tokens, backup, analysis, …)
+python tests/ui_check.py http://127.0.0.1:8000            # Playwright end-to-end UI check (desktop 1600×1000)
+python tests/ui_check.py http://127.0.0.1:8000 --chat     # same, plus a real AI chat call
+python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 UI checks
+python tests/mobile_check.py http://127.0.0.1:8000        # mobile layout + PWA registration/cache/offline shell
+```
+
+Set `PYTHONIOENCODING=utf-8` if your console uses GBK. UI tests use Playwright with local Edge (`channel="msedge"`). Tests use temporary data directories and never touch production data.
+
+---
+
+## Example scripts
+
+`examples/` contains two complete example sets, all executed by the same sandboxed runner used in production:
+
+- `examples/remote/`: handheld remote control — back shell, front shell, keypad, battery door + assembly
+- `examples/camera/`: indoor bullet camera — body, front cover, sunshield, wall bracket + assembly
+- `examples/run_demo.py`: runs all parts locally and writes STL/STEP/drawings to `examples/_out/`
+- `examples/make_assembly.py`: generates the assembly model scripts (`00_assembly.py`)
+- `examples/publish_demo.py`: publishes example projects to a running Owl-cad instance; configure with `CF_BASE` (default `http://127.0.0.1:8000`), `CF_USER`, `CF_PASS`
+
+```bash
+python examples/run_demo.py
+CF_BASE=http://127.0.0.1:8000 CF_USER=admin CF_PASS=admin123 python examples/publish_demo.py
+```
+
+---
+
+## FAQ
+
+**Q: Can I use it without AI?**
+Yes. Templates, parameters, manual scripting, feature tree, picking, drawings, flat patterns, exports, analysis (local rule reports) and sharing do not depend on AI.
+
+**Q: Which AI models are supported?**
+Any model exposing an OpenAI Chat Completions-compatible endpoint; set `ai_api.url` and `model` in `config.json`. Prompts are written for Chinese engineering context, so Chinese-capable models usually perform better.
+
+**Q: Why is the generated model the wrong size, or the script fails?**
+Compilation/geometry errors are automatically fed back to the AI for one fix. If the result is still off, add explicit dimensions and structure in chat, edit the script directly, or start from a template and tune parameters.
+
+**Q: Why is there no picking data?**
+`pick.bin` is created at generation time and only exists for versions generated with v1.1 or later; very complex models above the limits (6000 faces / 4000 edges / 8 MB) may not provide picking.
+
+**Q: Does a share link leak my script source?**
+No. `GET /api/public/share/{token}` returns only title, version, KPIs and downloadable files, never script content. Revoking or expiry takes effect immediately.
+
+**Q: How do I upgrade?**
+Replace the code, re-run `pip install -r requirements.txt` and `npm run build`; keep `data/` and `config.json` untouched.
+
+---
+
+## Security recommendations
+
+- Change the default password `admin123` right after first login; in production set a strong password via `CADFORGE_DEFAULT_PASSWORD`.
+- `config.json` contains the AI API key: mode `600`, outside the static root, **never commit it, bundle it into frontend artifacts or share it**.
+- `backend/data/` holds the database, model files and JWT secret — also keep it out of version control and public exposure; `.gitignore` already excludes it.
+- Serve over HTTPS via a reverse proxy and bind the app to `127.0.0.1`.
+- If you enable open registration, evaluate the sandbox boundary (see [Modeling script model and sandbox](#modeling-script-model-and-sandbox)); solo or small-team deployments should disable public registration or sit behind an intranet/VPN.
+- Back up `data/` and `config.json` regularly; use "Export backup" for per-project archives.
+
+---
+
+## Third-party components
+
+Owl-cad builds on these excellent open-source projects — thanks to their authors and communities:
+
+- **Backend**: FastAPI, Uvicorn, SQLAlchemy, PyJWT, httpx, build123d / OpenCASCADE (OCCT), ezdxf, lib3mf, NumPy, SciPy, Matplotlib, Pillow, segno (BSD-3-Clause, bundled in `backend/app/vendor/segno`, see `LICENSE` there)
+- **Frontend**: Vue 3, Vue Router, Pinia, Three.js, Vite, TypeScript
+- **Standards referenced**: GB/T 6170, GB/T 70.1, GB/T 5782, GB/T 119.1, GB/T 1096, GB/T 276 fastener and bearing dimension tables
+
+All components remain the property of their respective authors under their own open-source licenses.
+
+---
+
+## License
+
+This project is released under the [MIT License](LICENSE), Copyright (c) 2026 Owl-cad contributors.
