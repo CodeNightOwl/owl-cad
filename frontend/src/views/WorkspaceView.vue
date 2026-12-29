@@ -96,6 +96,7 @@ const pickIsBlend = computed(() => {
   if (!p || p.kind !== 'face') return false
   return p.meta?.t === 'cylinder' || p.meta?.t === 'plane'
 })
+const pickIsCylinder = computed(() => viewerPick.value?.kind === 'face' && viewerPick.value?.meta?.t === 'cylinder')
 // 竖直侧面（法向近似水平）才能按默认 +Z 脱模方向拔模；曲面（圆柱/圆锥等）也可拔模
 const pickCanDraft = computed(() => {
   const p = viewerPick.value
@@ -767,6 +768,8 @@ onMounted(initialLoad)
               </template>
               <template v-if="pickIsFace">
                 <button class="btn btn-sm" title="偏置拾取的面：平面推拉偏移，完整圆柱面改变孔/凸台半径" @click="openStudio('direct', 'offset_region')"><Icon name="layers" :size="14" /><span>偏置区域</span></button>
+                <button v-if="pickIsCylinder" class="btn btn-sm" title="把拾取的圆柱孔或圆柱凸台复制到阵列/镜像位置" @click="openStudio('direct', 'pattern_face')"><Icon name="layers" :size="14" /><span>阵列面</span></button>
+                <button class="btn btn-sm" title="删除拾取的面并自动愈合（通孔/盲孔/凸台/圆角/倒角等）" @click="openStudio('direct', 'delete_face')"><Icon name="close" :size="14" /><span>删除面</span></button>
                 <button v-if="pickIsBlend" class="btn btn-sm" title="删除拾取的圆角（圆柱面）或倒角（平面），恢复尖角" @click="openStudio('direct', 'delete_blend')"><Icon name="edges" :size="14" /><span>删圆角</span></button>
                 <button v-if="pickIsBlend" class="btn btn-sm" title="调整拾取的圆角半径或倒角距离" @click="openStudio('direct', 'resize_blend')"><Icon name="ruler" :size="14" /><span>改圆角</span></button>
                 <button class="btn btn-sm" title="以拾取的面作为开口抽壳" @click="openStudio('direct', 'shell')"><Icon name="box" :size="14" /><span>抽壳</span></button>

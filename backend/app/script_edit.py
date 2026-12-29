@@ -1131,6 +1131,116 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             "else:\n"
             "    result = _base"
         ) % (_fmt(x), _fmt(y), _fmt(z), ev, _fmt(ang))
+    if k == "delete_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        return (
+            "from cadlib import delete_faces\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "try:\n"
+            "    _tmp = delete_faces(result, [_face])\n"
+            "except Exception:\n"
+            "    _tmp = None\n"
+            "if _tmp is None:\n"
+            "    raise ValueError('删除面失败：该面无法自动愈合（支持通孔/盲孔/凸台/圆角/倒角等规则特征，其它曲面请改用其它编辑方式）')\n"
+            "result = _tmp"
+        ) % (_fmt(x), _fmt(y), _fmt(z))
+    if k == "simplify_body":
+        mh = max(0.0, g("max_hole_d", 10.0))
+        mb = max(0.0, g("max_blend_r", 3.0))
+        if mh <= 0 and mb <= 0:
+            raise ValueError("简化体失败：请设置最大孔径或最大圆角半径（大于 0）")
+        return (
+            "from cadlib import remove_features\n"
+            "try:\n"
+            "    _tmp, _n = remove_features(result, max_hole_d=%s, max_blend_r=%s)\n"
+            "except Exception as _e:\n"
+            "    raise ValueError('简化体失败：特征移除过程中出错') from _e\n"
+            "if _n <= 0:\n"
+            "    raise ValueError('简化体失败：未找到符合条件（孔径≤%s mm、圆角半径≤%s mm）的孔、凸台或圆角')\n"
+            "result = _tmp"
+        ) % (_fmt(mh), _fmt(mb), _fmt(mh), _fmt(mb))
+    if k == "pattern_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        mode = str(p.get("mode") or "linear").lower()
+        if mode not in ("linear", "circular", "mirror"):
+            mode = "linear"
+        n = max(2, min(60, int(g("count", 2))))
+        head = (
+            "import math\n"
+            "from cadlib import cylinder_params\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "if _face.geom_type != GeomType.CYLINDER:\n"
+            "    raise ValueError('阵列面失败：请拾取圆柱孔或圆柱凸台的侧面')\n"
+            "_C, _A, _r = cylinder_params(_face)\n"
+            "_ax = max(range(3), key=lambda i: abs((_A.X, _A.Y, _A.Z)[i]))\n"
+            "_av = (_A.X, _A.Y, _A.Z)[_ax]\n"
+            "if abs(_av) < 0.99:\n"
+            "    raise ValueError('阵列面失败：仅支持与坐标轴平行的圆柱孔或凸台')\n"
+            "_A0 = _A * (1.0 if _av > 0 else -1.0)\n"
+            "_bb = _face.bounding_box()\n"
+            "_mn = (_bb.min.X, _bb.min.Y, _bb.min.Z)[_ax]\n"
+            "_mx = (_bb.max.X, _bb.max.Y, _bb.max.Z)[_ax]\n"
+            "_cc = (_C.X, _C.Y, _C.Z)[_ax]\n"
+            "_O = _C + _A0 * (_mn - _cc)\n"
+            "_h = _mx - _mn\n"
+            "if _h < 0.05 or _face.area < 0.9 * 2 * math.pi * _r * _h:\n"
+            "    raise ValueError('阵列面失败：仅支持完整整圈的圆柱面（圆角等部分圆柱面不支持）')\n"
+            "_boss = (_face.position_at(0.5, 0.5) - _C).dot(_face.normal_at()) > 0\n"
+            "if _boss:\n"
+            "    _tool = Plane(origin=_O, z_dir=_A0) * Cylinder(_r, _h, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+            "else:\n"
+            "    _e0 = 0.0 if result.is_inside(_O - _A0 * 0.5) else 1.5\n"
+            "    _e1 = 0.0 if result.is_inside(_O + _A0 * (_h + 0.5)) else 1.5\n"
+            "    _tool = Plane(origin=_O - _A0 * _e0, z_dir=_A0) * Cylinder(_r, _h + _e0 + _e1, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+        ) % (_fmt(x), _fmt(y), _fmt(z))
+        if mode == "linear":
+            dx, dy, dz = g("dx", 20.0), g("dy", 0.0), g("dz", 0.0)
+            if max(abs(dx), abs(dy), abs(dz)) < 1e-6:
+                raise ValueError("阵列面失败：阵列间距不能为 0")
+            body = (
+                "_copies = [Pos(%s * _i, %s * _i, %s * _i) * _tool for _i in range(1, %d)]\n"
+                % (_fmt(dx), _fmt(dy), _fmt(dz), n)
+            )
+        elif mode == "circular":
+            axis = str(p.get("axis") or "z").lower()
+            if axis not in ("x", "y", "z"):
+                axis = "z"
+            cx, cy, cz = g("cx", 0.0), g("cy", 0.0), g("cz", 0.0)
+            total = g("angle", 360.0)
+            if abs(total) < 1e-6:
+                raise ValueError("阵列面失败：环形阵列角度不能为 0")
+            ang = "%s * _i / %d" % (_fmt(total), n)
+            rot = {"x": "Rot(%s, 0, 0)" % ang, "y": "Rot(0, %s, 0)" % ang, "z": "Rot(0, 0, %s)" % ang}[axis]
+            body = (
+                "_copies = [Pos(%s, %s, %s) * %s * Pos(%s, %s, %s) * _tool for _i in range(1, %d)]\n"
+                % (_fmt(cx), _fmt(cy), _fmt(cz), rot, _fmt(-cx), _fmt(-cy), _fmt(-cz), n)
+            )
+        else:
+            plane = str(p.get("plane") or "yz").lower()
+            off = g("offset", 0.0)
+            o = {"xy": (0.0, 0.0, off), "xz": (0.0, off, 0.0), "yz": (off, 0.0, 0.0)}.get(plane, (off, 0.0, 0.0))
+            zd = {"xy": (0, 0, 1), "xz": (0, 1, 0), "yz": (1, 0, 0)}.get(plane, (1, 0, 0))
+            body = (
+                "_pl = Plane(origin=Vector(%s, %s, %s), z_dir=Vector(%d, %d, %d))\n"
+                "_copies = [mirror(_tool, about=_pl)]\n"
+                % (_fmt(o[0]), _fmt(o[1]), _fmt(o[2]), zd[0], zd[1], zd[2])
+            )
+        tail = (
+            "_nsol = len(result.solids())\n"
+            "try:\n"
+            "    for _c in _copies:\n"
+            "        if _boss:\n"
+            "            result = result + _c\n"
+            "        else:\n"
+            "            result = result - _c\n"
+            "except Exception as _e:\n"
+            "    raise ValueError('阵列面失败：复制特征与原实体合并/切除失败（间距过小或与相邻结构冲突）') from _e\n"
+            "if _boss and len(result.solids()) > _nsol:\n"
+            "    raise ValueError('阵列面失败：复制的凸台未与原实体接触（请检查间距或方向）')"
+        )
+        return head + body + tail
     if k == "clean":
         return "try:\n    result = result.clean()\nexcept Exception:\n    pass"
     raise ValueError("不支持的特征类型：%s" % kind)

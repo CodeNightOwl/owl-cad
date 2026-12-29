@@ -450,6 +450,14 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
             else:
                 axis = "y"
             prm["axis"] = axis
+    elif kind == "delete_face":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="删除面需要拾取模型表面：请点击要移除的面")
+    elif kind == "pattern_face":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="阵列面需要拾取圆柱孔或圆柱凸台的侧面：请点击模型上的圆柱面")
+        if face_t and face_t != "cylinder":
+            raise HTTPException(status_code=400, detail="阵列面仅支持圆柱孔或圆柱凸台：当前拾取的不是圆柱面")
     elif kind == "mirror":
         if pick_type == "face":
             if face_t and face_t != "plane":

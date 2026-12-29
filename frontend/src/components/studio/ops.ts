@@ -230,7 +230,41 @@ export const OP_DEFS: OpDef[] = [
       { key: 'z', label: '点 Z', def: 0, type: 'number' },
     ],
   },
+  {
+    value: 'delete_face', label: '删除面（自动愈合）Delete Face', group: '面编辑',
+    hint: '拾取要移除的面并自动愈合相邻面：支持通孔/盲孔/凸台/圆角/倒角等规则特征',
+    pickOn: ['face'],
+    fields: [
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
   // ── 镜像 · 阵列 · 分割 ──
+  {
+    value: 'pattern_face', label: '阵列面 / 镜像面 Pattern Face', group: '镜像 · 阵列 · 分割',
+    hint: '拾取完整圆柱孔或圆柱凸台侧面，按线性/圆周/镜像复制该特征（孔自动按通孔/盲孔延伸，凸台自动合并）',
+    pickOn: ['face'],
+    fields: [
+      { key: 'mode', label: '阵列方式', def: 'linear', type: 'select', options: [
+        { value: 'linear', label: '线性阵列' }, { value: 'circular', label: '圆周阵列' }, { value: 'mirror', label: '镜像' },
+      ] },
+      { key: 'count', label: '实例总数（含原特征）', def: 2, type: 'number', step: 1, showIf: { key: 'mode', in: ['linear', 'circular'] } },
+      { key: 'dx', label: '步距 X mm', def: 20, type: 'number', showIf: { key: 'mode', in: ['linear'] } },
+      { key: 'dy', label: '步距 Y mm', def: 0, type: 'number', showIf: { key: 'mode', in: ['linear'] } },
+      { key: 'dz', label: '步距 Z mm', def: 0, type: 'number', showIf: { key: 'mode', in: ['linear'] } },
+      { key: 'axis', label: '圆周阵列轴', def: 'z', type: 'select', options: AXES, showIf: { key: 'mode', in: ['circular'] } },
+      { key: 'cx', label: '中心 X mm', def: 0, type: 'number', showIf: { key: 'mode', in: ['circular'] } },
+      { key: 'cy', label: '中心 Y mm', def: 0, type: 'number', showIf: { key: 'mode', in: ['circular'] } },
+      { key: 'cz', label: '中心 Z mm', def: 0, type: 'number', showIf: { key: 'mode', in: ['circular'] } },
+      { key: 'angle', label: '总角度 °', def: 360, type: 'number', step: 15, showIf: { key: 'mode', in: ['circular'] } },
+      { key: 'plane', label: '镜像基准面', def: 'yz', type: 'select', options: PLANES, showIf: { key: 'mode', in: ['mirror'] } },
+      { key: 'offset', label: '基准面偏移 mm', def: 0, type: 'number', step: 1, showIf: { key: 'mode', in: ['mirror'] } },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
   {
     value: 'mirror', label: '镜像 Mirror', group: '镜像 · 阵列 · 分割',
     hint: '相对基准面（或拾取的平面）镜像；可选是否保留原实体',
@@ -384,6 +418,14 @@ export const OP_DEFS: OpDef[] = [
     value: 'merge', label: '合并 Merge', group: '布尔 · 筋板 · 清理',
     hint: '把多个实体布尔合并为一个',
     fields: [],
+  },
+  {
+    value: 'simplify_body', label: '简化体（移除孔/圆角）Simplify Body', group: '布尔 · 筋板 · 清理',
+    hint: '批量自动移除直径不大于阈值的小孔/凸台和半径不大于阈值的圆角倒角，适合清理导入模型',
+    fields: [
+      { key: 'max_hole_d', label: '最大移除孔径 mm（0=不移除孔/凸台）', def: 10, type: 'number', step: 1 },
+      { key: 'max_blend_r', label: '最大移除圆角半径 mm（0=不移除圆角）', def: 3, type: 'number', step: 0.5 },
+    ],
   },
   {
     value: 'clean', label: '清理几何 Clean', group: '布尔 · 筋板 · 清理',

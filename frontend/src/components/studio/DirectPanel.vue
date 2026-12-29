@@ -49,7 +49,7 @@ function resetForm() {
   // 拾取模式下用拾取点预填坐标/方向
   const p = pick.value
   if (p && usePickNow.value) {
-    if (['push_pull', 'boolean_box', 'boolean_cylinder', 'boolean_cone', 'draft', 'replace_face', 'hole', 'offset_region', 'rotate_face', 'delete_blend', 'resize_blend'].includes(op.value)) {
+    if (['push_pull', 'boolean_box', 'boolean_cylinder', 'boolean_cone', 'draft', 'replace_face', 'hole', 'offset_region', 'rotate_face', 'delete_blend', 'resize_blend', 'delete_face', 'pattern_face'].includes(op.value)) {
       const c = pickCenter()
       setXYZ(base, c)
     }
@@ -106,7 +106,7 @@ const fields = computed<OpField[]>(() => {
     else if (op.value === 'draft') list = list.filter((f) => !['selector', 'x', 'y', 'z'].includes(f.key))
     else if (op.value === 'replace_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
     else if (op.value === 'rotate_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
-    else if (['delete_blend', 'offset_region'].includes(op.value)) list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
+    else if (['delete_blend', 'offset_region', 'delete_face', 'pattern_face'].includes(op.value)) list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
     else if (op.value === 'resize_blend') {
       // 圆角面只显示半径，倒角面只显示倒角距离
       const isCyl = pick.value?.meta?.t === 'cylinder'

@@ -17,7 +17,7 @@ __all__ = [
     "rounded_box", "shell", "lid", "closed_enclosure",
     "boss", "corner_bosses", "standoffs", "rib", "ribs",
     "vent_grille", "rect_cutout", "round_cutout", "panel_cutouts",
-    "cylinder_params",
+    "cylinder_params", "delete_faces", "remove_features",
 ]
 
 
@@ -266,3 +266,148 @@ def cylinder_params(face):
     loc = cyl.Location()
     d = cyl.Axis().Direction()
     return Vector(loc.X(), loc.Y(), loc.Z()), Vector(d.X(), d.Y(), d.Z()), float(cyl.Radius())
+
+
+def _defeat_once(shape, faces):
+    """用 OCCT Defeaturing 删除面并自动愈合；成功返回新实体，否则 None。"""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+    from OCP.TopTools import TopTools_ListOfShape
+    from build123d import Shape
+
+    try:
+        df = BRepAlgoAPI_Defeaturing()
+        df.SetShape(shape.wrapped)
+        lst = TopTools_ListOfShape()
+        for f in faces:
+            lst.Append(f.wrapped)
+        df.AddFacesToRemove(lst)
+        df.Build()
+        if not df.IsDone() or not df.HasDeleted():
+            return None
+        try:
+            df.Check()
+        except Exception:
+            return None
+        out = Shape.cast(df.Shape())
+        if out is None or out.volume <= 1e-6:
+            return None
+        return out
+    except Exception:
+        return None
+
+
+def _faces_touch(f, g):
+    """两个面是否共享至少一条边（按边中点判断）。"""
+    for e1 in f.edges():
+        c = e1.center()
+        for e2 in g.edges():
+            if (e2.center() - c).length < 1e-4:
+                return True
+    return False
+
+
+def _blend_extras(shape, face):
+    """删除圆柱孔/凸台时，附带需要一起移除的端面（盲孔底面、凸台顶面等）。"""
+    try:
+        from build123d import GeomType
+        if face.geom_type != GeomType.CYLINDER:
+            return []
+        C, A, r = cylinder_params(face)
+        ax = max(range(3), key=lambda i: abs((A.X, A.Y, A.Z)[i]))
+        av = (A.X, A.Y, A.Z)[ax]
+        if abs(av) < 0.99:
+            return []
+        A0 = A * (1.0 if av > 0 else -1.0)
+        bb = face.bounding_box()
+        mn = (bb.min.X, bb.min.Y, bb.min.Z)[ax]
+        mx = (bb.max.X, bb.max.Y, bb.max.Z)[ax]
+        Cs = (C.X, C.Y, C.Z)
+        other = [i for i in range(3) if i != ax]
+        extras = []
+        for g in shape.faces():
+            if g.wrapped.IsSame(face.wrapped) or g.geom_type != GeomType.PLANE:
+                continue
+            try:
+                n = g.normal_at()
+                p = g.position_at(0.5, 0.5)
+            except Exception:
+                continue
+            if abs(n.dot(A0)) < 0.95:
+                continue
+            tp = (p.X, p.Y, p.Z)[ax]
+            if tp < mn - 0.05 or tp > mx + 0.05:
+                continue
+            rverts = []
+            for v in g.vertices():
+                co = (v.X, v.Y, v.Z)
+                rverts.append(math.hypot(co[other[0]] - Cs[other[0]], co[other[1]] - Cs[other[1]]))
+            rmax = max(rverts) if rverts else math.sqrt(max(g.area, 0.0) / math.pi)
+            if rmax > 1.05 * r + 0.05:
+                continue
+            if _faces_touch(face, g):
+                extras.append(g)
+        return extras
+    except Exception:
+        return []
+
+
+def delete_faces(shape, faces):
+    """删除给定面并自动愈合（孔/凸台/圆角/倒角/凹槽等特征）；无法愈合返回 None。"""
+    faces = [f for f in faces if f is not None]
+    if not faces:
+        return None
+    # 圆柱孔/凸台：优先连同相邻端面一起移除（盲孔底面、凸台顶面、沉孔台阶面等），
+    # 否则只删圆柱面可能只得到不完整的愈合结果
+    if len(faces) == 1:
+        extras = _blend_extras(shape, faces[0])
+        if extras:
+            out = _defeat_once(shape, faces + extras)
+            if out is not None:
+                return out
+    return _defeat_once(shape, faces)
+
+
+def remove_features(shape, max_hole_d=0.0, max_blend_r=0.0):
+    """简化体：自动移除外径/直径不大于阈值的孔、凸台（max_hole_d）与圆角（max_blend_r）。
+
+    返回 (新实体, 已移除数量)；阈值 <= 0 表示对应类别不处理。
+    """
+    from build123d import GeomType
+
+    cur = shape
+    removed = 0
+
+    def _targets(s):
+        res = []
+        if max_hole_d <= 0 and max_blend_r <= 0:
+            return res
+        for f in s.faces():
+            if f.geom_type != GeomType.CYLINDER:
+                continue
+            try:
+                C, A, r = cylinder_params(f)
+                bb = f.bounding_box()
+                ax = max(range(3), key=lambda i: abs((A.X, A.Y, A.Z)[i]))
+                h = (bb.max.X, bb.max.Y, bb.max.Z)[ax] - (bb.min.X, bb.min.Y, bb.min.Z)[ax]
+                full = h > 1e-6 and f.area >= 0.9 * 2 * math.pi * r * h
+            except Exception:
+                continue
+            if full:
+                if max_hole_d > 0 and 2 * r <= max_hole_d + 1e-6:
+                    res.append(f)
+            else:
+                if max_blend_r > 0 and r <= max_blend_r + 1e-6:
+                    res.append(f)
+        return res
+
+    changed = True
+    while changed:
+        changed = False
+        for f in _targets(cur):
+            out = delete_faces(cur, [f])
+            if out is not None:
+                cur = out
+                removed += 1
+                changed = True
+                break
+    return cur, removed
