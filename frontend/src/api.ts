@@ -644,14 +644,34 @@ export interface AssemblyItem {
   mass_g?: number
   centroid?: number[]
   bbox?: any
+  /** 模型旋转中心（模型局部坐标，用于面级配合） */
+  center?: number[]
+  /** 从 STEP 提取的面级配合特征：完整圆柱面（孔/凸台）与平面 */
+  feats?: AssemblyFeature[]
+}
+
+export interface AssemblyFeature {
+  i: number
+  k: 'cyl' | 'plane' | string
+  p: number[]
+  a?: number[]
+  n?: number[]
+  r?: number
+  boss?: boolean
+  area?: number
 }
 
 export interface AssemblyMate {
   a: string
   b: string
-  type: 'distance' | 'align' | string
+  type: 'distance' | 'align' | 'coaxial' | 'tangent' | 'flush' | string
   axis: 'x' | 'y' | 'z' | string
   value?: number
+  /** 面级配合：a / b 侧特征下标（见 AssemblyFeature.i） */
+  af?: number | '' | null
+  bf?: number | '' | null
+  /** 相切配合：internal = 内切（默认外切） */
+  mode?: string
 }
 
 export interface AssemblyInterference {

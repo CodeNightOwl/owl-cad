@@ -9,8 +9,8 @@ import math
 from functools import reduce
 
 from build123d import (
-    Align, Axis, Box, Compound, Cylinder, Pos, Rot, Vector,
-    fillet, chamfer,
+    Align, Axis, Box, Compound, Cylinder, GeomType, Plane, Polyline, Pos, Rot, Shape, Vector,
+    extrude, fillet, chamfer, make_face,
 )
 
 __all__ = [
@@ -18,6 +18,9 @@ __all__ = [
     "boss", "corner_bosses", "standoffs", "rib", "ribs",
     "vent_grille", "rect_cutout", "round_cutout", "panel_cutouts",
     "cylinder_params", "delete_faces", "remove_features",
+    "shift_plane", "move_edge_by_vector", "offset_edge_by_distance",
+    "variable_fillet_edges", "blend_faces_by_points", "copy_face_move",
+    "sheet_flange",
 ]
 
 
@@ -411,3 +414,334 @@ def remove_features(shape, max_hole_d=0.0, max_blend_r=0.0):
                 changed = True
                 break
     return cur, removed
+
+
+# ---------------------------------------------------------------------------
+# 同步建模（UG 风格直接编辑）：移动面/边、偏置边、可变圆角、面倒圆、复制面、边法兰
+# ---------------------------------------------------------------------------
+
+def _volume(shape):
+    """实体总体积（兼容 Solid 与 Compound）。"""
+    try:
+        ss = shape.solids()
+        if ss:
+            return sum(float(s.volume) for s in ss)
+    except Exception:
+        pass
+    try:
+        return float(shape.volume or 0.0)
+    except Exception:
+        return 0.0
+
+
+def shift_plane(shape, face, delta):
+    """将平面面沿其外法向平移 delta：正值向外加料，负值向内切除。"""
+    delta = float(delta)
+    if abs(delta) < 1e-9:
+        return shape
+    n = face.normal_at()
+    p = face.position_at(0.5, 0.5)
+    if delta > 0:
+        try:
+            pad = extrude(face, amount=delta)
+            out = shape + pad
+        except Exception as e:
+            raise ValueError("移动面失败：向外移动量过大或与相邻结构冲突") from e
+        return out
+    p1 = p + n * delta
+    S = max(shape.bounding_box().size) * 2 + 100
+    half = Plane(origin=p1, z_dir=n) * Box(S, S, S, align=(Align.CENTER, Align.CENTER, Align.MAX))
+    try:
+        r = shape & half
+    except Exception as e:
+        raise ValueError("移动面失败：向内移动时布尔运算失败") from e
+    if r is None or len(list(r.solids())) == 0:
+        raise ValueError("移动面失败：向内移动量过大，实体被完全切除")
+    return r
+
+
+def _move_cyl_face(shape, face, v):
+    C, A, r = cylinder_params(face)
+    ax = max(range(3), key=lambda i: abs((A.X, A.Y, A.Z)[i]))
+    av = (A.X, A.Y, A.Z)[ax]
+    if abs(av) < 0.99:
+        raise ValueError("移动面失败：圆柱面仅支持与坐标轴平行的完整圆柱孔或凸台")
+    A0 = A * (1.0 if av > 0 else -1.0)
+    bb = face.bounding_box()
+    mn = (bb.min.X, bb.min.Y, bb.min.Z)[ax]
+    mx = (bb.max.X, bb.max.Y, bb.max.Z)[ax]
+    cc = (C.X, C.Y, C.Z)[ax]
+    O = C + A0 * (mn - cc)
+    h = mx - mn
+    if h < 0.05 or face.area < 0.9 * 2 * math.pi * r * h:
+        raise ValueError("移动面失败：圆柱面仅支持完整整圈的孔或凸台（部分圆柱面请用偏置区域/替换面）")
+    boss = (face.position_at(0.5, 0.5) - C).dot(face.normal_at()) > 0
+    base = delete_faces(shape, [face])
+    if base is None:
+        raise ValueError("移动面失败：无法移除原孔/凸台以重建到新位置")
+    O2 = O + v
+    if boss:
+        tool = Plane(origin=O2, z_dir=A0) * Cylinder(r, h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        try:
+            out = base + tool
+        except Exception as e:
+            raise ValueError("移动面失败：凸台移动后无法与原实体合并") from e
+        if len(out.solids()) > len(base.solids()):
+            raise ValueError("移动面失败：移动后的凸台未与原实体接触（请检查移动方向与距离）")
+        if _volume(out) <= _volume(base) + 1e-6:
+            raise ValueError("移动面失败：移动后的凸台完全陷入实体内部，未改变外形")
+        return out
+    try:
+        e0 = 0.0 if base.is_inside(O2 - A0 * 0.5) else 1.5
+        e1 = 0.0 if base.is_inside(O2 + A0 * (h + 0.5)) else 1.5
+    except Exception:
+        e0, e1 = 1.5, 1.5
+    tool = Plane(origin=O2 - A0 * e0, z_dir=A0) * Cylinder(r, h + e0 + e1, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    try:
+        out = base - tool
+    except Exception as e:
+        raise ValueError("移动面失败：移动后的孔切除失败（可能与相邻结构冲突）") from e
+    if _volume(base) - _volume(out) < 1e-6:
+        raise ValueError("移动面失败：移动后的孔已离开实体，未切除任何材料（请检查移动方向与距离）")
+    return out
+
+
+def move_face_by_vector(shape, face, v):
+    """移动面：平面沿 v 的法向分量平移；完整圆柱孔/凸台沿 v 平移位置。"""
+    v = Vector(v)
+    if v.length < 1e-9:
+        raise ValueError("移动面失败：移动距离不能为 0")
+    gt = face.geom_type
+    if gt == GeomType.PLANE:
+        n = face.normal_at()
+        delta = n.dot(v)
+        if abs(delta) < 1e-9:
+            raise ValueError("移动面失败：移动方向与所选平面平行（平面面只能沿法向移动，请给出法向分量）")
+        return shift_plane(shape, face, delta)
+    if gt == GeomType.CYLINDER:
+        return _move_cyl_face(shape, face, v)
+    raise ValueError("移动面失败：支持平面面或完整圆柱面（其他曲面请用整体偏置/加厚）")
+
+
+def _edge_planar_faces(shape, edge, tol=1e-3):
+    out = []
+    ec = edge.center()
+    el = edge.length
+    for f in shape.faces():
+        if f.geom_type != GeomType.PLANE:
+            continue
+        for e in f.edges():
+            if (e.center() - ec).length < tol and abs(e.length - el) < tol:
+                out.append(f)
+                break
+    return out
+
+
+def move_edge_by_vector(shape, edge, v):
+    """移动直线边：按 v 在两个相邻平面法向上的分量，依次平移这两个平面。"""
+    v = Vector(v)
+    if v.length < 1e-9:
+        raise ValueError("移动边失败：移动距离不能为 0")
+    if edge.geom_type != GeomType.LINE:
+        raise ValueError("移动边失败：仅支持直线边（圆弧/曲线边请用圆角、偏置区域或面编辑）")
+    fs = _edge_planar_faces(shape, edge)
+    if len(fs) < 2:
+        raise ValueError("移动边失败：该边需要与两个平面相邻（当前相邻平面数 %d）" % len(fs))
+    fs = sorted(fs, key=lambda f: -f.area)[:2]
+    f1, f2 = fs[0], fs[1]
+    n1 = f1.normal_at()
+    n2 = f2.normal_at()
+    if abs(n1.dot(n2)) > 0.999:
+        raise ValueError("移动边失败：相邻两面互相平行，无法确定移动后的角点")
+    p2 = f2.position_at(0.5, 0.5)
+    d1 = n1.dot(v)
+    d2 = n2.dot(v)
+    if abs(d1) < 1e-9 and abs(d2) < 1e-9:
+        raise ValueError("移动边失败：移动方向与两个相邻面都平行（请给出面法向上的分量）")
+    r = shift_plane(shape, f1, d1) if abs(d1) >= 1e-9 else shape
+    if abs(d2) < 1e-9:
+        return r
+    cand = [g for g in r.faces() if g.geom_type == GeomType.PLANE
+            and g.normal_at().dot(n2) > 0.999
+            and abs((g.position_at(0.5, 0.5) - p2).dot(n2)) < 0.05]
+    if not cand:
+        raise ValueError("移动边失败：移动第一个相邻面后找不到第二个相邻面（移动量可能过大）")
+    f2b = max(cand, key=lambda g: g.area)
+    return shift_plane(r, f2b, d2)
+
+
+def offset_edge_by_distance(shape, edge, distance):
+    """偏置边：沿两个相邻平面法向的角平分方向偏移 distance（正值向外）。"""
+    distance = float(distance)
+    if abs(distance) < 1e-9:
+        raise ValueError("偏置边失败：偏置距离不能为 0")
+    if edge.geom_type != GeomType.LINE:
+        raise ValueError("偏置边失败：仅支持直线边")
+    fs = _edge_planar_faces(shape, edge)
+    if len(fs) < 2:
+        raise ValueError("偏置边失败：该边需要与两个平面相邻")
+    fs = sorted(fs, key=lambda f: -f.area)[:2]
+    s = fs[0].normal_at() + fs[1].normal_at()
+    if s.length < 0.05:
+        raise ValueError("偏置边失败：相邻两面法向相反（互相平行），无法确定偏置方向")
+    return move_edge_by_vector(shape, edge, s.normalized() * distance)
+
+
+def variable_fillet_edges(shape, edges, r1, r2):
+    """可变半径圆角：沿边从 r1 过渡到 r2。"""
+    r1, r2 = float(r1), float(r2)
+    if r1 <= 0.05 or r2 <= 0.05:
+        raise ValueError("可变圆角失败：两端半径必须大于 0")
+    edges = [e for e in edges if e is not None]
+    if not edges:
+        raise ValueError("可变圆角失败：没有选到边")
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    try:
+        mk = BRepFilletAPI_MakeFillet(shape.wrapped)
+        for e in edges:
+            mk.Add(r1, r2, e.wrapped)
+        mk.Build()
+        if not mk.IsDone():
+            raise ValueError("可变圆角失败：所选边过短、相邻面过小或两端半径过大，请减小半径")
+        out = Shape.cast(mk.Shape())
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError("可变圆角失败：圆角计算失败，请减小两端半径或检查所选边") from e
+    if out is None or len(list(out.solids())) == 0:
+        raise ValueError("可变圆角失败：未能生成有效实体")
+    return out
+
+
+def _shared_edges(f, g):
+    out = []
+    seen = []
+    for e1 in f.edges():
+        c1 = e1.center()
+        l1 = e1.length
+        for e2 in g.edges():
+            if (e2.center() - c1).length < 1e-4 and abs(e2.length - l1) < 1e-4:
+                if not any((c1 - s).length < 1e-4 for s in seen):
+                    seen.append(c1)
+                    out.append(e1)
+                break
+    return out
+
+
+def blend_faces_by_points(shape, pt1, pt2, radius):
+    """面倒圆：对两个拾取面之间的公共边倒圆角（支持平面/曲面相邻面）。"""
+    radius = float(radius)
+    if radius <= 0.05:
+        raise ValueError("面倒圆失败：圆角半径必须大于 0")
+    faces = list(shape.faces())
+    f1 = min(faces, key=lambda f: f.distance_to(pt1))
+    f2 = min(faces, key=lambda f: f.distance_to(pt2))
+    if f1.wrapped.IsSame(f2.wrapped):
+        raise ValueError("面倒圆失败：两次拾取到了同一个面，请分别拾取两个相邻的面")
+    sh = _shared_edges(f1, f2)
+    if not sh:
+        raise ValueError("面倒圆失败：所选两个面不相邻（没有公共边），请拾取相邻的两个面")
+    try:
+        out = fillet(sh, radius=radius)
+    except Exception as e:
+        raise ValueError("面倒圆失败：圆角半径过大或与相邻特征冲突，请减小半径（当前 %s mm）" % round(radius, 3)) from e
+    return out
+
+
+def copy_face_move(shape, face, dx, dy, dz, thickness=5.0, mode="add"):
+    """复制面并粘贴：将面平移 (dx,dy,dz) 后加厚 thickness 并合并（add）或切除（subtract）。"""
+    if face.geom_type != GeomType.PLANE:
+        raise ValueError("复制面失败：当前仅支持平面面（曲面请用面偏置/加厚）")
+    t = float(thickness)
+    if abs(t) < 1e-6:
+        raise ValueError("复制面失败：厚度/深度不能为 0")
+    moved = Pos(float(dx), float(dy), float(dz)) * face
+    try:
+        tool = extrude(moved, amount=t)
+    except Exception as e:
+        raise ValueError("复制面失败：无法由平移后的面生成加厚体") from e
+    if str(mode).lower() in ("subtract", "cut", "sub", "remove"):
+        try:
+            out = shape - tool
+        except Exception as e:
+            raise ValueError("复制面失败：切除布尔运算失败") from e
+        if _volume(shape) - _volume(out) < 1e-6:
+            raise ValueError("复制面失败：粘贴的面与实体没有交集，未切除任何材料（请检查平移距离与厚度方向）")
+        return out
+    try:
+        out = shape + tool
+    except Exception as e:
+        raise ValueError("复制面失败：合并布尔运算失败") from e
+    if len(out.solids()) > len(shape.solids()):
+        raise ValueError("复制面失败：粘贴的面与实体未接触，请调整平移距离或厚度方向（正厚度沿面法向加料，负值反向）")
+    if _volume(out) <= _volume(shape) + 1e-6:
+        raise ValueError("复制面失败：粘贴的面没有增加材料（请检查厚度方向与平移距离：正厚度沿面法向加料，负值反向）")
+    return out
+
+
+def sheet_flange(shape, pt, length=20.0, angle=90.0, thickness=0.0):
+    """边法兰/折弯（钣金）：沿拾取的板边生成折弯法兰。
+
+    length: 法兰长度（沿折弯方向）；angle: 折弯角度（度，正值为向板面法向一侧折，负值反向）；
+    thickness: 板厚（<=0 自动识别）。
+    """
+    L = float(length)
+    if L <= 0.1:
+        raise ValueError("边法兰失败：法兰长度必须大于 0")
+    e = min(shape.edges(), key=lambda g: (g.center() - pt).length)
+    if e.geom_type != GeomType.LINE:
+        raise ValueError("边法兰失败：请拾取直线边（板面边缘或已折弯边的外缘）")
+    fs = _edge_planar_faces(shape, e)
+    if len(fs) != 2:
+        raise ValueError("边法兰失败：该边需要与两个平面相邻（当前 %d 个），请拾取板面边缘" % len(fs))
+    f = max(fs, key=lambda g: g.area)
+    other = fs[0] if fs[1].wrapped.IsSame(f.wrapped) else fs[1]
+    n = f.normal_at()
+    t = float(thickness)
+    if t <= 0:
+        projs = [v.X * n.X + v.Y * n.Y + v.Z * n.Z for v in other.vertices()]
+        t = (max(projs) - min(projs)) if projs else 0.0
+        if t < 1e-6:
+            projs = [v.X * n.X + v.Y * n.Y + v.Z * n.Z for v in shape.vertices()]
+            t = (max(projs) - min(projs)) if projs else 0.0
+        if t <= 1e-6 or t > min(L, e.length) * 0.8:
+            raise ValueError("边法兰失败：无法自动识别板厚（推测 %.2f mm），请手动填写板厚 thickness" % t)
+    elif t > min(L, e.length) * 0.8:
+        raise ValueError("边法兰失败：板厚 %.2f mm 过大（应小于法兰长度与边长的 0.8 倍）" % t)
+    ec = e.center()
+    fc = f.position_at(0.5, 0.5)
+    p0 = e.position_at(0)
+    p1 = e.position_at(1)
+    ex = (p1 - p0).normalized()
+    W = e.length
+    u = fc - ec
+    u = u - ex * u.dot(ex)
+    if u.length < 1e-6:
+        raise ValueError("边法兰失败：无法确定板面向内方向，请检查拾取的边")
+    w_out = u.normalized() * -1.0
+    a = math.radians(float(angle))
+    d = w_out * math.cos(a) + n * math.sin(a)
+    ev = w_out * math.sin(a) - n * math.cos(a)
+    q0 = p0
+    q1 = p0 + d * L
+    q2 = p0 + d * L + ev * t
+    q3 = p0 + ev * t
+    pin = p0 - n * t
+    try:
+        pf = make_face(Polyline(q0, q1, q2, q3, close=True))
+        tool = extrude(pf, amount=W, dir=ex)
+        if (q3 - pin).length > 1e-6 and (q3 - q0).cross(pin - q0).length > 1e-6:
+            tf_ = make_face(Polyline(q0, q3, pin, close=True))
+            tool = tool + extrude(tf_, amount=W, dir=ex)
+    except Exception as ex_:
+        raise ValueError("边法兰失败：无法生成法兰截面（请检查角度/长度/板厚）") from ex_
+    nsol = len(shape.solids())
+    try:
+        out = shape + tool
+    except Exception as ex_:
+        raise ValueError("边法兰失败：法兰与原实体合并失败") from ex_
+    if len(out.solids()) > nsol:
+        raise ValueError("边法兰失败：法兰未与原实体接触/连接（请检查角度与板厚）")
+    if _volume(out) <= _volume(shape) + 1e-6:
+        raise ValueError("边法兰失败：法兰未增加材料（角度/方向可能使法兰贴合或陷入原实体）")
+    return out

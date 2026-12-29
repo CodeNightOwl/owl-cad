@@ -458,6 +458,32 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
             raise HTTPException(status_code=400, detail="阵列面需要拾取圆柱孔或圆柱凸台的侧面：请点击模型上的圆柱面")
         if face_t and face_t != "cylinder":
             raise HTTPException(status_code=400, detail="阵列面仅支持圆柱孔或圆柱凸台：当前拾取的不是圆柱面")
+    elif kind == "move_face":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="移动面需要拾取模型表面：请点击要移动的平面或完整圆柱面")
+        if face_t and face_t not in ("plane", "cylinder"):
+            raise HTTPException(status_code=400, detail="移动面仅支持平面或完整圆柱面（其他曲面请用整体偏置/加厚）")
+    elif kind == "copy_face":
+        if pick_type != "face" or (face_t and face_t != "plane"):
+            raise HTTPException(status_code=400, detail="复制面需要拾取平面：请点击模型上的平面表面")
+    elif kind == "move_edge":
+        if pick_type != "edge":
+            raise HTTPException(status_code=400, detail="移动边需要拾取边：请点击模型上由两个平面相交形成的直线边")
+    elif kind == "offset_edge":
+        if pick_type != "edge":
+            raise HTTPException(status_code=400, detail="偏置边需要拾取边：请点击模型上由两个平面相交形成的直线边")
+    elif kind == "variable_fillet":
+        if pick_type != "edge":
+            raise HTTPException(status_code=400, detail="可变圆角需要拾取边：请点击要倒可变圆角的直线边")
+    elif kind == "sheet_flange":
+        if pick_type != "edge":
+            raise HTTPException(status_code=400, detail="边法兰需要拾取边：请点击板面的直线边")
+    elif kind == "blend_faces":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="面倒圆需要拾取两个相邻的面：请依次点击两个面")
+        for k in ("x1", "y1", "z1", "x2", "y2", "z2"):
+            if prm.get(k) is None or prm.get(k) == "":
+                raise HTTPException(status_code=400, detail="面倒圆需要两个拾取点：请依次拾取两个相邻的面（或填写两组坐标）")
     elif kind == "mirror":
         if pick_type == "face":
             if face_t and face_t != "plane":
@@ -898,7 +924,7 @@ def _load_item_tris(db, user, it: dict):
     if not stl.is_file():
         raise HTTPException(status_code=400, detail="装配项「%s」缺少 STL 模型" % (it.get("name") or ""))
     tris = mesh_adv.read_stl_bytes(stl.read_bytes())
-    return ref, tris
+    return ref, tris, stl.parent
 
 
 def _assembly_geometry(db, user, items: list[dict]):
@@ -907,8 +933,12 @@ def _assembly_geometry(db, user, items: list[dict]):
         item = dict(it)
         if not item.get("id"):
             item["id"] = new_id()[:10]
-        ref, tris = _load_item_tris(db, user, item)
+        ref, tris, vdir = _load_item_tris(db, user, item)
         item["_ref_name"] = ref.name
+        # 面级配合所需的模型局部特征（坐标系与 STL 一致）与旋转中心（STL 顶点均值，与 assembly.transform 相同）
+        item["_center"] = [round(float(x), 4) for x in tris.reshape(-1, 3).mean(axis=0)]
+        step = vdir / "model.step"
+        item["_feats"] = assembly.extract_step_features(str(step)) if step.is_file() else []
         item["_tris"] = assembly.transform(tris, item)
         mp = assembly.mass_props(item["_tris"])
         item["_props"] = mp
@@ -943,6 +973,7 @@ def _assembly_payload(items: list[dict], mates: list[dict], db, user, check: boo
             "rz": float(it.get("rz", 0) or 0), "visible": bool(it.get("visible", True)),
             "volume_cm3": round(mp["volume_mm3"] / 1000.0, 3), "area_cm2": round(mp["area_mm2"] / 100.0, 2),
             "mass_g": round(mass, 2), "centroid": mp["centroid"], "bbox": mp.get("bbox"),
+            "center": it.get("_center"), "feats": it.get("_feats") or [],
         })
     inter = []
     if check:
@@ -991,7 +1022,7 @@ def assembly_put(pid: str, data: AssemblyIn, user: User = Depends(get_current_us
     cfg = {"items": data.items or [], "mates": data.mates or []}
     out = _assembly_payload(cfg["items"], cfg["mates"], db, user, check=data.check)
     # 去掉内部字段后保存
-    clean_items = [{k: v for k, v in it.items() if not k.startswith("_") and k not in ("volume_cm3", "area_cm2", "mass_g", "centroid", "bbox", "ref_name")}
+    clean_items = [{k: v for k, v in it.items() if not k.startswith("_") and k not in ("volume_cm3", "area_cm2", "mass_g", "centroid", "bbox", "ref_name", "feats", "center")}
                    for it in out["items"]]
     set_setting(db, p.id, "assembly", {"items": clean_items, "mates": cfg["mates"]})
     out["saved"] = {"items": clean_items, "mates": cfg["mates"]}
@@ -1037,7 +1068,25 @@ def assembly_apply_mates(pid: str, data: AssemblyIn, user: User = Depends(get_cu
     cfg = get_setting(db, p.id, "assembly", {"items": [], "mates": []}) or {"items": [], "mates": []}
     items = data.items or cfg.get("items") or []
     mates = data.mates if data.mates is not None else (cfg.get("mates") or [])
-    new_items = assembly.apply_mates(items, mates)
+    # 面级配合需要模型局部特征与旋转中心：统一从当前版本重新提取，避免信任前端传入的特征列表
+    try:
+        geo = _assembly_geometry(db, user, items)
+    except HTTPException:
+        geo = None
+    if geo:
+        src_items = []
+        for it in geo:
+            d = {k: v for k, v in it.items() if not k.startswith("_")}
+            d["feats"] = it.get("_feats") or []
+            d["center"] = it.get("_center") or [0, 0, 0]
+            src_items.append(d)
+    else:
+        src_items = items
+    try:
+        new_items = assembly.apply_mates(src_items, mates)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    new_items = [{k: v for k, v in it.items() if k not in ("feats", "center")} for it in new_items]
     cfg["items"] = new_items
     cfg["mates"] = mates
     set_setting(db, p.id, "assembly", cfg)

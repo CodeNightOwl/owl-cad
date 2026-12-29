@@ -758,15 +758,22 @@ onMounted(initialLoad)
               <template v-if="pickIsEdge">
                 <button class="btn btn-sm" title="对拾取的边做倒圆角（可在工作室里改半径）" @click="openStudio('direct', 'fillet')"><Icon name="ruler" :size="14" /><span>倒圆</span></button>
                 <button class="btn btn-sm" title="对拾取的边做倒角（可在工作室里改倒角距离）" @click="openStudio('direct', 'chamfer')"><Icon name="ruler" :size="14" /><span>倒角</span></button>
+                <button class="btn btn-sm" title="沿起点→终点渐变半径倒圆角（可变圆角）" @click="openStudio('direct', 'variable_fillet')"><Icon name="ruler" :size="14" /><span>可变圆角</span></button>
+                <button class="btn btn-sm" title="按矢量平移拾取的直线边（相邻两平面随之延伸/修剪）" @click="openStudio('direct', 'move_edge')"><Icon name="edges" :size="14" /><span>移动边</span></button>
+                <button class="btn btn-sm" title="沿两侧平面的角平分线方向偏置拾取的直线边" @click="openStudio('direct', 'offset_edge')"><Icon name="edges" :size="14" /><span>偏置边</span></button>
+                <button class="btn btn-sm" title="沿板面直线边生成折弯法兰（钣金折边）" @click="openStudio('direct', 'sheet_flange')"><Icon name="box" :size="14" /><span>边法兰</span></button>
               </template>
               <template v-if="pickIsPlane">
                 <button class="btn btn-sm" title="在拾取的平面上打孔（可选沉头/埋头/螺纹孔/通孔）" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
                 <button class="btn btn-sm" title="把拾取的平面沿法线推拉偏移" @click="openStudio('direct', 'push_pull')"><Icon name="layers" :size="14" /><span>推拉</span></button>
                 <button class="btn btn-sm" title="让拾取的平面绕坐标轴倾斜一个角度（旋转面）" @click="openStudio('direct', 'rotate_face')"><Icon name="edit" :size="14" /><span>倾斜</span></button>
                 <button class="btn btn-sm" title="把拾取的平面替换到新的位置" @click="openStudio('direct', 'replace_face')"><Icon name="edit" :size="14" /><span>替换面</span></button>
+                <button class="btn btn-sm" title="复制拾取的平面并按位移粘贴到新位置（加料或切除）" @click="openStudio('direct', 'copy_face')"><Icon name="copy" :size="14" /><span>复制面</span></button>
                 <button class="btn btn-sm" title="以拾取的平面为镜像面对镜像" @click="openStudio('direct', 'mirror')"><Icon name="layers" :size="14" /><span>镜像</span></button>
               </template>
               <template v-if="pickIsFace">
+                <button class="btn btn-sm" title="按矢量平移拾取的面：平面沿法向分量移动，完整圆柱孔/凸台整体平移" @click="openStudio('direct', 'move_face')"><Icon name="rotate" :size="14" /><span>移动面</span></button>
+                <button class="btn btn-sm" title="依次拾取两个相邻的面，在公共边上生成圆角过渡（面倒圆）" @click="openStudio('direct', 'blend_faces')"><Icon name="ruler" :size="14" /><span>面倒圆</span></button>
                 <button class="btn btn-sm" title="偏置拾取的面：平面推拉偏移，完整圆柱面改变孔/凸台半径" @click="openStudio('direct', 'offset_region')"><Icon name="layers" :size="14" /><span>偏置区域</span></button>
                 <button v-if="pickIsCylinder" class="btn btn-sm" title="把拾取的圆柱孔或圆柱凸台复制到阵列/镜像位置" @click="openStudio('direct', 'pattern_face')"><Icon name="layers" :size="14" /><span>阵列面</span></button>
                 <button class="btn btn-sm" title="删除拾取的面并自动愈合（通孔/盲孔/凸台/圆角/倒角等）" @click="openStudio('direct', 'delete_face')"><Icon name="close" :size="14" /><span>删除面</span></button>

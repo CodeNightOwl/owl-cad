@@ -169,7 +169,63 @@ export const OP_DEFS: OpDef[] = [
       { key: 'z', label: '点 Z', def: 0, type: 'number' },
     ],
   },
+  {
+    value: 'variable_fillet', label: '可变半径圆角 Variable Fillet', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '沿拾取的直线边做变半径圆角：从起点半径 r1 渐变到终点半径 r2',
+    pickOn: ['edge'],
+    fields: [
+      { key: 'r1', label: '起点半径 mm', def: 1, type: 'number', step: 0.5 },
+      { key: 'r2', label: '终点半径 mm', def: 4, type: 'number', step: 0.5 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'blend_faces', label: '面倒圆 Blend Faces', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '依次拾取两个相邻的面，在它们的公共边上生成圆角过渡（面间圆角）',
+    pickOn: ['face'],
+    fields: [
+      { key: 'radius', label: '半径 mm', def: 2, type: 'number', step: 0.5 },
+      { key: 'x1', label: '第 1 面点 X', def: 0, type: 'number' },
+      { key: 'y1', label: '第 1 面点 Y', def: 0, type: 'number' },
+      { key: 'z1', label: '第 1 面点 Z', def: 0, type: 'number' },
+      { key: 'x2', label: '第 2 面点 X', def: 0, type: 'number' },
+      { key: 'y2', label: '第 2 面点 Y', def: 0, type: 'number' },
+      { key: 'z2', label: '第 2 面点 Z', def: 0, type: 'number' },
+    ],
+  },
   // ── 面编辑 ──
+  {
+    value: 'move_face', label: '移动面 Move Face', group: '面编辑',
+    hint: '按任意矢量平移拾取的面：平面沿其法向分量移动，完整圆柱孔/凸台按矢量整体平移',
+    pickOn: ['face'],
+    fields: [
+      { key: 'dx', label: '移动 X 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dy', label: '移动 Y 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dz', label: '移动 Z 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'copy_face', label: '复制面（粘贴）Copy Face', group: '面编辑',
+    hint: '复制拾取的平面并按位移粘贴到新位置，再沿法向加料或切除一定厚度',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'dx', label: '位移 X mm', def: 0, type: 'number', step: 1 },
+      { key: 'dy', label: '位移 Y mm', def: 0, type: 'number', step: 1 },
+      { key: 'dz', label: '位移 Z mm', def: 0, type: 'number', step: 1 },
+      { key: 'thickness', label: '厚度/深度 mm（沿法向，正值加料方向）', def: 5, type: 'number', step: 1 },
+      { key: 'mode', label: '粘贴方式', def: 'add', type: 'select', options: [
+        { value: 'add', label: '加料（合并）' }, { value: 'subtract', label: '切除' },
+      ] },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
   {
     value: 'push_pull', label: '推拉面 Push/Pull', group: '面编辑',
     hint: '把拾取的平面沿法线偏移（正值为长出、负值为切除）',
@@ -235,6 +291,44 @@ export const OP_DEFS: OpDef[] = [
     hint: '拾取要移除的面并自动愈合相邻面：支持通孔/盲孔/凸台/圆角/倒角等规则特征',
     pickOn: ['face'],
     fields: [
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  // ── 边编辑 · 钣金 ──
+  {
+    value: 'move_edge', label: '移动边 Move Edge', group: '边编辑 · 钣金',
+    hint: '把拾取的直线边（两个平面的交线）按矢量平移，相邻两个平面随之延伸或修剪',
+    pickOn: ['edge'],
+    fields: [
+      { key: 'dx', label: '移动 X 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dy', label: '移动 Y 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dz', label: '移动 Z 分量 mm', def: 0, type: 'number', step: 1 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'offset_edge', label: '偏置边 Offset Edge', group: '边编辑 · 钣金',
+    hint: '把拾取的直线边沿相邻两平面的角平分线方向偏移指定距离（负值反向）',
+    pickOn: ['edge'],
+    fields: [
+      { key: 'distance', label: '偏置距离 mm（负值反向）', def: 2, type: 'number', step: 0.5 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'sheet_flange', label: '边法兰（钣金折边）Sheet Flange', group: '边编辑 · 钣金',
+    hint: '沿拾取的板面直线边生成折弯法兰：自动识别板厚，可设长度与折弯角度（0=共面向外延伸，90=垂直折边）',
+    pickOn: ['edge'],
+    fields: [
+      { key: 'length', label: '法兰长度 mm', def: 20, type: 'number', step: 1 },
+      { key: 'angle', label: '折弯角度 °', def: 90, type: 'number', step: 5 },
+      { key: 'thickness', label: '板厚 mm（0=自动识别）', def: 0, type: 'number', step: 0.5 },
       { key: 'x', label: '点 X', def: 0, type: 'number' },
       { key: 'y', label: '点 Y', def: 0, type: 'number' },
       { key: 'z', label: '点 Z', def: 0, type: 'number' },

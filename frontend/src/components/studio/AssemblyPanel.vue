@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, fmtNum, type AssemblyItem, type AssemblyMate, type AssemblyPayload } from '../../api'
+import { api, fmtNum, type AssemblyFeature, type AssemblyItem, type AssemblyMate, type AssemblyPayload } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText, clone } from './ctx'
@@ -24,8 +24,8 @@ async function load() {
     const r = await api.get<AssemblyPayload>(`/api/projects/${ctx.pid.value}/assembly`)
     data.value = r
     projects.value = r.projects || []
-    items.value = clone(r.saved?.items || [])
-    mates.value = clone(r.saved?.mates || [])
+    items.value = clone((r.items && r.items.length) ? r.items : (r.saved?.items || []))
+    mates.value = clone((r.mates && r.mates.length) ? r.mates : (r.saved?.mates || []))
     if (!addId.value && projects.value.length) addId.value = projects.value[0].id
   } catch (e) {
     error.value = errText(e, '加载装配失败')
@@ -40,8 +40,11 @@ function applyResult(r: AssemblyPayload) {
   const keepProjects = projects.value
   data.value = { ...r, projects: r.projects || keepProjects }
   if (r.projects) projects.value = r.projects
-  if (r.saved?.items) items.value = clone(r.saved.items)
-  if (r.saved?.mates) mates.value = clone(r.saved.mates)
+  // payload.items 带有服务端重新提取的 feats / center，优先使用；saved.items 不带这些字段
+  if (r.items && r.items.length) items.value = clone(r.items)
+  else if (r.saved?.items) items.value = clone(r.saved.items)
+  if (r.mates && r.mates.length) mates.value = clone(r.mates)
+  else if (r.saved?.mates) mates.value = clone(r.saved.mates)
 }
 
 const total = computed(() => data.value?.total || { count: 0, volume_cm3: 0, mass_g: 0, centroid: [0, 0, 0], bbox: { min: [0, 0, 0], max: [0, 0, 0] } })
@@ -84,7 +87,53 @@ function addMate() {
     toast('至少需要两个零件才能添加配合', 'info')
     return
   }
-  mates.value.push({ a: items.value[0].id, b: items.value[1].id, type: 'align', axis: 'z', value: 0 })
+  mates.value.push({ a: items.value[0].id, b: items.value[1].id, type: 'align', axis: 'z', value: 0, af: '', bf: '' })
+}
+
+// ── 面级配合（同轴 / 相切 / 贴合）──
+const FACE_TYPES = ['coaxial', 'tangent', 'flush']
+function isFaceType(t: string) {
+  return FACE_TYPES.includes(String(t))
+}
+function featsOf(id: string): AssemblyFeature[] {
+  return items.value.find((x) => x.id === id)?.feats || []
+}
+function typesFor(m: AssemblyMate, side: 'a' | 'b'): string[] {
+  if (m.type === 'coaxial') return ['cyl']
+  if (m.type === 'tangent') return side === 'a' ? ['cyl', 'plane'] : ['cyl', 'plane']
+  return ['plane']
+}
+function featList(id: string, types: string[]): AssemblyFeature[] {
+  return featsOf(id).filter((f) => types.includes(String(f.k)))
+}
+function featLabel(f: AssemblyFeature) {
+  if (f.k === 'cyl') {
+    const d = fmtNum((Number(f.r) || 0) * 2, 1)
+    return `#${f.i} 圆柱${f.boss ? '凸台' : '孔'} Ø${d} @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)})`
+  }
+  const n = f.n || [0, 0, 0]
+  return `#${f.i} 平面 @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)}) 法向(${fmtNum(n[0], 0)}, ${fmtNum(n[1], 0)}, ${fmtNum(n[2], 0)})`
+}
+function firstFeat(id: string, types: string[]): number | '' {
+  const f = featList(id, types)[0]
+  return f ? Number(f.i) : ''
+}
+function setDefaultFeat(m: AssemblyMate, side: 'a' | 'b') {
+  if (!isFaceType(m.type)) return
+  const id = side === 'a' ? m.a : m.b
+  const val = firstFeat(id, typesFor(m, side))
+  if (side === 'a') m.af = val
+  else m.bf = val
+}
+function onTypeChange(m: AssemblyMate) {
+  if (isFaceType(m.type)) {
+    if (m.value == null) m.value = 0
+    setDefaultFeat(m, 'a')
+    setDefaultFeat(m, 'b')
+  }
+}
+function onItemChange(m: AssemblyMate, side: 'a' | 'b') {
+  setDefaultFeat(m, side)
 }
 
 function itemName(id: string) {
@@ -276,30 +325,54 @@ async function preview() {
         <span class="grow"></span>
         <button class="btn btn-sm" :disabled="items.length < 2" @click="addMate"><Icon name="plus" :size="13" />添加配合</button>
       </h4>
-      <div v-if="!mates.length" class="st-empty">还没有配合。可添加对齐（align：b 与 a 在指定轴坐标相同）或距离（distance：b = a + 值）配合。</div>
+      <div v-if="!mates.length" class="st-empty">还没有配合。轴向配合：对齐（align：b 与 a 在指定轴坐标相同）/ 距离（distance：b = a + 值）。面级配合：同轴/同心（两圆柱面轴线重合）/ 相切（圆柱-圆柱外切或内切、圆柱-平面）/ 贴合（两平面共面贴紧）。</div>
       <div v-else class="st-list">
         <div v-for="(m, i) in mates" :key="i" class="st-card ap-mate">
-          <select v-model="m.a" class="select st-input-sm">
-            <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
-          </select>
-          <select v-model="m.type" class="select st-input-sm ap-narrow">
-            <option value="align">对齐 align</option>
-            <option value="distance">距离 distance</option>
-          </select>
-          <select v-model="m.axis" class="select st-input-sm ap-narrow">
-            <option value="x">X 轴</option>
-            <option value="y">Y 轴</option>
-            <option value="z">Z 轴</option>
-          </select>
-          <select v-model="m.b" class="select st-input-sm">
-            <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
-          </select>
-          <input v-if="m.type === 'distance'" v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any" title="距离 mm" />
-          <span v-else class="st-pill">同 {{ String(m.axis).toUpperCase() }} 坐标</span>
-          <button class="btn btn-sm btn-icon btn-ghost" title="删除配合" @click="mates.splice(i, 1)"><Icon name="close" :size="12" /></button>
+          <div class="ap-mate-row">
+            <select v-model="m.a" class="select st-input-sm" title="基准零件 a" @change="onItemChange(m, 'a')">
+              <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
+            </select>
+            <select v-model="m.type" class="select st-input-sm ap-narrow" title="配合类型" @change="onTypeChange(m)">
+              <option value="align">对齐 align</option>
+              <option value="distance">距离 distance</option>
+              <option value="coaxial">同轴/同心 coaxial</option>
+              <option value="tangent">相切 tangent</option>
+              <option value="flush">贴合 flush</option>
+            </select>
+            <select v-if="!isFaceType(m.type)" v-model="m.axis" class="select st-input-sm ap-narrow">
+              <option value="x">X 轴</option>
+              <option value="y">Y 轴</option>
+              <option value="z">Z 轴</option>
+            </select>
+            <select v-model="m.b" class="select st-input-sm" title="被移动/旋转的零件 b" @change="onItemChange(m, 'b')">
+              <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
+            </select>
+            <template v-if="!isFaceType(m.type)">
+              <input v-if="m.type === 'distance'" v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any" title="距离 mm" />
+              <span v-else class="st-pill">同 {{ String(m.axis).toUpperCase() }} 坐标</span>
+            </template>
+            <input
+              v-else v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any"
+              :title="m.type === 'coaxial' ? '沿轴偏移 mm（0=两特征点对齐）' : (m.type === 'tangent' ? '间隙/过盈 mm（正值留间隙，负值过盈）' : '沿法向偏移 mm（0=贴紧）')"
+            />
+            <button class="btn btn-sm btn-icon btn-ghost" title="删除配合" @click="mates.splice(i, 1)"><Icon name="close" :size="12" /></button>
+          </div>
+          <div v-if="isFaceType(m.type)" class="ap-mate-row ap-feats">
+            <label class="dim">a 特征</label>
+            <select v-model="m.af" class="select st-input-sm ap-feat" title="基准零件 a 上的特征面">
+              <option value="">请选择…</option>
+              <option v-for="f in featList(m.a, typesFor(m, 'a'))" :key="f.i" :value="Number(f.i)">{{ featLabel(f) }}</option>
+            </select>
+            <label class="dim">b 特征</label>
+            <select v-model="m.bf" class="select st-input-sm ap-feat" title="被移动零件 b 上的特征面">
+              <option value="">请选择…</option>
+              <option v-for="f in featList(m.b, typesFor(m, 'b'))" :key="f.i" :value="Number(f.i)">{{ featLabel(f) }}</option>
+            </select>
+            <span v-if="!featsOf(m.a).length || !featsOf(m.b).length" class="st-pill">先「保存并检查」以提取零件特征</span>
+          </div>
         </div>
       </div>
-      <p class="st-note">配合方向：以 a 为基准移动 b。例：<code>{{ itemName(mates[0]?.a || '') }}</code> 对齐 <code>{{ itemName(mates[0]?.b || '') }}</code> 的 Z 轴。</p>
+      <p class="st-note">配合方向：以 a 为基准移动/旋转 b。例：<code>{{ itemName(mates[0]?.a || '') }}</code> 对齐 <code>{{ itemName(mates[0]?.b || '') }}</code> 的 Z 轴；面级配合需先在零件上「保存并检查」提取圆柱/平面特征，再选择两侧特征面。</p>
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy || !mates.length" @click="doApplyMates">
           <Icon :name="busy === 'mates' ? 'refresh' : 'link'" :size="14" :class="{ spin: busy === 'mates' }" />应用配合
@@ -335,8 +408,12 @@ async function preview() {
 .ap-inter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
 .ap-inter :deep(svg) { color: #fbbf24; }
 .ap-inter .grow { flex: 1; }
-.ap-mate { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ap-mate { display: flex; flex-direction: column; gap: 6px; }
+.ap-mate-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ap-mate .select, .ap-mate .input { width: auto; max-width: 150px; flex: 1 1 90px; min-width: 80px; }
+.ap-feats { padding-top: 6px; border-top: 1px dashed var(--border); }
+.ap-feats .ap-feat { max-width: 260px; flex: 1 1 200px; }
+.ap-feats label { font-size: 12px; white-space: nowrap; }
 .ap-narrow { flex: 0 0 auto !important; width: 105px !important; }
 .ap-val { flex: 0 0 80px !important; width: 80px !important; }
 .ap-factor { width: 160px; }

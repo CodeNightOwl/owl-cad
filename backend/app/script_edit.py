@@ -1241,6 +1241,78 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             "    raise ValueError('阵列面失败：复制的凸台未与原实体接触（请检查间距或方向）')"
         )
         return head + body + tail
+    if k == "move_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)
+        return (
+            "from cadlib import move_face_by_vector\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_v = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "result = move_face_by_vector(result, _face, _v)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(dx), _fmt(dy), _fmt(dz))
+    if k == "move_edge":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)
+        return (
+            "from cadlib import move_edge_by_vector\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_v = Vector(%s, %s, %s)\n"
+            "_edge = min(result.edges(), key=lambda _e: (_e.center() - _pt).length)\n"
+            "result = move_edge_by_vector(result, _edge, _v)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(dx), _fmt(dy), _fmt(dz))
+    if k == "offset_edge":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        dist = g("distance", 2.0)
+        return (
+            "from cadlib import offset_edge_by_distance\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_edge = min(result.edges(), key=lambda _e: (_e.center() - _pt).length)\n"
+            "result = offset_edge_by_distance(result, _edge, %s)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(dist))
+    if k == "variable_fillet":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        r1 = g("r1", 1.0)
+        r2 = g("r2", 4.0)
+        return (
+            "from cadlib import variable_fillet_edges\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_edge = min(result.edges(), key=lambda _e: (_e.center() - _pt).length)\n"
+            "result = variable_fillet_edges(result, [_edge], %s, %s)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(r1), _fmt(r2))
+    if k == "blend_faces":
+        x1, y1, z1 = g("x1", 0.0), g("y1", 0.0), g("z1", 0.0)
+        x2, y2, z2 = g("x2", 0.0), g("y2", 0.0), g("z2", 0.0)
+        r = g("radius", 2.0)
+        return (
+            "from cadlib import blend_faces_by_points\n"
+            "_p1 = Vector(%s, %s, %s)\n"
+            "_p2 = Vector(%s, %s, %s)\n"
+            "result = blend_faces_by_points(result, _p1, _p2, %s)"
+        ) % (_fmt(x1), _fmt(y1), _fmt(z1), _fmt(x2), _fmt(y2), _fmt(z2), _fmt(r))
+    if k == "copy_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)
+        t = g("thickness", g("t", 5.0)) if "thickness" in p or "t" in p else 5.0
+        mode = str(p.get("mode") or "add").lower()
+        if mode not in ("add", "subtract"):
+            mode = "add"
+        return (
+            "from cadlib import copy_face_move\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "result = copy_face_move(result, _face, %s, %s, %s, %s, %r)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(dx), _fmt(dy), _fmt(dz), _fmt(t), mode)
+    if k == "sheet_flange":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        L = g("length", 20.0)
+        ang = g("angle", 90.0)
+        t = g("thickness", g("t", 0.0)) if "thickness" in p or "t" in p else 0.0
+        return (
+            "from cadlib import sheet_flange\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "result = sheet_flange(result, _pt, %s, %s, %s)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(L), _fmt(ang), _fmt(t))
     if k == "clean":
         return "try:\n    result = result.clean()\nexcept Exception:\n    pass"
     raise ValueError("不支持的特征类型：%s" % kind)

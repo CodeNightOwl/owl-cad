@@ -1031,7 +1031,7 @@ def _motion_items(db, user, p: Project):
     for it in src:
         if not it.get("id"):
             it["id"] = new_id()[:10]
-        ref, tris = _load_item_tris(db, user, it)
+        ref, tris, _vdir = _load_item_tris(db, user, it)
         if not it.get("name"):
             it["name"] = ref.name
         raw.append(tris)
