@@ -87,7 +87,7 @@ function initial(s: string) {
     <router-link to="/" class="brand">
       <span class="logo"><Icon name="cube" :size="19" /></span>
       <span class="name">Owl-cad</span>
-      <span class="ver">v1.2</span>
+      <span class="ver">v1.3</span>
     </router-link>
     <nav class="nav">
       <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />项目</router-link>
@@ -111,6 +111,9 @@ function initial(s: string) {
         </button>
       </div>
     </div>
+    <a class="tool-btn gh-link" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer" title="GitHub 开源仓库：https://github.com/CodeNightOwl/owl-cad">
+      <Icon name="share" :size="15" /><span class="tb-label">GitHub</span>
+    </a>
     <div class="user" @click="toggleUserMenu">
       <span class="avatar">{{ initial(auth.user?.display_name || auth.user?.username || '') }}</span>
       <span class="uname">{{ auth.user?.display_name || auth.user?.username }}</span>
@@ -178,6 +181,8 @@ function initial(s: string) {
 .ver { font-size: 10.5px; font-weight: 650; color: var(--brand-2); background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 6px; padding: 1px 5px; line-height: 1.4; letter-spacing: 0.02em; }
 .tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.07); color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color 0.15s, color 0.15s, background 0.15s; }
 .tool-btn:hover, .tool-btn.on { border-color: var(--brand-line); color: var(--text); background: rgba(148, 163, 184, 0.13); }
+.gh-link { text-decoration: none; }
+.gh-link:hover { text-decoration: none; }
 .tb-kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 4px; line-height: 1.5; background: rgba(6, 10, 20, 0.5); }
 .theme-wrap { position: relative; }
 .tmenu { position: absolute; right: 0; top: 44px; width: 246px; padding: 6px; z-index: 120; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-lg); background: linear-gradient(180deg, rgba(24, 34, 62, 0.98), rgba(12, 18, 34, 0.99)); }

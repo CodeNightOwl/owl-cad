@@ -2,6 +2,8 @@
 
 **中文** | [English](README.en.md)
 
+GitHub 仓库：<https://github.com/CodeNightOwl/owl-cad>
+
 > Owl-cad（猫头鹰 CAD）是一个自托管的 **AI 驱动 3D 建模工作台**：用自然语言描述需求，或从参数化模板出发，即可生成可制造的塑胶外壳、钣金件与机械零件；自动输出 3D 模型、2D 工程图、钣金展开图、BOM 清单和加工分析报告。
 
 ![工作区](docs/images/workspace.png)

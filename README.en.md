@@ -2,6 +2,8 @@
 
 [中文](README.md) | **English**
 
+GitHub repository: <https://github.com/CodeNightOwl/owl-cad>
+
 > Owl-cad is a self-hosted **AI-driven 3D CAD workbench**: describe what you need in natural language, or start from a parametric template, and get manufacturable plastic enclosures, sheet-metal parts and mechanical components — complete with 3D models, 2D engineering drawings, sheet-metal flat patterns, BOM and manufacturability reports.
 
 ![Workspace](docs/images/workspace.png)

@@ -78,7 +78,7 @@ function switchMode(m: 'login' | 'register') {
         <div class="feat"><div class="feat-ic"><Icon name="wrench" :size="20" /></div><div><b>支架 / 通用件</b><span>L/U 形支架、安装板、工装夹具与任意创意零件</span></div></div>
         <div class="feat"><div class="feat-ic"><Icon name="doc" :size="20" /></div><div><b>导出即用</b><span>STL 打印、STEP 编辑、展开图下料、带尺寸标注的 2D 工程图</span></div></div>
       </div>
-      <div class="foot">Owl-cad · 自用工程建模工具</div>
+      <div class="foot">Owl-cad · 自用工程建模工具 · <a class="gh" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer">GitHub 开源仓库</a></div>
     </div>
 
     <div class="login-right">
@@ -177,6 +177,8 @@ function switchMode(m: 'login' | 'register') {
 .feat b { display: block; font-size: 15.5px; color: #f1f5f9; margin-bottom: 1px; font-weight: 650; }
 .feat span { font-size: 13px; color: #93a4c3; }
 .foot { font-size: 12.5px; color: #64748b; position: relative; z-index: 1; letter-spacing: 0.03em; }
+.foot .gh { color: #9fb0d0; text-decoration: none; border-bottom: 1px dashed rgba(159, 176, 208, 0.45); }
+.foot .gh:hover { color: #fff; border-bottom-color: #fff; }
 
 .login-right { flex: 1; display: flex; align-items: center; justify-content: center; padding: 32px; position: relative; z-index: 1; }
 .login-card {
