@@ -50,7 +50,10 @@ async function load() {
     if (!pathSketch.value.points) pathSketch.value.points = []
     if (!pathSketch.value.entities) pathSketch.value.entities = []
     if (!pathSketch.value.constraints) pathSketch.value.constraints = []
-    loftSections.value = (clone(sketch.value.loft_sections || []) as Sketch[]).map((x) => ({
+    const ex = sketch.value.loft_sections && sketch.value.loft_sections.length
+      ? sketch.value.loft_sections
+      : (sketch.value.sweep_sections || [])
+    loftSections.value = (clone(ex) as Sketch[]).map((x) => ({
       ...x, points: x.points || [], entities: x.entities || [], constraints: x.constraints || [],
     }))
     activeSec.value = 0
@@ -186,8 +189,34 @@ function syncExtras() {
   sketch.value.plane = plane.value
   sketch.value.offset = Number(offset.value) || 0
   sketch.value.path_sketch = pathSketch.value
-  if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
-  else delete sketch.value.loft_sections
+  if (feature.value === 'loft') {
+    delete sketch.value.sweep_sections
+    if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
+    else delete sketch.value.loft_sections
+  } else if (feature.value === 'sweep') {
+    delete sketch.value.loft_sections
+    if (loftSections.value.length) sketch.value.sweep_sections = loftSections.value
+    else delete sketch.value.sweep_sections
+  }
+}
+
+function defaultT(i: number) {
+  const n = Math.max(1, loftSections.value.length)
+  return Math.round(((i + 1) / n) * 1000) / 1000
+}
+
+function adoptSketch(rk: Sketch) {
+  sketch.value = clone(rk)
+  if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
+  const ex = sketch.value.loft_sections && sketch.value.loft_sections.length
+    ? sketch.value.loft_sections
+    : sketch.value.sweep_sections
+  if (ex && ex.length) {
+    loftSections.value = (clone(ex) as Sketch[]).map((x) => ({
+      ...x, points: x.points || [], entities: x.entities || [], constraints: x.constraints || [],
+    }))
+  }
+  syncExtras()
 }
 
 function onPathChange() {
@@ -210,6 +239,21 @@ const activeOffset = computed<string>({
     }
   },
 })
+const activeT = computed<string>({
+  get: () => {
+    const cur = loftSections.value[activeSec.value - 1]
+    if (!cur) return ''
+    return String(cur.t ?? defaultT(activeSec.value - 1))
+  },
+  set: (v: string) => {
+    const cur = loftSections.value[activeSec.value - 1]
+    if (cur) {
+      const num = Number(v)
+      cur.t = Number.isFinite(num) ? num : 0
+      syncExtras()
+    }
+  },
+})
 function onLoftEdit() {
   solveInfo.value = null
   syncExtras()
@@ -217,12 +261,24 @@ function onLoftEdit() {
 function addLoftSection() {
   syncExtras()
   const base: Sketch = activeSketch.value || sketch.value
-  const prevOff = Number(activeSec.value <= 0 ? offset.value : (loftSections.value[activeSec.value - 1]?.offset ?? 0)) || 0
-  const sec: Sketch = {
-    points: clone(base.points || []),
-    entities: clone(base.entities || []),
-    constraints: clone(base.constraints || []),
-    offset: Math.round((prevOff + 20) * 1000) / 1000,
+  let sec: Sketch
+  if (feature.value === 'sweep') {
+    const cur = activeSec.value <= 0 ? null : loftSections.value[activeSec.value - 1]
+    const prevT = activeSec.value <= 0 ? 0 : Number(cur?.t ?? defaultT(activeSec.value - 1)) || 0
+    sec = {
+      points: clone(base.points || []),
+      entities: clone(base.entities || []),
+      constraints: clone(base.constraints || []),
+      t: Math.round(Math.min(1, prevT + 0.5) * 1000) / 1000,
+    }
+  } else {
+    const prevOff = Number(activeSec.value <= 0 ? offset.value : (loftSections.value[activeSec.value - 1]?.offset ?? 0)) || 0
+    sec = {
+      points: clone(base.points || []),
+      entities: clone(base.entities || []),
+      constraints: clone(base.constraints || []),
+      offset: Math.round((prevOff + 20) * 1000) / 1000,
+    }
   }
   loftSections.value.push(sec)
   activeSec.value = loftSections.value.length
@@ -233,11 +289,12 @@ function copyMainToSection() {
   const i = activeSec.value - 1
   if (i < 0 || !sketch.value) return
   const cur = loftSections.value[i]
-  const off = cur?.offset ?? 0
   const c = clone(sketch.value) as Sketch
-  delete c.loft_sections; delete c.path_sketch
-  c.offset = off
-  loftSections.value.splice(i, 1, { points: c.points || [], entities: c.entities || [], constraints: c.constraints || [], offset: off })
+  delete c.loft_sections; delete c.path_sketch; delete c.sweep_sections; delete c.offset; delete c.t
+  const next: Sketch = { points: c.points || [], entities: c.entities || [], constraints: c.constraints || [] }
+  if (feature.value === 'sweep') next.t = cur?.t ?? defaultT(i)
+  else next.offset = cur?.offset ?? 0
+  loftSections.value.splice(i, 1, next)
   syncExtras()
   solveInfo.value = null
 }
@@ -254,11 +311,7 @@ async function solve() {
   busy.value = 'solve'
   try {
     const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
-    if (r.sketch) {
-      sketch.value = clone(r.sketch)
-      if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
-      if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
-    }
+    if (r.sketch) adoptSketch(r.sketch)
     solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
     if (!r.ok) toast(r.error || '草图约束未收敛', 'error', 5000)
   } catch (e) {
@@ -310,6 +363,7 @@ function buildParams(): Record<string, unknown> {
     p.loft_sections = loftSections.value
   } else {
     p.path = path.value
+    if (loftSections.value.length) p.sweep_sections = loftSections.value
     if (path.value === 'custom') {
       p.path_sketch = pathSketch.value
       p.path_len = n(pathLen.value, 50)
@@ -332,11 +386,7 @@ async function build(preview: boolean) {
     const r = await api.post<any>(`/api/projects/${ctx.pid.value}/sketch/build`, {
       sketch: sketch.value, feature: feature.value, params: buildParams(), preview, note: note.value.trim(), save: true,
     })
-    if (r.sketch) {
-      sketch.value = clone(r.sketch)
-      if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
-      if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
-    }
+    if (r.sketch) adoptSketch(r.sketch)
     if (preview) {
       ctx.preview({
         preview: r.preview, code: r.code, source: 'sketch', title: `草图${featLabel.value}预览`,
@@ -611,7 +661,40 @@ async function saveAsProject() {
             </template>
           </div>
           <SketchCanvas :sketch="activeSketch" compact @change="onLoftEdit" />
-          <p class="st-note">放样/混合：依次连接各截面轮廓生成过渡实体（对应 UG 的通过曲线组 / 边界混合 / 放样）。截面 1 使用上方主草图，额外截面可单独绘制并设置平面偏移（XY 平面偏移即 Z 高度，XZ 偏移即 Y，YZ 偏移即 X）；各截面需为闭合线框或圆，按偏移从小到大依次排列。可在上方切换「当前编辑截面」分别修改每个截面。</p>
+          <p class="st-note">放样/混合：依次连接各截面轮廓生成过渡实体（对应 UG 的通过曲线组 / 边界混合 / 放样）。截面 1 使用上方主草图，额外截面可单独绘制并设置平面偏移（XY 平面偏移即 Z 高度，XZ 偏移即 Y，YZ 偏移即 X）；各截面需为闭合线框或圆，按偏移从小到大依次排列，带孔截面需保持各截面孔数一致（如矩形带孔 → 矩形带孔）。可在上方切换「当前编辑截面」分别修改每个截面。</p>
+        </div>
+      </template>
+      <template v-else-if="feature === 'sweep'">
+        <div class="sp-path">
+          <div class="sp-path-head">
+            <Icon name="layers" :size="13" />扫掠截面（主草图位于路径起点，可添加额外截面实现沿路径缩放 / 过渡）
+            <span class="grow"></span>
+            <button class="btn btn-sm" title="添加一个截面（复制当前截面，路径位置 t +0.5）" @click="addLoftSection"><Icon name="plus" :size="12" />添加截面</button>
+          </div>
+          <div class="st-form">
+            <div class="st-field">
+              <label>当前编辑截面</label>
+              <select v-model.number="activeSec" class="select">
+                <option :value="0">截面 1（主草图，路径起点 t = 0）</option>
+                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">截面 {{ i + 2 }}（t = {{ s.t ?? defaultT(i) }}）</option>
+              </select>
+            </div>
+            <template v-if="activeSec > 0">
+              <div class="st-field">
+                <label>路径位置 t（0~1，沿引导线长度，需递增）</label>
+                <input v-model="activeT" class="input" type="number" step="0.05" min="0" max="1" />
+              </div>
+              <div class="st-field">
+                <label>截面操作</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                  <button class="btn btn-sm" title="用主草图的图形覆盖当前截面（保留路径位置 t）" @click="copyMainToSection"><Icon name="copy" :size="12" />复制主草图</button>
+                  <button class="btn btn-sm" title="删除当前截面" @click="removeLoftSection"><Icon name="trash" :size="12" />删除截面</button>
+                </div>
+              </div>
+            </template>
+          </div>
+          <SketchCanvas :sketch="activeSketch" compact @change="onLoftEdit" />
+          <p class="st-note">多截面扫掠：沿引导线依次放置各截面生成带缩放 / 锥度过渡的实体（对应 UG 的沿导引线扫掠）。截面 1 为主草图（位于引导线起点并垂直于切线），额外截面按路径位置 t（0~1，沿引导线长度比例）自动对齐到引导线对应位置并旋转到切线方向；各截面需为闭合线框或圆，纯圆同心/内含的圆自动作为内孔形成空心截面。不添加额外截面时为等截面扫掠。</p>
         </div>
       </template>
       <div class="st-actions">

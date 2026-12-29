@@ -275,6 +275,20 @@ export const OP_DEFS: OpDef[] = [
     ],
   },
   {
+    value: 'thicken_face', label: '曲面加厚 Thicken Face', group: '面编辑',
+    hint: '把拾取的任意面（平面/圆柱/圆角/球面等曲面）沿法向加厚成实体并合并或切除：正厚度沿面外法向（凸台面/外表面加料，孔壁缩孔），负厚度沿面内法向（压凹/减薄）',
+    pickOn: ['face'],
+    fields: [
+      { key: 'depth', label: '厚度 mm（正=沿面外法向，负=沿面内法向）', def: 2, type: 'number', step: 0.5 },
+      { key: 'mode', label: '方式', def: 'add', type: 'select', options: [
+        { value: 'add', label: '合并（加料 / 孔壁缩孔）' }, { value: 'subtract', label: '切除（压凹 / 减薄）' },
+      ] },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
     value: 'rotate_face', label: '旋转面（倾斜）Rotate Face', group: '面编辑',
     hint: '让拾取的平面绕通过拾取点的坐标轴旋转一个角度（右手法则，相邻面自动延伸/修剪）',
     pickOn: ['plane'],

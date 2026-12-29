@@ -9,7 +9,7 @@ import math
 from functools import reduce
 
 from build123d import (
-    Align, Axis, Box, Compound, Cylinder, Face, GeomType, Plane, Polyline, Pos, Rot, Shape, Vector,
+    Align, Axis, Box, Compound, Cylinder, Face, GeomType, Plane, Polyline, Pos, Rot, Shape, Solid, Vector,
     Wire, extrude, fillet, chamfer, loft, make_face, scale, sweep,
 )
 
@@ -20,7 +20,7 @@ __all__ = [
     "cylinder_params", "delete_faces", "remove_features",
     "shift_plane", "move_edge_by_vector", "offset_edge_by_distance",
     "variable_fillet_edges", "blend_faces_by_points", "copy_face_move",
-    "sheet_flange", "sweep_along_edge", "loft_between_faces",
+    "sheet_flange", "sweep_along_edge", "loft_between_faces", "thicken_face",
 ]
 
 
@@ -889,4 +889,44 @@ def loft_between_faces(shape, pt1, pt2, ruled=False, mode="add"):
         raise ValueError("面间放样失败：过渡体未与原实体接触（请检查两个截面是否位于实体表面）")
     if _volume(out) <= _volume(shape) + 1e-6:
         raise ValueError("面间放样失败：过渡体没有增加材料（两个截面可能属于同一凸体或相互包含）")
+    return out
+
+
+def thicken_face(shape, pt, depth, mode="add"):
+    """曲面加厚/面加厚：把拾取的任意面（平面/圆柱/圆角/球面等曲面）沿其法向加厚成实体并合并或切除。
+
+    pt: 要加厚的面的拾取点（取距该点最近的面）；depth: 厚度，正值沿面外法向加厚
+    （凸台面/外表面加料，孔壁/凹面缩孔），负值沿面内法向（压凹、减薄）；
+    mode: add 合并 / subtract 切除。
+    """
+    d = float(depth)
+    if not math.isfinite(d) or abs(d) < 1e-6:
+        raise ValueError("曲面加厚失败：厚度不能为 0")
+    faces = list(shape.faces())
+    if not faces:
+        raise ValueError("曲面加厚失败：实体没有可供加厚的面")
+    f = min(faces, key=lambda g: g.distance_to(pt))
+    try:
+        tool = Solid.thicken(f, d)
+    except Exception as ex:
+        raise ValueError("曲面加厚失败：无法由该面生成加厚体（厚度 %s mm 可能过大或与相邻面冲突）" % round(abs(d), 3)) from ex
+    if tool is None or _volume(tool) <= 1e-6:
+        raise ValueError("曲面加厚失败：加厚体体积为 0，请检查厚度或重新拾取面")
+    if str(mode).lower() in ("subtract", "cut", "sub", "remove"):
+        try:
+            out = shape - tool
+        except Exception as ex:
+            raise ValueError("曲面加厚失败：切除布尔运算失败") from ex
+        if _volume(shape) - _volume(out) < 1e-6:
+            raise ValueError("曲面加厚失败：加厚体与实体没有交集，未切除任何材料（负厚度沿面内法向切除，正厚度沿面外法向）")
+        return out
+    nsol = len(shape.solids())
+    try:
+        out = shape + tool
+    except Exception as ex:
+        raise ValueError("曲面加厚失败：合并布尔运算失败") from ex
+    if len(out.solids()) > nsol:
+        raise ValueError("曲面加厚失败：加厚体未与原实体接触（外表面请用正厚度沿外法向加料，孔壁/凹面请用正厚度沿外法向缩孔）")
+    if _volume(out) <= _volume(shape) + 1e-6:
+        raise ValueError("曲面加厚失败：没有增加材料（厚度方向可能指向实体内部，正值为沿面外法向加厚，负值反向）")
     return out

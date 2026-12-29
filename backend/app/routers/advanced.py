@@ -439,6 +439,9 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
             raise HTTPException(status_code=400, detail="偏置区域需要拾取平面或完整圆柱面：请点击模型表面")
         if face_t and face_t not in ("plane", "cylinder"):
             raise HTTPException(status_code=400, detail="偏置区域仅支持平面或完整圆柱面（其他曲面请用整体偏置/加厚）")
+    elif kind == "thicken_face":
+        if pick_type != "face":
+            raise HTTPException(status_code=400, detail="曲面加厚需要拾取模型表面：请点击要加厚的面（平面、圆柱面、圆角或曲面）")
     elif kind == "rotate_face":
         if pick_type != "face" or (face_t and face_t != "plane"):
             raise HTTPException(status_code=400, detail="旋转面（倾斜）需要拾取平面：请点击模型上的平面表面")

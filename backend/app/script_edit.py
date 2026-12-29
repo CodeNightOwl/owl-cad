@@ -1318,6 +1318,19 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             "_p2 = Vector(%s, %s, %s)\n"
             "result = sweep_along_edge(result, _p1, _p2, mode=%r, end_scale=%s)"
         ) % (_fmt(x1), _fmt(y1), _fmt(z1), _fmt(x2), _fmt(y2), _fmt(z2), mode, _fmt(sc))
+    if k == "thicken_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        d = g("depth", 2.0)
+        if abs(d) < 1e-9:
+            raise ValueError("曲面加厚失败：厚度不能为 0")
+        mode = str(p.get("mode") or "add").lower()
+        if mode not in ("add", "subtract"):
+            mode = "add"
+        return (
+            "from cadlib import thicken_face\n"
+            "_pt = Vector(%s, %s, %s)\n"
+            "result = thicken_face(result, _pt, %s, mode=%r)"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(d), mode)
     if k == "copy_face":
         x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
         dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)

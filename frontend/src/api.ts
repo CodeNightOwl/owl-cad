@@ -624,6 +624,10 @@ export interface Sketch {
   path_sketch?: Sketch
   /** 放样/混合的额外截面（主草图之后的第 2、3… 个截面，各自带平面偏移） */
   loft_sections?: Sketch[]
+  /** 多截面扫掠的额外截面（各自带沿路径位置 t：0~1，主草图位于 0） */
+  sweep_sections?: Sketch[]
+  /** 多截面扫掠时该截面在引导线上的位置参数（0~1） */
+  t?: number
 }
 
 export interface AssemblyItem {

@@ -687,7 +687,7 @@ onMounted(initialLoad)
           <button class="btn btn-sm btn-studio" title="高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观" @click="openStudio()">
             <Icon name="wrench" :size="15" /><span>编辑</span>
           </button>
-          <button class="btn btn-sm btn-primary" title="草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（沿直线/螺旋/圆/自定义引导线）/ 放样混合（多截面），支持加料/减料/相交" @click="openStudio('sketch')">
+          <button class="btn btn-sm btn-primary" title="草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（沿直线/螺旋/圆/自定义引导线，可多截面）/ 放样混合（多截面），支持加料/减料/相交" @click="openStudio('sketch')">
             <Icon name="ruler" :size="15" /><span>草图建模</span>
           </button>
           <button class="btn btn-sm" :disabled="!curVersion?.drawing_url" title="查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）" @click="modal = 'drawing'">
@@ -777,6 +777,7 @@ onMounted(initialLoad)
                 <button class="btn btn-sm" title="按矢量平移拾取的面：平面沿法向分量移动，完整圆柱孔/凸台整体平移" @click="openStudio('direct', 'move_face')"><Icon name="rotate" :size="14" /><span>移动面</span></button>
                 <button class="btn btn-sm" title="依次拾取两个相邻的面，在公共边上生成圆角过渡（面倒圆）" @click="openStudio('direct', 'blend_faces')"><Icon name="ruler" :size="14" /><span>面倒圆</span></button>
                 <button class="btn btn-sm" title="偏置拾取的面：平面推拉偏移，完整圆柱面改变孔/凸台半径" @click="openStudio('direct', 'offset_region')"><Icon name="layers" :size="14" /><span>偏置区域</span></button>
+                <button class="btn btn-sm" title="曲面加厚：把拾取的面（含圆角/圆柱/球面等曲面）沿法向加厚成实体并合并或切除" @click="openStudio('direct', 'thicken_face')"><Icon name="layers" :size="14" /><span>曲面加厚</span></button>
                 <button v-if="pickIsCylinder" class="btn btn-sm" title="把拾取的圆柱孔或圆柱凸台复制到阵列/镜像位置" @click="openStudio('direct', 'pattern_face')"><Icon name="layers" :size="14" /><span>阵列面</span></button>
                 <button class="btn btn-sm" title="删除拾取的面并自动愈合（通孔/盲孔/凸台/圆角/倒角等）" @click="openStudio('direct', 'delete_face')"><Icon name="close" :size="14" /><span>删除面</span></button>
                 <button v-if="pickIsBlend" class="btn btn-sm" title="删除拾取的圆角（圆柱面）或倒角（平面），恢复尖角" @click="openStudio('direct', 'delete_blend')"><Icon name="edges" :size="14" /><span>删圆角</span></button>

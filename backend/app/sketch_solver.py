@@ -291,6 +291,19 @@ def _profile_body(pts: dict, ents: list) -> list[str]:
         except KeyError:
             continue
     has_profile = bool(prof_lines)
+    if not has_profile and len(circles) > 1:
+        # 纯圆草图：按包含关系自动区分外轮廓与内孔（被奇数个更大的圆包含 => 孔）
+        depths = []
+        for i, (cx, cy, r, _m) in enumerate(circles):
+            d = 0
+            for j, (ox, oy, orr, _m2) in enumerate(circles):
+                if i != j and orr > r + 1e-6 and math.hypot(cx - ox, cy - oy) + r <= orr + 1e-6:
+                    d += 1
+            depths.append(d)
+        circles = [
+            (cx, cy, r, mode if mode is not None else ("subtract" if depths[i] % 2 == 1 else "add"))
+            for i, (cx, cy, r, mode) in enumerate(circles)
+        ]
     out: list[str] = []
     if prof_lines:
         out.append("    with BuildLine() as _bl:")
@@ -416,7 +429,7 @@ def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None =
             names.append("%s.sketch" % var)
         ruled = str(params.get("ruled")).strip().lower() in ("1", "true", "yes", "on")
         call = "loft([%s], ruled=%s)" % (", ".join(names), "True" if ruled else "False")
-        err_msg = "放样失败：请确认各截面轮廓闭合、不自相交且按放样顺序排列（如矩形→矩形、圆→圆），避免截面间距过小"
+        err_msg = "放样失败：请确认各截面轮廓闭合、不自相交、带孔截面的孔数一致且按放样顺序排列（如矩形→矩形、圆→圆），避免截面间距过小"
     elif feature == "sweep":
         # 扫掠：截面必须位于引导线起点并垂直于起点切线（与所选草图平面/偏移无关）
         kind = str(params.get("path", "line") or "line").lower()
@@ -444,8 +457,56 @@ def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None =
         lines.append("with BuildSketch(_sec) as _sk:")
         lines += _profile_body(pts, ents)
         lines.append("")
-        call = "sweep(_sk.sketch, path=_path)"
-        err_msg = "扫掠失败：请确认引导线从原点沿 +Z 出发且无急转折返，截面已自动对齐引导线起点"
+        # 多截面扫掠：额外截面沿路径分布在位置 t（0~1，主截面位于 0），各自垂直于该处切线
+        extra = params.get("sweep_sections")
+        if not isinstance(extra, list) or not extra:
+            extra = sketch.get("sweep_sections") or []
+        if not isinstance(extra, list):
+            extra = []
+        solved_extra = []
+        sec_names = ["_sk.sketch"]
+        prev_t = 0.0
+        for i, raw in enumerate(extra):
+            n = i + 2
+            if not isinstance(raw, dict):
+                raise ValueError("扫掠失败：第 %d 个截面数据无效" % n)
+            r = solve(raw)
+            if not r.get("ok"):
+                raise ValueError("扫掠截面 %d 约束未收敛：%s" % (n, r.get("error") or "约束冲突或过约束"))
+            ssk = r["sketch"]
+            tv = ssk.get("t", raw.get("t"))
+            if tv is None or tv == "":
+                t = round((i + 1) / float(len(extra)), 4)
+            else:
+                try:
+                    t = float(tv)
+                except (TypeError, ValueError):
+                    raise ValueError("扫掠失败：第 %d 个截面的路径位置 t 无效" % n)
+            if not math.isfinite(t) or t <= 0.0 or t > 1.0 + 1e-9:
+                raise ValueError("扫掠失败：第 %d 个截面的路径位置 t 必须在 0~1 之间（0 为起点主截面，1 为路径终点）" % n)
+            t = min(1.0, t)
+            if t <= prev_t + 1e-6:
+                raise ValueError("扫掠失败：第 %d 个截面的路径位置 t 必须大于前一个截面（范围 0~1，主截面位于 0）" % n)
+            prev_t = t
+            ssk["t"] = t
+            solved_extra.append(ssk)
+            spts = {p["id"]: (float(p["x"]), float(p["y"])) for p in ssk.get("points") or []}
+            body = _profile_body(spts, ssk.get("entities") or [])
+            if not any(("make_face" in b) or ("Circle(" in b) for b in body):
+                raise ValueError("扫掠失败：第 %d 个截面没有有效轮廓（需要闭合线框或圆）" % n)
+            var = "_s%d" % (i + 1)
+            lines.append("with BuildSketch(Plane(origin=_path @ %s, z_dir=_path %% %s)) as %s:" % (_fmt(t), _fmt(t), var))
+            lines += body
+            lines.append("")
+            sec_names.append("%s.sketch" % var)
+        if extra:
+            sketch["sweep_sections"] = solved_extra
+            call = "sweep([%s], path=_path, multisection=True)" % ", ".join(sec_names)
+            err_msg = "多截面扫掠失败：请确认各截面轮廓闭合、沿路径位置 t 递增（0<t≤1）且截面不过大导致自相交"
+        else:
+            sketch.pop("sweep_sections", None)
+            call = "sweep(_sk.sketch, path=_path)"
+            err_msg = "扫掠失败：请确认引导线从原点沿 +Z 出发且无急转折返，截面已自动对齐引导线起点"
     else:
         if plane == "XY" and abs(offset) <= 1e-9:
             lines.append("with BuildSketch() as _sk:")
