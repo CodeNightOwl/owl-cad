@@ -237,7 +237,7 @@ defineExpose({ clearPreview })
 
 <style scoped>
 .studio {
-  width: min(1300px, 96vw); height: min(880px, 93vh); max-height: 93vh; padding: 0;
+  width: 90vw; max-width: 90vw; height: min(880px, 93vh); max-height: 93vh; padding: 0;
 }
 .studio .modal-head :deep(svg) { color: var(--brand-2); }
 .studio .modal-head h3 { flex: 0 0 auto; }
