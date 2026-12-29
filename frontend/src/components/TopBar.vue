@@ -87,7 +87,7 @@ function initial(s: string) {
     <router-link to="/" class="brand">
       <span class="logo"><Icon name="cube" :size="19" /></span>
       <span class="name">Owl-cad</span>
-      <span class="ver">v1.3</span>
+      <span class="ver">v1.5</span>
     </router-link>
     <nav class="nav">
       <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />项目</router-link>

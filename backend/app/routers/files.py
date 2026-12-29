@@ -2,6 +2,7 @@
 """模型与图纸文件下载：STL / STEP / 展开图 DXF·SVG / 投影数据 / 2D 工程图 SVG。"""
 import json
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -11,8 +12,8 @@ from ..categories import get_category
 from ..database import get_db
 from ..drawing import render_drawing_svg
 from ..drawing_dxf import render_drawing_dxf
-from .. import exports
-from ..models import Concept, User, Version
+from .. import exports, mesh_formats
+from ..models import Concept, Project, User, Version
 from ..security import get_current_user
 from ..service import concept_dir, get_owned, load_json, version_dir
 
@@ -204,16 +205,112 @@ def _render_dxf(p, v: Version, proj_path) -> str:
 
 
 @router.get("/{pid}/versions/{version}/model.3mf")
-def get_3mf(pid: str, version: int, download: bool = Query(False), user: User = Depends(get_current_user),
-            db: Session = Depends(get_db)):
-    """3MF 打印格式（由 STL 按需转换并缓存）。"""
+def get_3mf(pid: str, version: int, download: bool = Query(False), colored: bool = Query(False),
+            color: str | None = Query(None), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """3MF 打印格式（由 STL 按需转换并缓存）；colored=1 时可带材质颜色。"""
     p = get_owned(db, user, pid)
     _get_version(db, pid, version)
+    base = _safe_name(p.name, "model")
+    if colored:
+        stl = version_dir(pid, version) / "model.stl"
+        if stl.is_file():
+            col = color or mesh_formats.DEFAULT_COLOR
+            hx = mesh_formats.color_hex(col).lstrip("#")
+            cache = version_dir(pid, version) / ("model-colored-%s.3mf" % hx)
+            need = (not cache.is_file()) or cache.stat().st_mtime < stl.stat().st_mtime
+            if need:
+                ok = False
+                try:
+                    ok = mesh_formats.stl_to_3mf_colored(str(stl), str(cache), col, p.name)
+                except Exception:  # noqa: BLE001
+                    ok = False
+                if not ok:
+                    cache = None
+            if cache is not None and cache.is_file():
+                return _file_response(cache, _MEDIA["3mf"], "model-v%d-color.3mf" % version, download,
+                                      "%s-v%d-彩色.3mf" % (base, version))
     path = exports.ensure_3mf(pid, version)
     if path is None:
         raise HTTPException(status_code=404, detail="模型不存在或转换失败")
-    base = _safe_name(p.name, "model")
     return _file_response(path, _MEDIA["3mf"], "model-v%d.3mf" % version, download, "%s-v%d.3mf" % (base, version))
+
+
+def _disp(filename: str, ascii_name: str, download: bool) -> dict:
+    kind = "attachment" if download else "inline"
+    return {"Content-Disposition": "%s; filename=\"%s\"; filename*=UTF-8''%s" % (kind, ascii_name, quote(filename, safe="")),
+            "Cache-Control": "private, max-age=0, must-revalidate"}
+
+
+def _tris_for(p: Project, version: int):
+    stl = version_dir(p.id, version) / "model.stl"
+    if not stl.is_file():
+        raise HTTPException(status_code=404, detail="模型不存在")
+    if stl.stat().st_size > 80 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="STL 文件过大（>80MB）")
+    return mesh_formats.read_tris(str(stl))
+
+
+@router.get("/{pid}/versions/{version}/model.glb")
+def get_glb(pid: str, version: int, download: bool = Query(False), color: str | None = Query(None),
+            user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """GLB 通用三维格式（也可用于 Web / AR 查看）。"""
+    p = get_owned(db, user, pid)
+    _get_version(db, pid, version)
+    tris = _tris_for(p, version)
+    data = mesh_formats.export_glb(tris, color or mesh_formats.DEFAULT_COLOR)
+    base = _safe_name(p.name, "model")
+    return Response(content=data, media_type="model/gltf-binary",
+                    headers=_disp("%s-v%d.glb" % (base, version), "model-v%d.glb" % version, download))
+
+
+@router.get("/{pid}/versions/{version}/model.gltf")
+def get_gltf(pid: str, version: int, download: bool = Query(False), color: str | None = Query(None),
+             user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """glTF (JSON，内嵌 base64 缓冲)。"""
+    p = get_owned(db, user, pid)
+    _get_version(db, pid, version)
+    tris = _tris_for(p, version)
+    text = mesh_formats.export_gltf(tris, color or mesh_formats.DEFAULT_COLOR)
+    base = _safe_name(p.name, "model")
+    return Response(content=text.encode("utf-8"), media_type="model/gltf+json",
+                    headers=_disp("%s-v%d.gltf" % (base, version), "model-v%d.gltf" % version, download))
+
+
+@router.get("/{pid}/versions/{version}/model.usdz")
+def get_usdz(pid: str, version: int, download: bool = Query(False), color: str | None = Query(None),
+             user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """USDZ（iOS AR Quick Look 可直接预览）。"""
+    p = get_owned(db, user, pid)
+    _get_version(db, pid, version)
+    tris = _tris_for(p, version)
+    data = mesh_formats.export_usdz(tris, color or mesh_formats.DEFAULT_COLOR, _safe_name(p.name, "model"))
+    base = _safe_name(p.name, "model")
+    return Response(content=data, media_type="model/vnd.usdz+zip",
+                    headers=_disp("%s-v%d.usdz" % (base, version), "model-v%d.usdz" % version, download))
+
+
+@router.get("/{pid}/versions/{version}/model.obj")
+def get_obj(pid: str, version: int, download: bool = Query(False), color: str | None = Query(None),
+            user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Wavefront OBJ + MTL（Blender / KeyShot 等通用）。"""
+    p = get_owned(db, user, pid)
+    _get_version(db, pid, version)
+    tris = _tris_for(p, version)
+    obj, _mtl = mesh_formats.export_obj(tris, color or mesh_formats.DEFAULT_COLOR, "model")
+    base = _safe_name(p.name, "model")
+    return Response(content=obj.encode("utf-8"), media_type="model/obj",
+                    headers=_disp("%s-v%d.obj" % (base, version), "model-v%d.obj" % version, download))
+
+
+@router.get("/{pid}/versions/{version}/model.mtl")
+def get_mtl(pid: str, version: int, color: str | None = Query(None),
+            user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    _get_version(db, pid, version)
+    tris = _tris_for(p, version)
+    _obj, mtl = mesh_formats.export_obj(tris, color or mesh_formats.DEFAULT_COLOR, "model")
+    return Response(content=mtl.encode("utf-8"), media_type="model/mtl",
+                    headers={"Cache-Control": "private, max-age=0, must-revalidate"})
 
 
 @router.get("/{pid}/versions/{version}/drawing.pdf")

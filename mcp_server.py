@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "owl-cad"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.5.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -323,6 +323,12 @@ _EXPORT_KINDS = {
     "quote_csv": ("quote.csv", "quote_csv"),
     "quote_pdf": ("quote.pdf", "quote_pdf"),
     "package": ("package.zip", "package"),
+    "glb": ("model.glb", "glb"),
+    "gltf": ("model.gltf", "gltf"),
+    "usdz": ("model.usdz", "usdz"),
+    "obj": ("model.obj", "obj"),
+    "mtl": ("model.mtl", "mtl"),
+    "3mf_colored": ("model.3mf", "3mf_colored"),
 }
 
 
@@ -339,7 +345,9 @@ def tool_export_file(args: dict) -> dict:
     detail = CLIENT.get("/api/projects/%s" % urllib.parse.quote(pid, safe=""))
     version = int(args.get("version") or detail.get("current_version") or 1)
     name, _ = _EXPORT_KINDS[kind]
-    q = _pick(args, ["material", "process", "infill", "batch"])
+    q = _pick(args, ["material", "process", "infill", "batch", "color"])
+    if kind == "3mf_colored":
+        q["colored"] = "true"
     data = CLIENT.download("/api/projects/%s/versions/%d/%s" % (urllib.parse.quote(pid, safe=""), version, name), q)
     out_path = os.path.abspath(os.path.expanduser(out_path))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -593,6 +601,218 @@ def tool_list_branches(args: dict) -> dict:
                          for b in (r.get("branches") or [])]}
 
 
+# ─────────────────────────── 工艺深化工具（v1.4 / v1.5） ───────────────────────────
+
+def tool_dfm_mold(args: dict) -> dict:
+    body = _pick(args, ["draft_min", "max_wall", "min_wall", "version"])
+    return CLIENT.post("/api/projects/%s/dfm/mold" % _pid_of(args), body, timeout=300)
+
+
+def tool_print_orientation(args: dict) -> dict:
+    body = _pick(args, ["version", "limit"])
+    return CLIENT.post("/api/projects/%s/print3d/analyze" % _pid_of(args), body, timeout=300)
+
+
+def tool_print_slice(args: dict) -> dict:
+    body = _pick(args, ["slicer", "version"])
+    return CLIENT.post("/api/projects/%s/print3d/slice" % _pid_of(args), body, timeout=600)
+
+
+def tool_nest_layout(args: dict) -> dict:
+    if not (args.get("dxf_text") or args.get("dxf_b64")):
+        raise OwlError("需要 dxf_text 或 dxf_b64 作为套料图形来源")
+    keys = ["dxf_text", "dxf_b64", "sheet_w", "sheet_h", "gap", "margin", "allow_rotate", "qty", "qtys", "max_sheets", "version"]
+    r = CLIENT.post("/api/projects/%s/nest" % _pid_of(args), _pick(args, keys), timeout=300)
+    return _pick(r, ["ok", "token", "version", "result", "svg_url", "dxf_url", "error"])
+
+
+def tool_cam_toolpath(args: dict) -> dict:
+    keys = ["source", "dxf_text", "dxf_b64", "version", "tool_d", "depth", "stepdown", "feed", "plunge", "safe_z",
+            "spindle", "post"]
+    r = CLIENT.post("/api/projects/%s/cam" % _pid_of(args), _pick(args, keys), timeout=300)
+    out = _pick(r, ["ok", "params", "info", "nc_url", "svg_url", "error"])
+    if isinstance(r.get("gcode"), str):
+        out["gcode_head"] = r["gcode"][:1500]
+    if isinstance(r.get("svg"), str):
+        out["svg_bytes"] = len(r["svg"])
+    return out
+
+
+def tool_list_stdparts(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/stdparts" % _pid_of(args))
+    groups = r.get("groups") or []
+    return {"count": len(groups),
+            "groups": [_pick(g, ["key", "name", "desc", "sizes", "fields"]) for g in groups]}
+
+
+def tool_build_stdpart(args: dict) -> dict:
+    group = str(args.get("group") or "").strip()
+    if not group:
+        raise OwlError("缺少参数 group；可先调用 list_stdparts 查看分组")
+    body: dict = {"group": group, "apply": bool(args.get("apply"))}
+    for k in ("size", "length", "params", "module", "teeth", "width", "bore"):
+        if args.get(k) is not None:
+            body[k] = args[k]
+    r = CLIENT.post("/api/projects/%s/stdparts" % _pid_of(args), body, timeout=300)
+    return _pick(r, ["ok", "stdpart", "spec", "preview", "version", "code"])
+
+
+def tool_tolerance_stack(args: dict) -> dict:
+    stack = args.get("stack")
+    if not stack:
+        raise OwlError("缺少参数 stack（尺寸链字典 {\"dims\": [...]} 或尺寸列表）")
+    body: dict = {"stack": stack}
+    for k in ("samples", "seed"):
+        if args.get(k) is not None:
+            body[k] = args[k]
+    return CLIENT.post("/api/projects/%s/tolerance" % _pid_of(args), body, timeout=120)
+
+
+def tool_fea_materials(args: dict) -> dict:
+    return CLIENT.get("/api/projects/%s/fea/materials" % _pid_of(args))
+
+
+def tool_fea_static(args: dict) -> dict:
+    keys = ["material", "fixed", "load_face", "force", "max_elems", "gravity", "version"]
+    r = CLIENT.post("/api/projects/%s/fea" % _pid_of(args), _pick(args, keys), timeout=600)
+    out = _pick(r, ["ok", "material", "mesh", "fixed", "load_face", "force", "gravity", "max_disp", "max_disp_node",
+                    "max_vm_mpa", "max_vm_center", "safety_factor", "verdict", "warnings", "vm_hist", "reaction"])
+    if r.get("voxels") is not None:
+        out["voxel_count"] = len(r.get("voxels") or [])
+    return out
+
+
+def tool_topology_optimize(args: dict) -> dict:
+    keys = ["vol_frac", "material", "fixed", "load_face", "force", "max_elems", "iterations", "penalty", "filter_r",
+            "move", "cutoff", "gravity", "version"]
+    r = CLIENT.post("/api/projects/%s/topopt" % _pid_of(args), _pick(args, keys), timeout=900)
+    return _pick(r, ["ok", "result", "preview"])
+
+
+def tool_lattice_fill(args: dict) -> dict:
+    keys = ["kind", "cell", "thickness", "max_dim", "version"]
+    r = CLIENT.post("/api/projects/%s/lattice" % _pid_of(args), _pick(args, keys), timeout=600)
+    return _pick(r, ["ok", "result", "preview"])
+
+
+def tool_ecad_parse(args: dict) -> dict:
+    if args.get("demo"):
+        r = CLIENT.post("/api/projects/%s/ecad/demo" % _pid_of(args), {}, timeout=120)
+        return _pick(r, ["ok", "pcb", "demo"])
+    text = str(args.get("text") or "")
+    if not text.strip():
+        raise OwlError("缺少参数 text（KiCad .kicad_pcb 文本），或传 demo=true 加载演示板")
+    body: dict = {"text": text}
+    if args.get("heights") is not None:
+        body["heights"] = args["heights"]
+    r = CLIENT.post("/api/projects/%s/ecad/parse" % _pid_of(args), body, timeout=120)
+    return _pick(r, ["ok", "pcb", "demo"])
+
+
+def tool_ecad_analyze(args: dict) -> dict:
+    keys = ["enclosure", "clearance", "standoff", "wall", "heights"]
+    return CLIENT.post("/api/projects/%s/ecad/analyze" % _pid_of(args), _pick(args, keys), timeout=120)
+
+
+def tool_import_2d(args: dict) -> dict:
+    kind = str(args.get("kind") or "svg").strip().lower()
+    if kind not in ("svg", "dxf"):
+        raise OwlError("kind 必须是 svg 或 dxf")
+    body: dict = {"kind": kind, "thickness": float(args.get("thickness", 5) or 5), "apply": bool(args.get("apply"))}
+    if args.get("name"):
+        body["name"] = str(args["name"])[:120]
+    if kind == "svg":
+        if not args.get("text"):
+            raise OwlError("SVG 导入需要参数 text（SVG 文本）")
+        body["text"] = str(args["text"])
+    else:
+        if args.get("dxf_b64"):
+            body["dxf_b64"] = str(args["dxf_b64"])
+        elif args.get("text"):
+            body["dxf_b64"] = base64.b64encode(str(args["text"]).encode("utf-8")).decode("ascii")
+        else:
+            raise OwlError("DXF 导入需要参数 dxf_b64 或 text")
+    r = CLIENT.post("/api/projects/%s/import/2d" % _pid_of(args), body, timeout=300)
+    return _pick(r, ["ok", "loops", "info", "preview", "version"])
+
+
+def tool_image_to_model(args: dict) -> dict:
+    path = str(args.get("path") or "").strip()
+    b64 = str(args.get("image") or "").strip()
+    if path:
+        if not os.path.isfile(path):
+            raise OwlError("文件不存在：%s" % path)
+        if os.path.getsize(path) > 8 * 1024 * 1024:
+            raise OwlError("图片超过 8 MB 上限")
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+    if not b64:
+        raise OwlError("请提供 path（本地图片路径）或 image（base64 / data URL）")
+    body: dict = {"image": b64}
+    for k in ("mode", "width_mm", "max_height", "base", "max_px", "threshold", "invert", "name"):
+        if args.get(k) is not None:
+            body[k] = args[k]
+    r = CLIENT.post("/api/projects/%s/image-to-model" % _pid_of(args), body, timeout=300)
+    return _pick(r, ["ok", "info", "preview"])
+
+
+def tool_drawing_adv(args: dict) -> dict:
+    body: dict = {}
+    if args.get("spec") is not None:
+        body["spec"] = args["spec"]
+    if args.get("version") is not None:
+        body["version"] = int(args["version"])
+    r = CLIENT.post("/api/projects/%s/drawing-adv" % _pid_of(args), body, timeout=300)
+    return _pick(r, ["ok", "token", "version", "pages", "title", "holes", "gdt", "bom", "view_order", "section",
+                     "detail", "edge_count", "spec", "svg_url", "dxf_url"])
+
+
+def tool_motion_simulate(args: dict) -> dict:
+    body = _pick(args, ["drivers", "kind", "frames", "check_every", "size", "duration", "yaw", "pitch"])
+    r = CLIENT.post("/api/projects/%s/assembly/motion" % _pid_of(args), body, timeout=600)
+    return _pick(r, ["ok", "frames", "duration_ms", "gif_url", "gif_kb", "has_collision", "collisions", "timeline",
+                     "drivers", "token", "error"])
+
+
+def tool_collab_members(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/collab/members" % _pid_of(args))
+    ms = r.get("members") or []
+    return {"count": len(ms), "members": ms}
+
+
+def tool_sheet_forming_check(args: dict) -> dict:
+    payload = args.get("payload")
+    if not isinstance(payload, dict):
+        payload = _pick(args, ["thickness", "material", "louvers", "bridges", "pem", "countersinks", "reliefs", "hems"])
+    if not payload.get("thickness"):
+        payload["thickness"] = 1.5
+    return CLIENT.post("/api/projects/%s/sheet/forming-calc" % _pid_of(args), payload, timeout=120)
+
+
+def tool_sheet_unfold(args: dict) -> dict:
+    body: dict = {}
+    if args.get("table") is not None:
+        body["table"] = args["table"]
+    r = CLIENT.post("/api/projects/%s/sheet/unfold" % _pid_of(args), body, timeout=120)
+    out = _pick(r, ["ok", "table", "unfold"])
+    if isinstance(r.get("svg"), str):
+        out["svg_bytes"] = len(r["svg"])
+    return out
+
+
+def tool_design_agent(args: dict) -> dict:
+    goal = str(args.get("goal") or "").strip()
+    if not goal:
+        raise OwlError("缺少参数 goal（设计目标，≤1000 字）")
+    body = {"goal": goal[:1000], "max_rounds": int(args.get("max_rounds", 3) or 3), "apply": bool(args.get("apply"))}
+    r = CLIENT.post("/api/projects/%s/agent" % _pid_of(args), body, timeout=900)
+    out = _pick(r, ["ok", "error", "stopped", "duration_s", "diff", "code", "preview", "agent", "version"])
+    if r.get("rounds"):
+        out["rounds"] = [{"iter": x.get("iter"), "action": x.get("action"), "ok": x.get("ok"), "reply": x.get("reply"),
+                          "error": x.get("error")} for x in r["rounds"]]
+    return out
+
+
 # ─────────────────────────── 工具定义 ───────────────────────────
 
 def _schema(props: dict | None = None, required: list[str] | None = None) -> dict:
@@ -680,7 +900,7 @@ TOOLS = [
     },
     {
         "name": "export_file",
-        "description": "下载项目导出文件到本地路径：stl / step / dxf / flat_svg / drawing_pdf / drawing_svg / drawing_dxf / 3mf / bom / quote_csv / quote_pdf / package（全部打包 ZIP）。",
+        "description": "下载项目导出文件到本地路径：stl / step / dxf / flat_svg / drawing_pdf / drawing_svg / drawing_dxf / 3mf / 3mf_colored（带颜色装配 3MF）/ glb / gltf / usdz（AR 快速查看）/ obj / mtl / bom / quote_csv / quote_pdf / package（全部打包 ZIP）。",
         "inputSchema": _schema({
             "project_id": S_PROJECT_ID,
             "kind": {"type": "string", "enum": list(_EXPORT_KINDS.keys())},
@@ -690,6 +910,7 @@ TOOLS = [
             "process": {"type": "string"},
             "infill": {"type": "number"},
             "batch": {"type": "integer"},
+            "color": {"type": "string", "description": "GLB/OBJ 等单色导出时的十六进制颜色，如 #b8c0cc"},
         }, ["project_id", "kind", "out_path"]),
         "fn": tool_export_file,
     },
@@ -857,6 +1078,257 @@ TOOLS = [
         "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
         "fn": tool_list_branches,
     },
+    {
+        "name": "dfm_mold_analysis",
+        "description": "注塑/压铸 DFM 分析：基于 STL 网格与零件元数据检查拔模角、壁厚（过薄/过厚）、倒扣/侧凹、尖角与深腔，给出风险列表与修改建议。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "draft_min": {"type": "number", "description": "最小拔模角（度），默认 1.0"},
+            "min_wall": {"type": "number", "description": "最小允许壁厚 mm，默认按材料估算"},
+            "max_wall": {"type": "number", "description": "最大允许壁厚 mm"},
+            "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_dfm_mold,
+    },
+    {
+        "name": "print_orientation",
+        "description": "3D 打印摆向分析：给出多种候选摆向的支撑体积、悬垂面积、底面积、高度与耗时估算，推荐最佳摆向，并列出本机检测到的切片软件。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "version": {"type": "integer"}, "limit": {"type": "integer", "description": "候选摆向数量 4~24"}}, ["project_id"]),
+        "fn": tool_print_orientation,
+    },
+    {
+        "name": "print_slice",
+        "description": "调用本机切片软件（Cura / PrusaSlicer / OrcaSlicer / Bambu Studio / Creality Print）切片并生成 G-code；未检测到切片软件时返回说明。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "slicer": {"type": "string", "description": "指定切片器路径，省略用自动检测"}, "version": {"type": "integer"}}, ["project_id"]),
+        "fn": tool_print_slice,
+    },
+    {
+        "name": "nest_layout",
+        "description": "2D 套料排版：把 DXF 中的闭合轮廓（来自 dxf_text / dxf_b64，或版本展开图 flat.dxf）在板材上自动排样，返回每张板的放置结果、利用率及 SVG/DXF 下载地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "dxf_text": {"type": "string"}, "dxf_b64": {"type": "string", "description": "DXF 文件 base64"},
+            "sheet_w": {"type": "number", "description": "板材宽 mm，默认 300"}, "sheet_h": {"type": "number", "description": "板材高 mm，默认 200"},
+            "gap": {"type": "number"}, "margin": {"type": "number"},
+            "allow_rotate": {"type": "boolean"}, "qty": {"type": "integer", "description": "每个零件数量，默认 1"},
+            "qtys": {"type": "array", "items": {"type": "integer"}, "description": "按轮廓分别指定数量"},
+            "max_sheets": {"type": "integer"}, "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_nest_layout,
+    },
+    {
+        "name": "cam_toolpath",
+        "description": "CAM 刀路生成：对套料结果（source=nest）、版本展开图（source=version）或给定 DXF（source=dxf）生成 2.5D 型腔铣削 G-code（grbl / linuxcnc / marlin 后处理），返回切削参数、统计与 .nc 下载地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "source": {"type": "string", "enum": ["nest", "version", "dxf"]},
+            "dxf_text": {"type": "string"}, "dxf_b64": {"type": "string"}, "version": {"type": "integer"},
+            "tool_d": {"type": "number", "description": "刀具直径 mm，默认 3.175"},
+            "depth": {"type": "number", "description": "总切深 mm"}, "stepdown": {"type": "number", "description": "每层下刀 mm"},
+            "feed": {"type": "number", "description": "切削进给 mm/min"}, "plunge": {"type": "number"}, "safe_z": {"type": "number"},
+            "spindle": {"type": "integer", "description": "主轴转速 RPM"}, "post": {"type": "string", "enum": ["grbl", "linuxcnc", "marlin"]},
+        }, ["project_id"]),
+        "fn": tool_cam_toolpath,
+    },
+    {
+        "name": "list_stdparts",
+        "description": "列出标准件库分组（螺栓/螺母/垫圈/轴承/销/键/挡圈/齿轮/型材等）及每组可选规格与参数。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_list_stdparts,
+    },
+    {
+        "name": "build_stdpart",
+        "description": "按分组与规格生成标准件参数化脚本（螺栓/螺母/轴承/齿轮/型材等），可先预览，apply=true 时提交为新版本。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "group": {"type": "string", "description": "分组 key（来自 list_stdparts）"},
+            "size": {"type": "string", "description": "规格，如 M6、6204、M3x12"},
+            "length": {"type": "number"}, "params": {"type": "object", "additionalProperties": True},
+            "module": {"type": "number"}, "teeth": {"type": "integer"}, "width": {"type": "number"}, "bore": {"type": "number"},
+            "apply": {"type": "boolean", "description": "true 时直接生成新版本"},
+        }, ["project_id", "group"]),
+        "fn": tool_build_stdpart,
+    },
+    {
+        "name": "tolerance_stack",
+        "description": "尺寸链公差分析：输入尺寸链（各环名义值/公差/分布/增减环与目标），返回极值法（WC）、均方根法（RSS）、蒙特卡洛（MC）统计、超差率与贡献排序。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "stack": {"type": "object", "description": "尺寸链：{dims:[{name,nominal,plus,minus,dist,sens}], target:{nominal,plus,minus}} 或尺寸数组", "additionalProperties": True},
+            "samples": {"type": "integer", "description": "蒙特卡洛样本数 1000~200000，默认 20000"},
+            "seed": {"type": "integer"},
+        }, ["project_id", "stack"]),
+        "fn": tool_tolerance_stack,
+    },
+    {
+        "name": "fea_materials",
+        "description": "列出有限元分析可用材料（PLA/PETG/ABS/尼龙/铝/钢等，含弹性模量、泊松比、屈服强度、密度）及约束/加载面选项。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_fea_materials,
+    },
+    {
+        "name": "fea_static",
+        "description": "静力学有限元分析（体素八节点单元）：给定材料、固定面、加载面与力向量，返回最大位移、最大等效应力、安全系数、判定与应力分布直方图。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "material": {"type": "string", "description": "材料 key，来自 fea_materials"},
+            "fixed": {"type": "string", "description": "固定面 auto / x- / x+ / y- / y+ / z- / z+，默认 auto"},
+            "load_face": {"type": "string", "description": "加载面，默认 auto"},
+            "force": {"type": "array", "items": {"type": "number"}, "description": "总力向量 [Fx,Fy,Fz] N，默认 [0,0,-10]"},
+            "max_elems": {"type": "integer", "description": "最大单元数 100~3000，默认 1200"},
+            "gravity": {"type": "number", "description": "重力加速度倍率（自重），默认 0"},
+            "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_fea_static,
+    },
+    {
+        "name": "topology_optimize",
+        "description": "SIMP 拓扑优化（最小柔度）：在给定体积分数下迭代优化材料分布，返回优化结果统计与优化后 STL 预览地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "vol_frac": {"type": "number", "description": "保留体积分数 0.1~0.9，默认 0.4"},
+            "material": {"type": "string"}, "fixed": {"type": "string"}, "load_face": {"type": "string"},
+            "force": {"type": "array", "items": {"type": "number"}},
+            "max_elems": {"type": "integer", "description": "最大单元数 100~2000"},
+            "iterations": {"type": "integer", "description": "迭代次数 3~60，默认 18"},
+            "penalty": {"type": "number"}, "filter_r": {"type": "number"}, "move": {"type": "number"},
+            "cutoff": {"type": "number", "description": "实体提取阈值 0.1~0.95，默认 0.5"},
+            "gravity": {"type": "number"}, "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_topology_optimize,
+    },
+    {
+        "name": "lattice_fill",
+        "description": "晶格填充：把零件内部替换为给定类型（gyroid / diamond / primitive 等）与晶胞尺寸的晶格结构，返回统计与 STL 预览地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "kind": {"type": "string", "description": "晶格类型，如 gyroid / diamond / primitive"},
+            "cell": {"type": "number", "description": "晶胞尺寸 mm，默认 12"},
+            "thickness": {"type": "number", "description": "晶格壁厚 mm，默认 1.5"},
+            "max_dim": {"type": "integer", "description": "体素分辨率上限 12~90，默认 44"},
+            "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_lattice_fill,
+    },
+    {
+        "name": "ecad_parse",
+        "description": "导入 KiCad .kicad_pcb 文本并解析出板框、安装孔、连接器与元件高度；demo=true 加载内置演示板。解析结果会保存到项目供 ecad_analyze 使用。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "text": {"type": "string", "description": "KiCad .kicad_pcb 文本内容"},
+            "heights": {"type": "object", "additionalProperties": True, "description": "按封装/位号覆盖元件高度 mm"},
+            "demo": {"type": "boolean", "description": "true 时加载演示板，忽略 text"},
+        }, ["project_id"]),
+        "fn": tool_ecad_parse,
+    },
+    {
+        "name": "ecad_analyze",
+        "description": "PCB 与外壳配合分析：检查板框/安装孔与外壳、元件高度与顶面间隙、螺丝柱与连接器开孔位置冲突，给出间隙与调整建议。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "enclosure": {"type": "object", "description": "外壳矩形 {x,y,w,h,d} 或板框偏移列表", "additionalProperties": True},
+            "clearance": {"type": "number", "description": "板边到内壁最小间隙 mm，默认 0.5"},
+            "standoff": {"type": "number", "description": "底面到板底高度 mm"},
+            "wall": {"type": "number", "description": "外壳壁厚 mm，默认 2"},
+            "heights": {"type": "object", "additionalProperties": True},
+        }, ["project_id"]),
+        "fn": tool_ecad_analyze,
+    },
+    {
+        "name": "import_2d_sketch",
+        "description": "导入 2D 轮廓（SVG 文本或 DXF）并拉伸为 3D 零件：自动识别闭合轮廓（含孔），生成参数化脚本，可预览，apply=true 提交为新版本。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "kind": {"type": "string", "enum": ["svg", "dxf"]},
+            "text": {"type": "string", "description": "SVG 文本，或 DXF 文本（kind=dxf 时与 dxf_b64 二选一）"},
+            "dxf_b64": {"type": "string", "description": "DXF 文件 base64"},
+            "thickness": {"type": "number", "description": "拉伸厚度 mm，默认 5"},
+            "name": {"type": "string"}, "apply": {"type": "boolean"},
+        }, ["project_id", "kind"]),
+        "fn": tool_import_2d,
+    },
+    {
+        "name": "image_to_model",
+        "description": "图片转 3D 浮雕/铭牌：把 PNG/JPG 转为可打印网格（relief 高度浮雕 / plate 平面凸起），返回网格信息与 STL/STEP 预览地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "path": {"type": "string", "description": "本地图片路径（≤8MB）"},
+            "image": {"type": "string", "description": "图片 base64 或 data URL（与 path 二选一）"},
+            "mode": {"type": "string", "enum": ["relief", "plate"]},
+            "width_mm": {"type": "number", "description": "模型宽度 mm，默认 60"},
+            "max_height": {"type": "number", "description": "浮雕/凸起高度 mm，默认 3"},
+            "base": {"type": "number", "description": "底板厚度 mm，默认 1"},
+            "max_px": {"type": "integer", "description": "采样分辨率 16~160，默认 72"},
+            "threshold": {"type": "number", "description": "二值化阈值（plate 用）"}, "invert": {"type": "boolean"},
+        }, ["project_id"]),
+        "fn": tool_image_to_model,
+    },
+    {
+        "name": "drawing_adv",
+        "description": "生成高级工程图（GB 风格多页图纸）：自动三视图+剖视图+局部放大、孔表、形位公差、BOM、标题栏，返回图元统计与 SVG/DXF 下载地址。可传 spec 覆盖标题、比例、图幅与视图设置。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "spec": {"type": "object", "additionalProperties": True, "description": "图纸规格覆盖项；省略沿用已保存或自动推断"},
+            "version": {"type": "integer"},
+        }, ["project_id"]),
+        "fn": tool_drawing_adv,
+    },
+    {
+        "name": "motion_simulate",
+        "description": "装配运动仿真：按驱动定义（drivers，省略用默认）生成多帧旋转/爆炸动画 GIF，可选逐帧干涉检查，返回帧数、干涉列表、时间线与 GIF 下载地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "drivers": {"type": "array", "items": {"type": "object", "additionalProperties": True}, "description": "驱动列表 [{item,kind,axis,angle/...}]，省略自动生成"},
+            "kind": {"type": "string", "enum": ["rotate", "explode"], "description": "默认驱动类型"},
+            "frames": {"type": "integer", "description": "帧数，默认 24"},
+            "check_every": {"type": "integer"}, "size": {"type": "integer", "description": "GIF 边长像素，默认 420"},
+            "duration": {"type": "integer", "description": "每帧时长 ms，默认 80"},
+            "yaw": {"type": "number"}, "pitch": {"type": "number"},
+        }, ["project_id"]),
+        "fn": tool_motion_simulate,
+    },
+    {
+        "name": "collab_members",
+        "description": "查看项目实时协同（WebSocket /api/projects/{id}/collab）当前在线成员及所在页签。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_collab_members,
+    },
+    {
+        "name": "sheet_forming_check",
+        "description": "钣金成形工艺校核：根据板厚与特征（百叶窗 louvers、桥形冲压 bridges、PEM 压铆螺母/螺柱 pem、沉孔 countersinks、撕裂口 reliefs、折边 hems）检查最小边距、最小板厚、孔距等可制造性并给出风险项。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "thickness": {"type": "number", "description": "板厚 mm，默认 1.5"},
+            "material": {"type": "string"},
+            "louvers": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            "bridges": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            "pem": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            "countersinks": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            "reliefs": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+            "hems": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+        }, ["project_id"]),
+        "fn": tool_sheet_forming_check,
+    },
+    {
+        "name": "sheet_unfold",
+        "description": "钣金折弯展开：按板厚、折弯半径与 K 因子把折弯表展开为平板尺寸/折弯线数据并生成展开 SVG，返回展开表与总线长。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "table": {"type": "object", "additionalProperties": True, "description": "折弯表（thickness/k_factor/bends 等）；省略自动从项目参数推断"},
+        }, ["project_id"]),
+        "fn": tool_sheet_unfold,
+    },
+    {
+        "name": "design_agent",
+        "description": "自主设计 Agent：给定自然语言设计目标，多轮“生成代码→沙盒运行→看结果/报错→修正”，直到模型可构建，返回最佳代码、diff、指标摘要与预览；apply=true 提交为新版本。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "goal": {"type": "string", "description": "设计目标（≤1000 字）"},
+            "max_rounds": {"type": "integer", "description": "最大轮数 1~5，默认 3"},
+            "apply": {"type": "boolean", "description": "true 时把结果提交为新版本"},
+        }, ["project_id", "goal"]),
+        "fn": tool_design_agent,
+    },
 ]
 _TOOL_MAP = {t["name"]: t for t in TOOLS}
 
@@ -882,7 +1354,7 @@ def handle(msg: dict) -> dict | None:
             "protocolVersion": pv if isinstance(pv, str) else PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": "Owl-cad 参数化 3D 建模：list_templates → create_project_from_template → update_project_params → get_analysis / get_quote / export_file；高级编辑：get_features / edit_feature / insert_feature / set_variable / compare_configs / mesh_analyze。",
+            "instructions": "Owl-cad 参数化 3D 建模：list_templates → create_project_from_template → update_project_params → get_analysis / get_quote / export_file；高级编辑：get_features / edit_feature / insert_feature / set_variable / compare_configs / mesh_analyze；工艺深化：dfm_mold_analysis / print_orientation / print_slice / nest_layout / cam_toolpath / list_stdparts / build_stdpart / tolerance_stack / fea_static / topology_optimize / lattice_fill / ecad_parse / ecad_analyze / import_2d_sketch / image_to_model / drawing_adv / motion_simulate / collab_members / sheet_forming_check / sheet_unfold / design_agent。",
         })
     if is_notification:
         return None

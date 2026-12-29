@@ -10,7 +10,7 @@ GitHub repository: <https://github.com/CodeNightOwl/owl-cad>
 
 Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue 3 + TypeScript + Three.js** on the frontend, SQLite for storage. Multi-user, versioned, read-only sharing, PWA app shell and self-hosted deployment with systemd / Nginx.
 
-> The internal codename is `cadforge`. To stay compatible with existing data and configuration, environment variables (`CADFORGE_*`), the database filename and some internal identifiers keep the `cadforge` prefix, while the product name is **Owl-cad** (v1.2.0).
+> The internal codename is `cadforge`. To stay compatible with existing data and configuration, environment variables (`CADFORGE_*`), the database filename and some internal identifiers keep the `cadforge` prefix, while the product name is **Owl-cad** (v1.5.0).
 
 ---
 
@@ -45,6 +45,7 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
   - [25. Webhook notifications](#25-webhook-notifications)
   - [26. MCP Server integration](#26-mcp-server-integration)
   - [27. Advanced editing studio (v1.3)](#27-advanced-editing-studio-v13)
+  - [28. Manufacturing and engineering extension suite (v1.5)](#28-manufacturing-and-engineering-extension-suite-v15)
 - [Interface tour](#interface-tour)
 - [Quick start](#quick-start)
 - [Configuration and environment variables](#configuration-and-environment-variables)
@@ -71,11 +72,12 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
 | Quotation export | Quotation PDF and CSV generated for the selected material / process / infill / batch size, also packed into the complete ZIP. |
 | External model import | Import STEP / STL models as new projects for 3D viewing, analysis, drawings and export. |
 | Automation | Activity events pushed to Webhooks (HMAC-signed); a stdio MCP Server exposes the whole API to AI clients. |
-| Advanced editing studio | Click **Edit** in the workspace to open a 12-tab editing suite: direct feature parameter edits, dimension variables, direct face/edge editing, configuration tables, constrained sketches, assembly and mates, sheet-metal bend tables, mesh repair, collaboration branches and comments, drawing annotations, AI change previews, and live appearance tuning. |
+| Advanced editing studio | Click **Edit** in the workspace to open a 27-tab editing suite: direct feature parameter edits, dimension variables, direct face/edge editing, configuration tables, constrained sketches, assembly and mates, sheet-metal bend tables, mesh repair, collaboration branches and comments, drawing annotations, AI change previews, live appearance tuning, plus the v1.5 process tabs (mold DFM, 3D printing, nesting/CAM, standard parts, tolerance stack-up, FEA, topology/lattice, ECAD fit, 2D/image import, advanced drawings, motion GIF, real-time collaboration, sheet-metal forming). |
+| Manufacturing & process suite (v1.5) | End-to-end manufacturing coverage: injection-molding DFM, 3D-print orientation & slicer estimates, 2D nesting and G-code toolpaths, standard parts library (profiles/bolts/bearings, …), tolerance stack-up (WC / RSS / Monte Carlo), linear-elastic FEA, topology optimization and lattice infill, KiCad board-to-enclosure fit checks, SVG/DXF profile and photo-to-relief/nameplate import, advanced drawings with sections/detail views/GD&T, assembly motion GIF, WebSocket multi-user collaboration, sheet-metal forming checks (louvers/bridges/PEM/countersink/reliefs) and unfolding |
 | Feature tree visualization | A UG/ProE-style floating feature tree lists add, cut, modify, base and assembly parts; click a node to highlight the feature in 3D. |
 | Face / edge picking | Click any planar face, cylindrical face or edge in the 3D viewport to see its type, area, normal, diameter, height or length. |
 | Drawings and flat patterns | Automatic 2D drawings with front/top/right/isometric views (SVG, DXF R2010, PDF); sheet-metal parts unfold into DXF/SVG flat patterns. |
-| Many export formats | STL, STEP, 3MF, DXF, SVG, PDF, BOM CSV and a complete ZIP package. |
+| Many export formats | STL, STEP, 3MF (including colored), GLB, glTF, USDZ, OBJ+MTL, DXF, SVG, PDF, BOM CSV, quotation CSV/PDF and a complete ZIP package, with AR / 3D viewing on public share pages. |
 | Manufacturability analysis | Engineering estimates for 19 materials and 6 processes: cost, mass, machining time, overhang ratio, DFM checks and a 0–100 score, plus review reports / process sheets in Markdown. |
 | Read-only sharing | Time-limited public links with QR codes — view the model and download files without signing in, with no script source exposed. |
 | Self-hosted | Single-node SQLite, no external services; everything except AI calls works fully offline. |
@@ -450,7 +452,9 @@ assert hmac.compare_digest(expected, request.headers.get("X-OwlCAD-Signature", "
 `mcp_server.py` in the repository root is a **Model Context Protocol (MCP)** server written with the Python standard library only. It speaks stdio and exposes Owl-cad modeling, calculators, analysis, quotation and export to MCP-compatible AI clients (Claude Desktop, Claude Code or any other MCP client).
 
 - Auth: create an **API token** in the Owl-cad dashboard and pass it via `OWLCAD_TOKEN`; alternatively use `OWLCAD_USERNAME` / `OWLCAD_PASSWORD` (default `admin` / `admin123`), re-logging in automatically when the token expires (credentials mode only). The HTTP client bypasses system proxies; set `OWLCAD_INSECURE=1` for self-signed certificates.
-- 14 tools: `list_templates`, `build_template`, `create_project_from_template`, `list_projects`, `get_project`, `get_project_params`, `update_project_params`, `run_project_code`, `get_analysis`, `get_quote`, `export_file`, `list_calculators`, `run_calculator`, `import_model`. `export_file` supports `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `bom` / `quote_csv` / `quote_pdf` / `package`.
+- 52 tools in total. Base 14: `list_templates`, `build_template`, `create_project_from_template`, `list_projects`, `get_project`, `get_project_params`, `update_project_params`, `run_project_code`, `get_analysis`, `get_quote`, `export_file`, `list_calculators`, `run_calculator`, `import_model`; `export_file` supports `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `glb` / `gltf` / `usdz` / `obj` / `bom` / `quote_csv` / `quote_pdf` / `package`.
+- Advanced editing (v1.3) 16: `get_features`, `edit_feature`, `insert_feature`, `reorder_feature`, `pick_operation`, `direct_op`, `preview_code`, `apply_code`, `list_variables`, `set_variable`, `list_configs`, `compare_configs`, `apply_config`, `mesh_analyze`, `mesh_process`, `list_branches`.
+- Manufacturing & process (v1.5) 22: `dfm_mold_analysis`, `print_orientation`, `print_slice`, `nest_layout`, `cam_toolpath`, `list_stdparts`, `build_stdpart`, `tolerance_stack`, `fea_materials`, `fea_static`, `topology_optimize`, `lattice_fill`, `ecad_parse`, `ecad_analyze`, `import_2d_sketch`, `image_to_model`, `drawing_adv`, `motion_simulate`, `collab_members`, `sheet_forming_check`, `sheet_unfold`, `design_agent`.
 - Both newline-delimited JSON and `Content-Length` framing are supported; protocol version `2024-11-05`.
 
 Client configuration example (Claude Desktop `claude_desktop_config.json`, or any client with `mcpServers`):
@@ -483,7 +487,7 @@ Self-test: `python mcp_server.py --selftest` (lists tools and calls `list_projec
 
 ### 27. Advanced editing studio (v1.3)
 
-The **Edit** button in the workspace top bar opens the full-screen **Advanced Editing Studio** (Esc to close). All twelve tabs share one "preview first, apply later" workflow: the right-hand preview pane shows the result immediately (switchable between STL and wireframe), and nothing changes until you press **Apply**, which creates a new version. Closing the modal discards unapplied previews.
+The **Edit** button in the workspace top bar opens the full-screen **Advanced Editing Studio** (Esc to close). v1.3 provides the twelve tabs below (the fifteen v1.5 process tabs are described in section 28); all of them share one "preview first, apply later" workflow: the right-hand preview pane shows the result immediately (switchable between STL and wireframe), and nothing changes until you press **Apply**, which creates a new version. Closing the modal discards unapplied previews.
 
 | Tab | Capability | Main endpoints |
 |---|---|---|
@@ -505,6 +509,36 @@ Notes:
 - Preview models (`/previews/{token}/…`) and mesh processing outputs (`/mesh/file/{token}.stl`) use one-time tokens validated against project ownership, so paths cannot be guessed.
 - After picking a face or edge in 3D, a quick-action bar appears in the top-right of the viewport: fillet / chamfer / hole / direct edit / Ask AI. "Ask AI" attaches the picked element's type, labels and centre coordinates to the chat request as context (the `context` and `selected` fields of `/chat`).
 - Every script-producing action (AI preview, sketch extrude, assembly, direct edit, …) still runs through the same restricted worker sandbox: no writes outside the working directory, no network access, no child processes.
+
+---
+
+### 28. Manufacturing and engineering extension suite (v1.5)
+
+v1.5 adds **15 tabs** to the Advanced Editing Studio (27 tabs in total on the left) and extends the chain from design to manufacturability, simulation, drawings, export and team collaboration. Every tab that produces a model follows the same rule: preview first, then apply as a new version, leaving the original version untouched; all new capabilities are also exposed as MCP tools.
+
+| Tab | Capability | Main endpoints |
+|---|---|---|
+| Mold DFM | Manufacturability checks for injection-molded parts: min/max wall thickness, draft angle and undercuts, deep cavities, fillets, rib thickness, boss design, ejection stroke and more, returning a score, risks and suggestions | `POST /dfm/mold` |
+| 3D printing | Enumerates candidate build orientations, estimates support volume, contact area, overhang and height, suggests the best orientation and applies it as a new version in one click; detects local slicers (Cura / PrusaSlicer / OrcaSlicer / Bambu Studio, …) for slicing estimates | `GET /print3d/slicers`, `POST /print3d/analyze\|slice` |
+| Nesting / CAM | Automatic 2D part nesting (rotation, spacing, margin, quantity per part, multiple sheets, utilization stats, SVG preview and nested DXF); followed by layered 2D milling toolpaths with GRBL / LinuxCNC / Marlin post-processors outputting G-code and NC files | `POST /nest`, `GET /nest/{token}.svg\|.dxf`, `POST /cam`, `GET /cam/{token}.nc` |
+| Standard parts | Parametric standard parts library, previewable and insertable as a new version: hex-head bolts (GB/T 5782), socket-head cap screws (GB/T 70.1), hex nuts (GB/T 6170), flat washers (GB/T 97.1), deep-groove ball bearings (GB/T 276), O-rings (GB/T 3452.1), dowel pins (GB/T 119.1), T-slot aluminum profiles (slot 6 / slot 8), NEMA stepper motors, spur gears | `GET/POST /stdparts` |
+| Tolerance stack-up | Multi-dimension assembly tolerance analysis: nominal value, upper/lower deviation and distribution (normal / uniform / triangular) per dimension, with an optional closing-link target; reports worst-case (WC), root-sum-square (RSS) and Monte Carlo simulation (yield, PPM, Cp / Cpk, histogram, contribution per dimension) | `POST /tolerance` |
+| Export | One-stop export list: STL / STEP / 3MF (colored) / GLB / glTF / USDZ / OBJ+MTL, flat DXF/SVG, drawings SVG/DXF/PDF/JSON, BOM CSV, quotation CSV/PDF (by material / process / infill / batch), full ZIP package | `GET /appearance`; `GET /versions/{v}/model.glb\|gltf\|usdz\|obj\|mtl\|model.3mf?colored=1`, `quote.*`, `package.zip` |
+| Design agent | Autonomous design agent: given a natural-language goal (e.g. "make a 100×60×30 battery box, 2 mm wall, with screw bosses"), the agent loops "rewrite script → sandbox build → evaluate geometry/DFM/cost metrics → decide to continue or finish", showing each round's action, reply, metric changes and a colored script diff; apply as a new version after confirmation | `POST /agent` |
+| FEA | Linear-elastic static analysis: tetrahedral meshing of the project solid, solving with selected fixed and loaded faces (face / direction / force / gravity), returning max displacement, max von Mises stress and location, safety factor, stress histogram, reaction force and verdict | `GET /fea/materials`, `POST /fea` |
+| Topology / lattice | Topology optimization: iteratively removes low-efficiency material under a volume fraction and loads/constraints while keeping load paths (convergence history, solid element count and preview); lattice fill: replaces the solid with Gyroid / Diamond / Schwarz / Cubic porous lattices (cell size, wall thickness, max size) | `POST /topopt`, `POST /lattice` |
+| ECAD fit | Parses KiCad `.kicad_pcb` (or loads a demo board) to extract board outline, mounting holes, connectors, component heights and keep-out zones; checks height / keep-out / cutout / standoff positions against enclosure cavity, safety clearance, standoffs and wall thickness, listing pass / warn / fail items, and exports board outline DXF and layout SVG | `GET /ecad`, `POST /ecad/parse\|demo\|analyze`, `GET /ecad/board.dxf\|board.svg` |
+| 2D / image | 2D profile → 3D: paste or upload SVG (path / polygon / rect / circle / ellipse) or DXF (closed polylines / circles / arcs / splines), automatically detecting outer contours and holes and extruding into a solid; image to model: photo grayscale height relief, or thresholded Logo / text raised nameplate, optionally with AI image recognition to recommend parameters | `POST /import/2d`, `POST /image-to-model`, `POST /ai/image-to-model` |
+| Advanced drawing | On top of automatic drawings: title block (drawing name / number / material / designer / company / date), first/third-angle projection, view selection, section views (axis and position), detail views, hole tables, geometric tolerances and technical notes, with live SVG preview and SVG / DXF export | `GET/POST /drawing-adv`, `GET /drawing-adv.svg\|.dxf` |
+| Motion simulation | Motion simulation for assemblies: rotation / explode animations computed frame by frame with interference checks at the chosen interval, returning a frame timeline, collision table and GIF animation | `GET/POST /assembly/motion`, `GET /motion/{token}.gif` |
+| Real-time collaboration | WebSocket room collaboration: online members with colors, live active-tab sync, chat (recent history kept), edit locks (only one editor per target at a time, with holder notification on contention), cursor sharing; automatic exponential-backoff reconnect with fallback to member polling, and clear messages on auth failure / room full | `WS /api/projects/{pid}/collab?token=`, `GET /collab/members` |
+| Sheet-metal forming | Forming process checks: louvers (length/width/count/pitch/flange), bridges, PEM nuts/standoffs, countersinks/counterbores (including remaining thickness check), bend reliefs, hems; pass / warn per item with dimension suggestions; also unfolds the current project using the sheet thickness / material / inside bend radius set above (SVG preview + DXF download) | `POST /sheet/forming-calc`, `POST /sheet/unfold`, `GET /sheet/unfold.dxf\|.svg` |
+
+Notes:
+
+- Public share pages now include an **AR / 3D viewer**: on iOS, tap USDZ to enter AR; other devices can download GLB. The share file list provides both `model.glb` and `model.usdz`.
+- 3D-print slicing, AI image recognition and the design agent rely on local software or an external LLM; everything else works fully offline when not configured.
+- Real-time collaboration requires the `websockets` package on the server (already listed in `requirements.txt`) and a reverse proxy that forwards WebSocket upgrade headers (see the deployment example below).
 
 ---
 
@@ -655,8 +689,21 @@ cadforge/
 │       ├── assembly.py            # v1.3: project part assembly, mates and interference checks
 │       ├── sheet_adv.py           # v1.3: sheet-metal bend table and flat-pattern calculation
 │       ├── mesh_adv.py            # v1.3: mesh analysis, wall-thickness / overhang checks, repair and decimation
+│       ├── dfm_mold.py            # v1.5: injection-molding DFM (wall / draft / undercut / deep cavity / ribs / bosses / ejection)
+│       ├── print3d.py             # v1.5: 3D-print orientation scoring and slicer integration
+│       ├── nest_cam.py            # v1.5: 2D nesting and 2.5D milling toolpaths / G-code post-processors
+│       ├── stdparts.py            # v1.5: standard parts (fasteners / bearings / O-rings / pins / profiles / steppers / gears)
+│       ├── tolerance.py           # v1.5: tolerance stack-up (worst case / RSS / Monte Carlo / Cp·Cpk / contribution)
+│       ├── agent.py               # v1.5: autonomous design agent (rewrite-build-evaluate loop)
+│       ├── fea.py topopt.py       # v1.5: linear-elastic FEA; topology optimization and lattice infill
+│       ├── ecad.py                # v1.5: KiCad PCB parsing and board-to-enclosure fit checks
+│       ├── import2d.py            # v1.5: SVG/DXF profile extrusion; image-to-relief / nameplate
+│       ├── drawing_adv.py         # v1.5: advanced drawings (title block / sections / detail views / hole table / GD&T)
+│       ├── motion.py              # v1.5: assembly motion simulation and GIF output
+│       ├── collab_ws.py           # v1.5: WebSocket real-time collaboration rooms and member polling endpoint
+│       ├── mesh_formats.py        # v1.5: GLB / glTF / USDZ / OBJ+MTL and colored 3MF export
 │       ├── vendor/segno/          # bundled QR code library (BSD-3-Clause)
-│       └── routers/               # auth projects generate files templates extra calc advanced
+│       └── routers/               # auth projects generate files templates extra calc advanced craft
 ├── frontend/                      # Vue 3 + TypeScript frontend
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest, sw.js, icons/
@@ -667,10 +714,13 @@ cadforge/
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
-│   │       └── studio/            # v1.3 editing studio: EditStudioModal + 12 panels + SketchCanvas
+│   │       └── studio/            # Advanced Editing Studio: EditStudioModal + 27 panels + SketchCanvas
+│   │                              # v1.5 additions: DfmPanel PrintPanel NestPanel StdPartsPanel TolPanel ExportPanel AgentPanel
+│   │                              #   FeaPanel TopoptPanel EcadPanel Import2dPanel DrawingAdvPanel MotionPanel
+│   │                              #   RealtimePanel FormingPanel + craftUtil.ts
 │   └── dist/                      # npm run build output (not committed)
-├── mcp_server.py                  # MCP stdio server (14 tools, standard library only)
-├── tests/                         # automated tests: smoke / remote_check / v11_check / v12_check / v13_check / mcp_check / ui_check / v11_ui_check / mobile_check
+├── mcp_server.py                  # MCP stdio server (52 tools, standard library only)
+├── tests/                         # automated tests: smoke / remote_check / v11_check / v12_check / v13_check / v15_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # example model scripts
 │   ├── remote/                    # handheld remote control: back shell / front / keypad / battery door + assembly
 │   ├── camera/                    # bullet camera: body / front cover / sunshield / wall bracket + assembly
@@ -718,7 +768,7 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | | `GET /api/projects/{pid}/analysis` | DFM, cost, mass, time, score |
 | | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | Review report / process sheet (Markdown) |
 | Compare | `GET /api/projects/{pid}/compare` | Version metrics, features and script diff |
-| Files | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
+| Files | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` (`?colored=1&color=`) `model.glb` `model.gltf` `model.usdz` `model.obj` `model.mtl` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
 | | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | Concept preview model |
 | Shares | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | Create, list, revoke shares |
 | | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | Public info, QR code, file download |
@@ -739,6 +789,20 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | | `GET/PUT /api/projects/{pid}/drawing` | 2D drawing title block, annotations and technical notes editing |
 | | `POST /api/projects/{pid}/ai/preview` `POST …/code/preview\|apply` `GET …/previews/{token}/model.stl\|step` | AI change preview, script preview and apply |
 | | `GET/PUT /api/projects/{pid}/appearance` | Material appearance read / save |
+| Manufacturing (v1.5) | `POST /api/projects/{pid}/dfm/mold` | Injection-molding DFM analysis (score, wall thickness, draft, undercuts, deep cavities, ribs, bosses, ejection) |
+| | `GET /api/projects/{pid}/print3d/slicers` `POST …/print3d/analyze\|slice` | Local slicer list; 3D-print best orientation analysis and slicing estimate |
+| | `POST /api/projects/{pid}/nest` `GET …/nest/{token}.svg\|.dxf` | 2D nesting, preview and DXF download |
+| | `POST /api/projects/{pid}/cam` `GET …/cam/{token}.nc` | Milling toolpath generation (G-code / NC download) |
+| | `GET/POST /api/projects/{pid}/stdparts` | Standard part list and parametric build (`apply=true` inserts as a new version) |
+| | `POST /api/projects/{pid}/tolerance` | Tolerance stack-up analysis (worst case / RSS / Monte Carlo) |
+| | `POST /api/projects/{pid}/agent` | Autonomous design agent (`apply=false` returns preview and script, `apply=true` applies as a new version) |
+| | `GET /api/projects/{pid}/fea/materials` `POST …/fea` `POST …/topopt` `POST …/lattice` | FEA materials and faces; static analysis; topology optimization; lattice fill |
+| | `GET /api/projects/{pid}/ecad` `POST …/ecad/parse\|demo\|analyze` `GET …/ecad/board.dxf\|board.svg` | ECAD board fit: saved parameters, KiCad parse, demo board, fit analysis and board outline export |
+| | `POST /api/projects/{pid}/import/2d` `POST …/image-to-model` `POST …/ai/image-to-model` | SVG/DXF profile extrusion; image to relief / nameplate; AI image parameter suggestion |
+| | `GET/POST /api/projects/{pid}/drawing-adv` `GET …/drawing-adv.svg\|.dxf` | Advanced drawing configuration, generation, preview and download |
+| | `GET/POST /api/projects/{pid}/assembly/motion` `GET …/motion/{token}.gif` | Assembly motion simulation (rotate / explode) and GIF download |
+| | `WS /api/projects/{pid}/collab?token=&tab=` `GET …/collab/members` | WebSocket real-time collaboration; member polling fallback |
+| | `POST /api/projects/{pid}/sheet/forming-calc` `POST …/sheet/unfold` `GET …/sheet/unfold.dxf\|.svg` | Sheet-metal forming checks; bend-table unfolding and download |
 
 ---
 
@@ -799,9 +863,14 @@ WantedBy=multi-user.target
 
 > With the working directory set to `backend/`, `ExecStart` can also be `/opt/owlcad/venv/bin/python run.py --port 8000`.
 
-Nginx server snippet:
+Nginx server snippet (`Upgrade` / `Connection` forward the real-time collaboration WebSocket; `websockets` is installed with `requirements.txt`):
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name cad.example.com;
@@ -814,9 +883,12 @@ server {
 
     location /api/ {
         proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
     }
@@ -844,7 +916,8 @@ python tests/remote_check.py               # post-deploy self-check (no LLM call
 python tests/v11_check.py                  # v1.1 API regression (shares, tokens, backup, analysis, …)
 python tests/v12_check.py                  # v1.2 API regression (calculators, quotation, template packs, model import, webhooks, 40 templates)
 python tests/v13_check.py                  # v1.3 advanced editing API regression (features, variables, direct edit, configs, sketch, assembly, sheet, mesh, branches, comments, snapshots, drawing, AI preview, appearance)
-python tests/mcp_check.py                  # MCP Server end-to-end test (temp server + stdio driving all 14 tools)
+python tests/v15_check.py                  # v1.5 process extension API regression (mold DFM, 3D printing, nesting CAM, standard parts, tolerance stack-up, FEA, topology/lattice, ECAD, 2D/image import, advanced drawings, motion simulation, real-time collaboration, sheet-metal forming, agent, multi-format export and AR)
+python tests/mcp_check.py                  # MCP Server end-to-end test (temp server + stdio driving all 52 tools)
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright end-to-end UI check (desktop 1600×1000)
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # same, plus a real AI chat call
 python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 UI checks
@@ -916,7 +989,7 @@ Replace the code, re-run `pip install -r requirements.txt` and `npm run build`; 
 
 Owl-cad builds on these excellent open-source projects — thanks to their authors and communities:
 
-- **Backend**: FastAPI, Uvicorn, SQLAlchemy, PyJWT, httpx, build123d / OpenCASCADE (OCCT), ezdxf, lib3mf, NumPy, SciPy, Matplotlib, Pillow, segno (BSD-3-Clause, bundled in `backend/app/vendor/segno`, see `LICENSE` there)
+- **Backend**: FastAPI, Uvicorn, SQLAlchemy, PyJWT, httpx, build123d / OpenCASCADE (OCCT), ezdxf, lib3mf, NumPy, SciPy, Matplotlib, Pillow, websockets (BSD-3-Clause, real-time collaboration), segno (BSD-3-Clause, bundled in `backend/app/vendor/segno`, see `LICENSE` there)
 - **Frontend**: Vue 3, Vue Router, Pinia, Three.js, Vite, TypeScript
 - **Standards referenced**: GB/T 6170, GB/T 70.1, GB/T 5782, GB/T 119.1, GB/T 1096, GB/T 276 fastener and bearing dimension tables
 

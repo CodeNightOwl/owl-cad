@@ -35,7 +35,7 @@ def main():
         import app.config as _cfg
         _cfg.load_ai_config = lambda: {"url": "", "api_key": ""}
         r = c.get("/api/health")
-        check(r.status_code == 200 and r.json()["version"] == "1.3.0", "health version 1.3.0: %s" % r.json().get("version"))
+        check(r.status_code == 200 and r.json()["version"] == "1.5.0", "health version 1.5.0: %s" % r.json().get("version"))
         ta = c.post("/api/auth/register", json={"username": "alice", "password": "secret123"}).json()["token"]
         tb = c.post("/api/auth/register", json={"username": "bob", "password": "secret456"}).json()["token"]
         A = auth(ta)

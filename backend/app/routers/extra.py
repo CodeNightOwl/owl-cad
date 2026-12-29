@@ -1447,6 +1447,8 @@ def public_share_get(token: str, request: Request, db: Session = Depends(get_db)
         downloads += [
             {"key": "stl", "label": "STL 模型", "ext": "stl", "url": _public_file_url(token, "model.stl")},
             {"key": "3mf", "label": "3MF 打印文件", "ext": "3mf", "url": _public_file_url(token, "model.3mf")},
+            {"key": "glb", "label": "GLB 模型（AR / 通用）", "ext": "glb", "url": _public_file_url(token, "model.glb")},
+            {"key": "usdz", "label": "USDZ（iOS AR 预览）", "ext": "usdz", "url": _public_file_url(token, "model.usdz")},
         ]
     if has_step:
         downloads.append({"key": "step", "label": "STEP 模型", "ext": "step", "url": _public_file_url(token, "model.step")})
@@ -1477,6 +1479,8 @@ def public_share_get(token: str, request: Request, db: Session = Depends(get_db)
         "step_url": _public_file_url(token, "model.step") if has_step else None,
         "drawing_url": _public_file_url(token, "drawing.svg") if has_drawing else None,
         "flat_svg_url": _public_file_url(token, "flat.svg") if has_flat_svg else None,
+        "glb_url": _public_file_url(token, "model.glb") if has_stl else None,
+        "usdz_url": _public_file_url(token, "model.usdz") if has_stl else None,
         "downloads": downloads,
     }
 
@@ -1548,6 +1552,27 @@ def public_share_file(token: str, name: str, db: Session = Depends(get_db)):
             raise HTTPException(status_code=404, detail="模型不存在或转换失败")
         return FileResponse(str(path), media_type="model/3mf",
                             headers={"Content-Disposition": _attachment("%s-v%d.3mf" % (p.name, v.version), "%s-v%d.3mf" % (base, v.version))})
+    if name in ("model.glb", "model.usdz"):
+        from .. import mesh_formats
+
+        stl = d / "model.stl"
+        if not stl.is_file():
+            raise HTTPException(status_code=404, detail="模型不存在")
+        color = None
+        try:
+            row = db.query(ProjectSetting).filter(ProjectSetting.project_id == p.id, ProjectSetting.key == "appearance").first()
+            ap = json.loads(row.value) if row is not None else {}
+            if isinstance(ap, dict) and isinstance(ap.get("color"), str) and ap["color"].strip():
+                color = ap["color"].strip()
+        except Exception:  # noqa: BLE001
+            color = None
+        if name == "model.glb":
+            data = mesh_formats.export_glb(mesh_formats.read_tris(str(stl)), color)
+            return Response(content=data, media_type="model/gltf-binary",
+                            headers={"Content-Disposition": _attachment("%s-v%d.glb" % (p.name, v.version), "%s-v%d.glb" % (base, v.version))})
+        data = mesh_formats.export_usdz(mesh_formats.read_tris(str(stl)), color, base or "model")
+        return Response(content=data, media_type="model/vnd.usdz+zip",
+                        headers={"Content-Disposition": _attachment("%s-v%d.usdz" % (p.name, v.version), "%s-v%d.usdz" % (base, v.version))})
     if name == "bom.csv":
         text = exports.build_bom_csv(meta, p)
         return Response(content=text.encode("utf-8"), media_type="text/csv; charset=utf-8",

@@ -24,7 +24,7 @@ def _strip_fence(code):
     return code
 
 
-def llm_call(messages, max_tokens=4000):
+def llm_call(messages, max_tokens=4000, json_mode=True, model=None):
     ai = config.load_ai_config()
     if not ai.get("url") or not ai.get("api_key"):
         raise RuntimeError("AI 接口未配置")
@@ -32,12 +32,13 @@ def llm_call(messages, max_tokens=4000):
     last_exc = None
     for attempt in range(2):
         payload = {
-            "model": ai.get("model", "deepseek-chat"),
+            "model": model or ai.get("model", "deepseek-chat"),
             "messages": msgs,
             "temperature": 0.1,
             "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
         }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         try:
             r = httpx.post(
                 ai["url"],
@@ -155,3 +156,27 @@ def llm_write_concept(message, category=DEFAULT_CATEGORY, prev=None, prev_code=N
     if act is None:
         raise ValueError("模型返回格式不对")
     return act
+
+
+def llm_vision(prompt, image_data_url, system=None, max_tokens=600, json_mode=False):
+    """多模态视觉调用：image_data_url 形如 data:image/png;base64,...；返回解析后的 JSON 对象。
+
+    使用配置中的 vision_model（未配置时沿用 model）。部分视觉模型不支持 response_format，默认关闭 json_mode。"""
+    ai = config.load_ai_config()
+    if not ai.get("url") or not ai.get("api_key"):
+        raise RuntimeError("AI 接口未配置")
+    content = [{"type": "text", "text": prompt}]
+    if image_data_url:
+        content.append({"type": "image_url", "image_url": {"url": image_data_url}})
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": content})
+    model = ai.get("vision_model") or ai.get("model")
+    try:
+        return llm_call(messages, max_tokens=max_tokens, json_mode=json_mode, model=model)
+    except RuntimeError as e:
+        msg = str(e)
+        if "接口未配置" in msg:
+            raise
+        raise RuntimeError("视觉模型调用失败（请确认已配置的 AI 接口与模型支持图片输入）：%s" % msg[:160]) from e

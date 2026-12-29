@@ -63,7 +63,7 @@ def main():
 
         # templates
         r = c.get("/api/templates", headers=auth(ta)); tj = r.json()
-        check(len(tj["templates"]) == 30 and len(tj["groups"]) == 5, "templates 30 / 5 groups: %d/%d" % (len(tj["templates"]), len(tj["groups"])))
+        check(len(tj["templates"]) == 40 and len(tj["groups"]) == 5, "templates 40 / 5 groups: %d/%d" % (len(tj["templates"]), len(tj["groups"])))
         r = c.get("/api/templates/br_plate", headers=auth(ta))
         check(r.status_code == 200 and "def " in r.json().get("code", "") or "from build123d" in r.json().get("code", ""), "template detail br_plate")
         r = c.post("/api/templates/mech_gear/build", headers=auth(ta), json={"params": {"module": 2, "teeth": 20}})

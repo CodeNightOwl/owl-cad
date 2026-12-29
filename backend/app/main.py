@@ -14,11 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from . import config
 from .categories import category_list
 from .database import Base, engine
-from .routers import advanced, auth, calc as calc_router, extra, files, generate, projects, templates
+from . import collab_ws
+from .routers import advanced, auth, calc as calc_router, craft, extra, files, generate, projects, templates
 
 log = logging.getLogger("cadforge")
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.5.0"
 
 
 @asynccontextmanager
@@ -63,6 +64,8 @@ app.include_router(templates.router)
 app.include_router(extra.router)
 app.include_router(calc_router.router)
 app.include_router(advanced.router)
+app.include_router(craft.router)
+app.include_router(collab_ws.router)
 
 
 @app.get("/api/health")

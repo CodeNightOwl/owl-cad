@@ -131,7 +131,12 @@ def main():
         need += ["get_features", "edit_feature", "insert_feature", "pick_operation", "direct_op", "preview_code",
                  "apply_code", "list_variables", "set_variable", "list_configs", "compare_configs", "mesh_analyze",
                  "mesh_process", "list_branches"]
-        check(all(n in names for n in need) and len(names) == 30, "tools/list (%d): %s" % (len(names), names))
+        need += ["dfm_mold_analysis", "print_orientation", "print_slice", "nest_layout", "cam_toolpath", "list_stdparts",
+                 "build_stdpart", "tolerance_stack", "fea_materials", "fea_static", "topology_optimize", "lattice_fill",
+                 "ecad_parse", "ecad_analyze", "import_2d_sketch", "image_to_model", "drawing_adv", "motion_simulate",
+                 "collab_members", "sheet_forming_check", "sheet_unfold", "design_agent"]
+        check(all(n in names for n in need) and len(names) == 52, "tools/list (%d): %s" % (len(names), names))
+        check(len(set(names)) == len(names), "tools/list unique names")
 
         err, data, _ = m.call("list_templates")
         check(not err and data and data["count"] == 40, "list_templates count 40")
@@ -219,6 +224,152 @@ def main():
               and data["processed"].get("token"), "mesh_process watertight & on bed: %s" % (data.get("result", {}).get("triangles"),))
         err, data, _ = m.call("mesh_process", {"project_id": pid, "ops": []})
         check(err, "mesh_process empty ops -> isError")
+
+        # ── v1.4 / v1.5 工艺深化工具 ──
+        err, data, text = m.call("dfm_mold_analysis", {"project_id": pid})
+        check(not err and data.get("ok") and isinstance(data.get("score"), (int, float)) and isinstance(data.get("tips"), list),
+              "dfm_mold_analysis score=%s tips=%d" % ((data or {}).get("score"), len((data or {}).get("tips") or []))
+              if not err else text[:160])
+        err, data, text = m.call("print_orientation", {"project_id": pid, "limit": 6})
+        check(not err and data.get("ok") and len(data.get("candidates") or []) >= 1 and (data.get("best") or {}).get("height", 0) > 0,
+              "print_orientation candidates=%d" % len((data or {}).get("candidates") or []) if not err else text[:160])
+        err, data, text = m.call("print_slice", {"project_id": pid})
+        check(not err and isinstance(data, dict) and "ok" in data and ("available" in data or "reason" in data or data.get("ok")),
+              "print_slice handled (ok=%s)" % ((data or {}).get("ok")) if not err else text[:160])
+
+        # 套料 + CAM：用 ezdxf 生成一个含闭合矩形的 DXF
+        dxf_text = ""
+        try:
+            import io
+            import ezdxf
+            doc = ezdxf.new("R2010")
+            msp = doc.modelspace()
+            msp.add_lwpolyline([(0, 0), (80, 0), (80, 50), (0, 50)], close=True)
+            msp.add_lwpolyline([(100, 0), (130, 0), (130, 30), (100, 30)], close=True)
+            buf = io.StringIO()
+            doc.write(buf)
+            dxf_text = buf.getvalue()
+        except Exception as e:  # noqa: BLE001
+            print("  (ezdxf unavailable: %s)" % e)
+        if dxf_text:
+            err, data, text = m.call("nest_layout", {"project_id": pid, "dxf_text": dxf_text, "sheet_w": 300, "sheet_h": 200, "qty": 2})
+            res = (data or {}).get("result") or {}
+            sheets = res.get("sheets") or []
+            check(not err and data.get("ok") and data.get("svg_url") and sheets and sheets[0].get("placed", 0) >= 1,
+                  "nest_layout sheets=%d util=%s" % (len(sheets), (data or {}).get("result", {}).get("utilization"))
+                  if not err else text[:160])
+            err, data, text = m.call("cam_toolpath", {"project_id": pid, "source": "nest", "tool_d": 3.175, "depth": 3, "stepdown": 1.5})
+            check(not err and data.get("ok") and data.get("nc_url") and "G0" in (data.get("gcode_head") or "") and data.get("info"),
+                  "cam_toolpath nc_url=%s" % ((data or {}).get("nc_url")) if not err else text[:160])
+        else:
+            err, data, text = m.call("nest_layout", {"project_id": pid})
+            check(err, "nest_layout missing dxf -> isError")
+        err, data, _ = m.call("cam_toolpath", {"project_id": pid, "source": "version"})
+        check(err or isinstance(data, dict), "cam_toolpath no flat dxf handled")
+
+        err, data, text = m.call("list_stdparts", {"project_id": pid})
+        groups = (data or {}).get("groups") or []
+        check(not err and data.get("count", 0) >= 8 and any(g.get("key") == "hex_bolt" for g in groups) and groups[0].get("fields"),
+              "list_stdparts groups=%d" % len(groups) if not err else text[:160])
+        err, data, text = m.call("build_stdpart", {"project_id": pid, "group": "hex_bolt", "size": "M6", "length": 20})
+        check(not err and data.get("ok") and ("Cylinder" in (data.get("code") or "") or "extrude" in (data.get("code") or ""))
+              and data.get("spec"), "build_stdpart preview: %s" % ((data or {}).get("spec") if not err else text[:160]))
+        err, data, text = m.call("build_stdpart", {"project_id": pid, "group": "bearing", "size": "608", "apply": True})
+        check(not err and data.get("ok") and (data.get("version") or {}).get("version") == 4 and data.get("preview"),
+              "build_stdpart apply -> v4: %s" % ((data or {}).get("version") if not err else text[:160]))
+        err, data, text = m.call("build_stdpart", {"project_id": pid})
+        check(err and "group" in text, "build_stdpart missing group -> isError")
+
+        err, data, text = m.call("tolerance_stack", {"project_id": pid, "stack": {"dims": [
+            {"name": "孔1", "nominal": 20.0, "plus": 0.1, "minus": 0.1, "dist": "normal"},
+            {"name": "孔2", "nominal": 15.0, "plus": 0.05, "minus": 0.05, "dist": "uniform"},
+            {"name": "间隙", "nominal": 5.0, "plus": 0.2, "minus": 0.1, "dist": "triangular", "sens": -1},
+        ], "target": {"nominal": 0.0, "plus": 0.3, "minus": 0.3}}, "samples": 4000})
+        check(not err and data.get("ok") and data.get("summary") and "wc" in data and "rss" in data and "mc" in data,
+              "tolerance_stack: %s" % (str((data or {}).get("summary"))[:60] if not err else text[:160]))
+        err, data, text = m.call("tolerance_stack", {"project_id": pid})
+        check(err and "stack" in text, "tolerance_stack missing stack -> isError")
+
+        err, data, text = m.call("fea_materials", {"project_id": pid})
+        mats = [x.get("key") for x in ((data or {}).get("materials") or [])]
+        check(not err and "pla" in mats and "steel" in mats and (data or {}).get("faces"), "fea_materials=%s" % mats)
+        err, data, text = m.call("fea_static", {"project_id": pid, "material": "pla", "max_elems": 400, "force": [0, 0, -20], "version": 3})
+        check(not err and data.get("ok") and data.get("max_disp", 0) > 0 and data.get("max_vm_mpa", 0) > 0
+              and data.get("verdict") and "voxels" not in data and data.get("voxel_count", 0) > 0,
+              "fea_static disp=%.5f vm=%.2f sf=%.2f" % ((data or {}).get("max_disp", 0), (data or {}).get("max_vm_mpa", 0), (data or {}).get("safety_factor", 0))
+              if not err else text[:160])
+        err, data, text = m.call("fea_static", {"project_id": pid, "material": "nope"})
+        check(err, "fea_static unknown material -> isError")
+        err, data, text = m.call("topology_optimize", {"project_id": pid, "vol_frac": 0.55, "max_elems": 320, "iterations": 5, "fixed": "x-", "force": [0, 0, -10], "version": 3})
+        check(not err and data.get("ok") and (data.get("preview") or {}).get("stl_url") and "tris" not in (data.get("result") or {}),
+              "topology_optimize solid=%s" % ((data or {}).get("result", {}).get("solid_elements") if not err else text[:160]))
+        err, data, text = m.call("lattice_fill", {"project_id": pid, "kind": "gyroid", "cell": 20, "thickness": 4.0, "max_dim": 24, "version": 3})
+        check(not err and data.get("ok") and (data.get("preview") or {}).get("stl_url") and "tris" not in (data.get("result") or {}),
+              "lattice_fill tris=%s" % ((data or {}).get("result", {}).get("tri_count") if not err else text[:160]))
+
+        err, data, text = m.call("ecad_parse", {"project_id": pid, "demo": True})
+        check(not err and data.get("ok") and data.get("demo") and (data.get("pcb") or {}).get("board"),
+              "ecad_parse demo pcb=%s" % ((data or {}).get("pcb", {}).get("summary") if not err else text[:160]))
+        err, data, text = m.call("ecad_analyze", {"project_id": pid, "clearance": 0.5, "wall": 2.0})
+        check(not err and data.get("ok") and isinstance(data.get("result"), dict), "ecad_analyze ok" if not err else text[:160])
+        err, data, text = m.call("ecad_parse", {"project_id": pid})
+        check(err and "text" in text, "ecad_parse missing text -> isError")
+
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect x="5" y="5" width="50" height="30"/></svg>'
+        err, data, text = m.call("import_2d_sketch", {"project_id": pid, "kind": "svg", "text": svg, "thickness": 6, "apply": True})
+        check(not err and data.get("ok") and data.get("loops", 0) >= 1 and (data.get("version") or {}).get("version") == 5 and data.get("preview"),
+              "import_2d_sketch svg -> v5 loops=%s" % ((data or {}).get("loops") if not err else text[:160]))
+        err, data, text = m.call("import_2d_sketch", {"project_id": pid, "kind": "svg"})
+        check(err and "text" in text, "import_2d_sketch missing text -> isError")
+
+        png = ""
+        try:
+            from PIL import Image as _Img
+            import io as _io
+            im = _Img.new("L", (32, 32), 255)
+            for x in range(8, 24):
+                for y in range(8, 24):
+                    im.putpixel((x, y), 0)
+            bio = _io.BytesIO()
+            im.save(bio, format="PNG")
+            import base64 as _b64
+            png = _b64.b64encode(bio.getvalue()).decode("ascii")
+        except Exception as e:  # noqa: BLE001
+            print("  (PIL unavailable: %s)" % e)
+        if png:
+            err, data, text = m.call("image_to_model", {"project_id": pid, "image": png, "mode": "plate", "width_mm": 40, "max_height": 2})
+            check(not err and data.get("ok") and (data.get("preview") or {}).get("stl_url") and data.get("info"),
+                  "image_to_model preview: %s" % ((data or {}).get("info") if not err else text[:160]))
+        err, data, text = m.call("image_to_model", {"project_id": pid})
+        check(err and "path" in text, "image_to_model missing image -> isError")
+
+        err, data, text = m.call("drawing_adv", {"project_id": pid, "version": 3})
+        check(not err and data.get("ok") and data.get("svg_url") and data.get("dxf_url") and len(data.get("pages") or []) >= 1
+              and isinstance(data.get("holes"), list) and isinstance(data.get("bom"), list) and "svg" not in data,
+              "drawing_adv pages=%s holes=%d" % (len((data or {}).get("pages") or []), len((data or {}).get("holes") or []))
+              if not err else text[:160])
+
+        err, data, text = m.call("collab_members", {"project_id": pid})
+        check(not err and data.get("count") == 0 and data.get("members") == [], "collab_members empty")
+
+        err, data, text = m.call("sheet_forming_check", {"project_id": pid, "thickness": 1.2,
+                                                         "pem": [{"type": "M4", "sheet_t": 1.2, "edge": 4.5, "hole": 5.4, "pitch": 10}]})
+        check(not err and data.get("ok") and isinstance(data.get("warnings"), list), "sheet_forming_check ok")
+        err, data, text = m.call("sheet_unfold", {"project_id": pid, "table": {"thickness": 1.5, "material": "spcc", "bends": []}})
+        check(not err and data.get("ok") and isinstance(data.get("unfold"), dict) and (data.get("unfold") or {}).get("blank_w")
+              and data.get("svg_bytes", 0) > 100, "sheet_unfold ok")
+
+        http("PUT", base + "/api/projects/%s/assembly" % pid, {"items": [
+            {"id": "ia", "name": "底板", "project": pid, "version": 3, "x": 0, "y": 0, "z": 0},
+            {"id": "ib", "name": "滑块", "project": pid, "version": 3, "x": 120, "y": 0, "z": 0},
+        ], "mates": []}, token=tok)
+        err, data, text = m.call("motion_simulate", {"project_id": pid, "kind": "rotate", "frames": 5, "size": 220, "duration": 100})
+        check(not err and data.get("ok") and data.get("gif_url") and data.get("frames") == 5 and data.get("has_collision") is False
+              and "timeline" in data, "motion_simulate rotate frames=%s coll=%s" % ((data or {}).get("frames"), (data or {}).get("has_collision"))
+              if not err else text[:160])
+
+        err, _, text = m.call("design_agent", {"project_id": pid})
+        check(err and "goal" in text, "design_agent missing goal -> isError")
 
         r = m.send("tools/call", {"name": "no_such_tool", "arguments": {}})
         check(r.get("error", {}).get("code") == -32602, "unknown tool -> -32602")

@@ -388,6 +388,8 @@ export interface PublicShareInfo {
   step_url: string
   drawing_url?: string | null
   flat_svg_url?: string | null
+  glb_url?: string | null
+  usdz_url?: string | null
   downloads: Array<{ key: string; label: string; ext: string; url: string }>
 }
 

@@ -17,6 +17,21 @@ import CollabPanel from './CollabPanel.vue'
 import DrawingPanel from './DrawingPanel.vue'
 import AiPanel from './AiPanel.vue'
 import AppearancePanel from './AppearancePanel.vue'
+import DfmPanel from './DfmPanel.vue'
+import PrintPanel from './PrintPanel.vue'
+import NestPanel from './NestPanel.vue'
+import StdPartsPanel from './StdPartsPanel.vue'
+import TolPanel from './TolPanel.vue'
+import ExportPanel from './ExportPanel.vue'
+import AgentPanel from './AgentPanel.vue'
+import FeaPanel from './FeaPanel.vue'
+import TopoptPanel from './TopoptPanel.vue'
+import EcadPanel from './EcadPanel.vue'
+import Import2dPanel from './Import2dPanel.vue'
+import DrawingAdvPanel from './DrawingAdvPanel.vue'
+import MotionPanel from './MotionPanel.vue'
+import RealtimePanel from './RealtimePanel.vue'
+import FormingPanel from './FormingPanel.vue'
 
 const props = defineProps<{
   pid: string
@@ -47,6 +62,21 @@ const TABS: TabDef[] = [
   { key: 'drawing', label: '工程图', icon: 'doc', hint: '编辑 2D 工程图标题、尺寸标注与技术要求', comp: DrawingPanel },
   { key: 'ai', label: 'AI 预览', icon: 'sparkle', hint: '先用 AI 生成修改并预览差异，确认后再应用', comp: AiPanel },
   { key: 'appearance', label: '外观', icon: 'palette', hint: '实时调整材质外观、颜色、金属度、粗糙度与透明度', comp: AppearancePanel },
+  { key: 'dfm', label: '注塑DFM', icon: 'flask', hint: '注塑工艺 DFM：拔模斜度、脱模方向、壁厚、凸台与孔深校核', comp: DfmPanel },
+  { key: 'print', label: '3D打印', icon: 'box', hint: '3D 打印摆向优化：悬垂、支撑、接触面积，并调用本机切片器估算材料与时间', comp: PrintPanel },
+  { key: 'nest', label: '套料CAM', icon: 'grid', hint: '2D 零件自动套料排版，并生成 GRBL / LinuxCNC / Marlin 刀路 G-code', comp: NestPanel },
+  { key: 'stdparts', label: '标准件', icon: 'gear', hint: '国标标准件参数化库：螺栓、螺母、轴承、O 形圈、型材、步进电机、齿轮', comp: StdPartsPanel },
+  { key: 'tol', label: '公差链', icon: 'ruler', hint: '尺寸链分析：极值法、RSS、蒙特卡洛合格率与贡献度', comp: TolPanel },
+  { key: 'export', label: '导出', icon: 'download', hint: '导出 STL/STEP/3MF/GLB/USDZ/OBJ、工程图 PDF/DXF、BOM、报价单与整包 ZIP', comp: ExportPanel },
+  { key: 'agent', label: '自主设计', icon: 'sparkle', hint: '自然语言描述目标，Agent 多轮改写脚本并自检达成', comp: AgentPanel },
+  { key: 'fea', label: '有限元', icon: 'activity', hint: '静力有限元分析：位移、von Mises 应力与安全系数', comp: FeaPanel },
+  { key: 'topopt', label: '拓扑晶格', icon: 'target', hint: 'SIMP 拓扑优化与 TPMS 晶格填充轻量化', comp: TopoptPanel },
+  { key: 'ecad', label: '板壳配合', icon: 'bolt', hint: '导入 KiCad PCB，校核外壳内腔、限高、侧壁开孔与支撑柱', comp: EcadPanel },
+  { key: 'import2d', label: '2D/图片', icon: 'image', hint: 'SVG/DXF 轮廓拉伸为 3D；图片转高度浮雕 / 铭牌（支持 AI 识图）', comp: Import2dPanel },
+  { key: 'drawingadv', label: '高级工程图', icon: 'doc', hint: '多页工程图：标题栏、剖视、局部放大、孔表、形位公差与明细栏', comp: DrawingAdvPanel },
+  { key: 'motion', label: '运动仿真', icon: 'play', hint: '装配体旋转 / 爆炸动画 GIF，沿时间轴逐帧干涉检查', comp: MotionPanel },
+  { key: 'realtime', label: '实时协作', icon: 'chat', hint: 'WebSocket 多人协作：在线成员、光标/页签同步、聊天与编辑锁', comp: RealtimePanel },
+  { key: 'forming', label: '钣金成形', icon: 'archive', hint: '百叶窗、冲桥、压铆、沉孔、释放槽、包边校核与展开图', comp: FormingPanel },
 ]
 
 const tab = ref<string>(TABS.some((t) => t.key === props.initialTab) ? (props.initialTab as string) : 'features')

@@ -32,6 +32,16 @@ const specFeatures = computed<Array<Record<string, unknown>>>(() => {
 
 const downloads = computed(() => data.value?.downloads || [])
 
+// iOS AR Quick Look 需要 <a rel="ar"> 内嵌 <img>，这里用内联 SVG 作为徽标
+const arPoster = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="184" height="36" viewBox="0 0 184 36">'
+  + '<rect x="0.5" y="0.5" width="183" height="35" rx="10" fill="#1d4ed8" stroke="#93c5fd"/>'
+  + '<path d="M16 11l8-4.5 8 4.5v9l-8 4.5-8-4.5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>'
+  + '<path d="M16 11l8 4.5 8-4.5M24 15.5v9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>'
+  + '<text x="40" y="22.5" font-family="-apple-system,Segoe UI,Microsoft YaHei,sans-serif" font-size="13" font-weight="600" fill="#fff">AR 查看（USDZ）</text>'
+  + '</svg>',
+)
+
 async function load() {
   loading.value = true
   data.value = null
@@ -191,6 +201,21 @@ onMounted(load)
             <div v-else class="dim" style="font-size: 13px">暂无可下载文件</div>
           </div>
 
+          <div v-if="data.usdz_url || data.glb_url" class="s-sec">
+            <div class="s-label"><Icon name="cubeview" :size="14" />AR / 3D 查看</div>
+            <div class="s-previews">
+              <a v-if="data.usdz_url" rel="ar" :href="data.usdz_url" class="s-ar" title="在 iPhone / iPad 上以增强现实查看">
+                <img :src="arPoster" alt="AR 查看（USDZ）" />
+              </a>
+              <a v-if="data.glb_url" class="btn btn-sm" :href="data.glb_url" :download="`${data.project_name}-v${data.version}.glb`">
+                <Icon name="download" :size="14" />下载 GLB（网页 / Android AR）
+              </a>
+            </div>
+            <div class="dim" style="font-size: 12px; margin-top: 6px">
+              iOS Safari 点击左侧 AR 徽标可直接进入增强现实；Android 可下载 GLB 后用 Scene Viewer 或 AR 应用打开。
+            </div>
+          </div>
+
           <div v-if="data.drawing_url || data.flat_svg_url" class="s-sec">
             <div class="s-label"><Icon name="ruler" :size="14" />图纸预览</div>
             <div class="s-previews">
@@ -298,7 +323,10 @@ onMounted(load)
 .s-dls { display: flex; flex-wrap: wrap; gap: 7px; }
 .s-dl { text-decoration: none; }
 .s-dl em { font-style: normal; font-size: 11px; color: var(--text-3); }
-.s-previews { display: flex; flex-wrap: wrap; gap: 7px; }
+.s-previews { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.s-ar { display: inline-flex; border-radius: 10px; line-height: 0; text-decoration: none; }
+.s-ar:hover { filter: brightness(1.1); }
+.s-ar img { display: block; height: 36px; width: auto; }
 .s-prod { font-size: 14.5px; font-weight: 650; }
 .s-feats { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .s-feat { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 9px; }

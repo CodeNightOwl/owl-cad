@@ -10,7 +10,7 @@ GitHub 仓库：<https://github.com/CodeNightOwl/owl-cad>
 
 技术栈：后端 **Python + FastAPI + build123d（OpenCASCADE）**，前端 **Vue 3 + TypeScript + Three.js**，数据存储为 SQLite，支持多用户、多版本、只读分享、PWA 离线外壳与 Docker/Systemd 自托管部署。
 
-> 项目早期内部代号为 `cadforge`，为避免破坏已有数据与配置，环境变量（`CADFORGE_*`）、数据库文件名及部分内部标识仍沿用 `cadforge` 前缀，对外品牌名统一为 **Owl-cad**（v1.2.0）。
+> 项目早期内部代号为 `cadforge`，为避免破坏已有数据与配置，环境变量（`CADFORGE_*`）、数据库文件名及部分内部标识仍沿用 `cadforge` 前缀，对外品牌名统一为 **Owl-cad**（v1.5.0）。
 
 ---
 
@@ -45,6 +45,7 @@ GitHub 仓库：<https://github.com/CodeNightOwl/owl-cad>
   - [25. Webhook 事件通知](#25-webhook-事件通知)
   - [26. MCP Server 集成](#26-mcp-server-集成)
   - [27. 高级编辑工作室（v1.3）](#27-高级编辑工作室v13)
+  - [28. 工程工艺扩展套件（v1.5）](#28-工程工艺扩展套件v15)
 - [界面导览](#界面导览)
 - [快速开始](#快速开始)
 - [配置与环境变量](#配置与环境变量)
@@ -71,11 +72,12 @@ GitHub 仓库：<https://github.com/CodeNightOwl/owl-cad>
 | 报价单导出 | 按所选材料 / 工艺 / 填充率 / 批量生成报价单 PDF 与 CSV，并随完整包 ZIP 一并打包 |
 | 外部模型导入 | 直接把 STEP / STL 模型导入为新项目，可 3D 查看、分析、出图与导出 |
 | 自动化集成 | 操作日志可推送到 Webhook（HMAC 签名）；附带基于 stdio 的 MCP Server，可被 AI 客户端直接调用 |
-| 高级编辑工作室 | 在工作区点「编辑」打开 12 个页签的一站式编辑面板：特征参数直改、尺寸变量、面/边直接编辑、配置表、约束草图、装配与配合、钣金折弯表、网格修复、协作分支与评论、工程图标注、AI 修改预览、外观实时调节 |
+| 高级编辑工作室 | 在工作区点「编辑」打开 27 个页签的一站式编辑面板：特征参数直改、尺寸变量、面/边直接编辑、配置表、约束草图、装配与配合、钣金折弯表、网格修复、协作分支与评论、工程图标注、AI 修改预览、外观实时调节，以及注塑 DFM、3D 打印、套料 CAM、标准件、公差链、多格式导出、自主设计 Agent、有限元、拓扑/晶格、ECAD 板壳配合、2D/图片导入、高级工程图、运动仿真、实时协作、钣金成形 |
+| 工程工艺扩展（v1.5） | 面向制造全链路：注塑模 DFM、3D 打印最佳摆向与切片估算、2D 套料排版与 G-code 刀路、标准件库（型材/螺栓/轴承等）、尺寸公差链分析（极值/ RSS / 蒙特卡洛）、线弹性有限元、拓扑优化与晶格填充、KiCad 板壳配合校核、SVG/DXF 轮廓与图片转浮雕/铭牌、带剖视/局部放大/形位公差的高级工程图、装配运动仿真 GIF、WebSocket 实时多人协作、钣金百叶窗/冲桥/压铆/沉头/释放槽校核与展开 |
 | 特征树可视化 | 类似 UG / ProE 的浮动特征树，列出加料、切除、修饰、基体与装配零件；点击节点在 3D 中着色高亮 |
 | 面 / 边点选测量 | 3D 视区单击任意平面、圆柱面或边，显示类型、面积、法向、直径、高度、长度等参数 |
 | 工程图与展开图 | 自动生成主/俯/右/等轴测四视图的 2D 工程图（SVG、DXF R2010、PDF）；钣金件自动展开为 DXF/SVG |
-| 多格式导出 | STL、STEP、3MF、DXF、SVG、PDF、BOM CSV、完整包 ZIP |
+| 多格式导出 | STL、STEP、3MF（含彩色）、GLB / glTF / USDZ（iOS AR）/ OBJ+MTL、DXF、SVG、PDF、BOM CSV、完整包 ZIP；公开分享页可直接 AR 预览 |
 | 可制造性分析 | 内置 19 种材料与 6 种工艺的工程经验估算：成本、质量、加工时间、悬垂占比、DFM 检查与 0–100 评分，并可生成审图报告 / 工艺单（Markdown） |
 | 只读分享 | 生成带有效期的公开只读链接与二维码，无需登录即可查看模型与下载文件，不含脚本源码 |
 | 自托管 | 单机 SQLite，无外部服务依赖；除 AI 调用外可完全离线使用 |
@@ -450,7 +452,9 @@ assert hmac.compare_digest(expected, request.headers.get("X-OwlCAD-Signature", "
 仓库根目录的 `mcp_server.py` 是一个仅依赖 Python 标准库的 **MCP（Model Context Protocol）** 服务器，通过 stdio 与客户端通信，把 Owl-cad 的建模、计算、分析、报价与导出能力暴露给兼容 MCP 的 AI 客户端（如 Claude Desktop、Claude Code 或其他 MCP 客户端）。
 
 - 鉴权：推荐在 Owl-cad 仪表盘创建 **API Token**，通过 `OWLCAD_TOKEN` 传入；也可用 `OWLCAD_USERNAME` / `OWLCAD_PASSWORD`（默认 `admin` / `admin123`）登录，Token 失效时自动重登（仅账号密码模式）。HTTP 客户端绕过系统代理，自签名证书环境可设 `OWLCAD_INSECURE=1`。
-- 提供 14 个工具：`list_templates`、`build_template`、`create_project_from_template`、`list_projects`、`get_project`、`get_project_params`、`update_project_params`、`run_project_code`、`get_analysis`、`get_quote`、`export_file`、`list_calculators`、`run_calculator`、`import_model`。其中 `export_file` 支持 `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `bom` / `quote_csv` / `quote_pdf` / `package`。
+- 提供 52 个工具。基础 14 个：`list_templates`、`build_template`、`create_project_from_template`、`list_projects`、`get_project`、`get_project_params`、`update_project_params`、`run_project_code`、`get_analysis`、`get_quote`、`export_file`、`list_calculators`、`run_calculator`、`import_model`；其中 `export_file` 支持 `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `glb` / `gltf` / `usdz` / `obj` / `bom` / `quote_csv` / `quote_pdf` / `package`。
+- 高级编辑（v1.3）16 个：`get_features`、`edit_feature`、`insert_feature`、`reorder_feature`、`pick_operation`、`direct_op`、`preview_code`、`apply_code`、`list_variables`、`set_variable`、`list_configs`、`compare_configs`、`apply_config`、`mesh_analyze`、`mesh_process`、`list_branches`。
+- 工程工艺（v1.5）22 个：`dfm_mold_analysis`、`print_orientation`、`print_slice`、`nest_layout`、`cam_toolpath`、`list_stdparts`、`build_stdpart`、`tolerance_stack`、`fea_materials`、`fea_static`、`topology_optimize`、`lattice_fill`、`ecad_parse`、`ecad_analyze`、`import_2d_sketch`、`image_to_model`、`drawing_adv`、`motion_simulate`、`collab_members`、`sheet_forming_check`、`sheet_unfold`、`design_agent`。
 - 传输兼容换行分隔 JSON 与 `Content-Length` 两种消息分帧；协议版本 `2024-11-05`。
 
 客户端配置示例（Claude Desktop 的 `claude_desktop_config.json`，或任意支持 `mcpServers` 的客户端）：
@@ -483,7 +487,7 @@ claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token
 
 ### 27. 高级编辑工作室（v1.3）
 
-工作区顶栏的「编辑」按钮会打开 **高级编辑工作室**（全屏弹窗，Esc 关闭）。十二个页签共用同一套「先预览、后应用」机制：右侧预览区实时显示改动结果（可切换 STL / 线框观察），点「应用」才生成新版本，未应用直接关闭不会改动项目。
+工作区顶栏的「编辑」按钮会打开 **高级编辑工作室**（全屏弹窗，Esc 关闭）。v1.3 提供下列十二个页签（v1.5 新增的十五个工艺页签见第 28 节），全部共用同一套「先预览、后应用」机制：右侧预览区实时显示改动结果（可切换 STL / 线框观察），点「应用」才生成新版本，未应用直接关闭不会改动项目。
 
 | 页签 | 能力 | 主要接口 |
 |---|---|---|
@@ -505,6 +509,36 @@ claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token
 - 所有预览模型（`/previews/{token}/…`）与网格处理产物（`/mesh/file/{token}.stl`）均带一次性 token 并校验项目归属，不落用户可猜路径。
 - 3D 视区拾取到面或边后，视区右上角会出现快捷操作条：倒圆 / 倒角 / 打孔 / 直接编辑 / 问 AI；「问 AI」会把拾取元素的类型、标签与中心坐标作为上下文附带到对话请求里（`/chat` 的 `context` 与 `selected` 字段）。
 - 所有脚本类操作（AI 预览、草图拉伸、装配、直接编辑等）都仍经同一个受限 worker 沙箱执行：禁止写工作目录之外、禁止联网、禁止派生子进程。
+
+---
+
+### 28. 工程工艺扩展套件（v1.5）
+
+v1.5 在高级编辑工作室中新增 **15 个页签**（左侧共 27 个），把设计链路延伸到可制造性、仿真、出图、导出与团队协作。所有会生成模型的页签都遵守同一套规则：先预览、后应用为新版本，原始版本不受影响；新增能力同时全部暴露为 MCP 工具。
+
+| 页签 | 能力 | 主要接口 |
+|---|---|---|
+| 注塑DFM | 面向注塑件的可制造性检查：最小/最大壁厚、拔模角与倒扣、深腔、圆角、加强筋厚度、螺丝柱、顶出行程等，输出评分、风险项与修改建议 | `POST /dfm/mold` |
+| 3D打印 | 自动枚举候选摆放方向，估算支撑体积、接触面积、悬垂与高度，给出「最佳摆向」并可一键应用为新版本；检测本机切片器（Cura / PrusaSlicer / OrcaSlicer / Bambu Studio 等）做切片估算 | `GET /print3d/slicers`、`POST /print3d/analyze\|slice` |
+| 套料CAM | 2D 零件自动排样（支持旋转、间距、边距、每种数量、多张板材、利用率统计，输出 SVG 预览与套料 DXF）；随后生成分层 2D 铣削刀路，支持 GRBL / LinuxCNC / Marlin 后处理，输出 G-code 与 NC 文件 | `POST /nest`、`GET /nest/{token}.svg\|.dxf`、`POST /cam`、`GET /cam/{token}.nc` |
+| 标准件 | 参数化标准件库，可预览并直接插入为新版本：外六角头螺栓（GB/T 5782）、内六角圆柱头螺钉（GB/T 70.1）、六角螺母（GB/T 6170）、平垫圈（GB/T 97.1）、深沟球轴承（GB/T 276）、O 形密封圈（GB/T 3452.1）、圆柱销（GB/T 119.1）、工业铝型材（槽 6 / 槽 8）、NEMA 步进电机、直齿圆柱齿轮 | `GET/POST /stdparts` |
+| 公差链 | 多尺寸装配公差叠加分析：每个尺寸可设名义值、上/下偏差与分布（正态 / 均匀 / 三角），支持封闭环目标尺寸；同时给出极值法（WC）、均方根法（RSS）与蒙特卡洛模拟（良率、PPM、Cp / Cpk、直方图、各尺寸贡献度） | `POST /tolerance` |
+| 导出 | 一站式导出列表：STL / STEP / 3MF（彩色）/ GLB / glTF / USDZ / OBJ+MTL、平面 DXF/SVG、工程图 SVG/DXF/PDF/JSON、BOM CSV、报价单 CSV/PDF（按材料 / 工艺 / 填充率 / 批量）、整包 ZIP | `GET /appearance`；`GET /versions/{v}/model.glb\|gltf\|usdz\|obj\|mtl\|model.3mf?colored=1`、`quote.*`、`package.zip` |
+| 自主设计 | 设计 Agent：给定自然语言目标（如「做 100×60×30 的电池盒，壁厚 2mm，带螺丝柱」），Agent 自主循环「改脚本 → 沙箱构建 → 几何/DFM/成本指标评估 → 决定继续或完成」，展示每一轮动作、回复、指标变化、彩色脚本 diff，确认后应用为新版本 | `POST /agent` |
+| 有限元 | 线弹性静力分析：从项目实体四面体网格化，按所选固定面与受力面（面 / 方向 / 力 / 重力）求解，输出最大位移、最大 von Mises 应力与位置、安全系数、应力直方图、支反力与结论 | `GET /fea/materials`、`POST /fea` |
+| 拓扑晶格 | 拓扑优化：在给定体积分数与载荷/约束下迭代删减低效材料并保留传力路径（输出收敛历史、实体单元数与预览）；晶格填充：把实体替换为 Gyroid / Diamond / Schwarz / Cubic 多孔晶格（可设胞元尺寸、壁厚与最大尺寸） | `POST /topopt`、`POST /lattice` |
+| 板壳配合 | 解析 KiCad `.kicad_pcb`（或加载演示板）提取板框、安装孔、连接器、元件高度与限高区；与塑壳内腔、安全间隙、支撑柱、壳体壁厚校核高度/限高/开孔/支撑柱位置，给出通过 / 提醒 / 失败清单，可导出板框 DXF 与布局 SVG | `GET /ecad`、`POST /ecad/parse\|demo\|analyze`、`GET /ecad/board.dxf\|board.svg` |
+| 2D/图片 | 2D 轮廓 → 3D：粘贴或上传 SVG（path / polygon / rect / circle / ellipse）或 DXF（闭合多段线 / 圆 / 弧 / 样条），自动识别外轮廓与内孔并拉伸为实体；图片转模型：照片按灰度生成高度浮雕、Logo / 文字按阈值生成平面凸起铭牌，可选 AI 识图自动推荐参数 | `POST /import/2d`、`POST /image-to-model`、`POST /ai/image-to-model` |
+| 高级工程图 | 自动出图之上增加：标题栏（图名 / 图号 / 材料 / 设计 / 公司 / 日期）、第一/第三角投影、视图选择、剖视图（轴与位置）、局部放大图、孔表、形位公差、技术要求，实时预览 SVG 并导出 SVG / DXF | `GET/POST /drawing-adv`、`GET /drawing-adv.svg\|.dxf` |
+| 运动仿真 | 为装配体生成运动仿真：旋转 / 爆炸动画，按帧计算并在指定间隔做干涉检查，输出逐帧时间轴、碰撞表与 GIF 动图 | `GET/POST /assembly/motion`、`GET /motion/{token}.gif` |
+| 实时协作 | 基于 WebSocket 的房间协作：在线成员与颜色、所在页签实时同步、聊天（保留最近历史）、编辑锁（同一目标同时仅一人编辑，抢占时提示持有者）、光标共享；断线自动指数退避重连并回退到成员轮询，鉴权失败 / 满员有明确提示 | `WS /api/projects/{pid}/collab?token=`、`GET /collab/members` |
+| 钣金成形 | 钣金成形工艺校核：百叶窗（长宽 / 数量 / 节距 / 翻边）、冲桥、压铆螺母/螺柱（PEM）、沉头/沉孔（含剩余板厚校核）、折弯释放槽、包边/压死边，逐项给出通过 / 提醒与尺寸建议；并可基于上方板厚 / 材料 / 折弯内 R 生成项目展开图（SVG 预览 + DXF 下载） | `POST /sheet/forming-calc`、`POST /sheet/unfold`、`GET /sheet/unfold.dxf\|.svg` |
+
+补充说明：
+
+- 公开分享页新增 **AR / 3D 查看**：iOS 可直接点 USDZ 进入 AR，其他设备可下载 GLB；分享文件列表同时提供 `model.glb` 与 `model.usdz`。
+- 3D 打印切片与 AI 识图、自主设计 Agent 依赖本机软件或外部大模型；未配置时其余功能完全离线可用。
+- 实时协作需要服务端安装 `websockets`（已列入 `requirements.txt`）以及反向代理透传 WebSocket 升级头（见下方部署示例）。
 
 ---
 
@@ -655,8 +689,21 @@ cadforge/
 │       ├── assembly.py            # v1.3：项目零件装配、配合与干涉检查
 │       ├── sheet_adv.py           # v1.3：钣金折弯表与展开计算
 │       ├── mesh_adv.py            # v1.3：网格分析、壁厚/悬垂检测与修复简化
+│       ├── dfm_mold.py            # v1.5：注塑模 DFM（壁厚/拔模/倒扣/深腔/加强筋/螺丝柱/顶出）
+│       ├── print3d.py             # v1.5：3D 打印摆向评分与切片器对接
+│       ├── nest_cam.py            # v1.5：2D 套料排版与 2.5D 铣削刀路 / G-code 后处理
+│       ├── stdparts.py            # v1.5：标准件库（紧固件/轴承/O 形圈/销/铝型材/步进电机/齿轮）
+│       ├── tolerance.py           # v1.5：公差链（极值 / RSS / 蒙特卡洛 / Cp·Cpk / 贡献度）
+│       ├── agent.py               # v1.5：自主设计 Agent（改脚本-构建-评估循环）
+│       ├── fea.py topopt.py       # v1.5：线弹性有限元；拓扑优化与晶格填充
+│       ├── ecad.py                # v1.5：KiCad PCB 解析与板壳配合校核
+│       ├── import2d.py            # v1.5：SVG/DXF 轮廓拉伸；图片转浮雕/铭牌
+│       ├── drawing_adv.py         # v1.5：高级工程图（标题栏/剖视/局部放大/孔表/形位公差）
+│       ├── motion.py              # v1.5：装配运动仿真与 GIF 输出
+│       ├── collab_ws.py           # v1.5：WebSocket 实时协作房间与成员轮询接口
+│       ├── mesh_formats.py        # v1.5：GLB / glTF / USDZ / OBJ+MTL 与彩色 3MF 导出
 │       ├── vendor/segno/          # 内置二维码库（BSD-3-Clause）
-│       └── routers/               # auth projects generate files templates extra calc advanced
+│       └── routers/               # auth projects generate files templates extra calc advanced craft
 ├── frontend/                      # Vue 3 + TypeScript 前端
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest、sw.js、icons/
@@ -667,10 +714,13 @@ cadforge/
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
-│   │       └── studio/            # v1.3 高级编辑工作室：EditStudioModal + 12 个面板 + SketchCanvas
+│   │       └── studio/            # 高级编辑工作室：EditStudioModal + 27 个面板 + SketchCanvas
+│   │                              # v1.5 新增：DfmPanel PrintPanel NestPanel StdPartsPanel TolPanel ExportPanel AgentPanel
+│   │                              #   FeaPanel TopoptPanel EcadPanel Import2dPanel DrawingAdvPanel MotionPanel
+│   │                              #   RealtimePanel FormingPanel + craftUtil.ts
 │   └── dist/                      # npm run build 产物（不入库）
-├── mcp_server.py                  # MCP stdio 服务器（14 个工具，仅标准库）
-├── tests/                         # 自动化测试：smoke / remote_check / v11_check / v12_check / v13_check / mcp_check / ui_check / v11_ui_check / mobile_check
+├── mcp_server.py                  # MCP stdio 服务器（52 个工具，仅标准库）
+├── tests/                         # 自动化测试：smoke / remote_check / v11_check / v12_check / v13_check / v15_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # 示例模型脚本
 │   ├── remote/                    # 手持遥控器：后壳 / 前盖 / 按键 / 电池盖 + 整机装配
 │   ├── camera/                    # 枪式摄像头：机身 / 前盖 / 遮阳罩 / 壁挂支架 + 整机装配
@@ -718,7 +768,7 @@ cadforge/
 | | `GET /api/projects/{pid}/analysis` | DFM、成本、质量、时间、评分 |
 | | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | 审图报告 / 工艺单（Markdown） |
 | 对比 | `GET /api/projects/{pid}/compare` | 版本指标、特征与脚本对比 |
-| 文件 | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
+| 文件 | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf`（`?colored=1&color=`）`model.glb` `model.gltf` `model.usdz` `model.obj` `model.mtl` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
 | | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | 外观方案预览模型 |
 | 分享 | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | 创建、列出、撤销分享 |
 | | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | 公开只读信息、二维码、文件下载 |
@@ -739,6 +789,20 @@ cadforge/
 | | `GET/PUT /api/projects/{pid}/drawing` | 2D 工程图标题、标注与技术要求编辑 |
 | | `POST /api/projects/{pid}/ai/preview` `POST …/code/preview\|apply` `GET …/previews/{token}/model.stl\|step` | AI 修改预览、脚本预览与应用 |
 | | `GET/PUT /api/projects/{pid}/appearance` | 材质外观方案读取与保存 |
+| 工艺扩展（v1.5） | `POST /api/projects/{pid}/dfm/mold` | 注塑模 DFM 分析（评分、壁厚、拔模、倒扣、深腔、加强筋、螺丝柱、顶出） |
+| | `GET /api/projects/{pid}/print3d/slicers` `POST …/print3d/analyze\|slice` | 本机切片器清单；3D 打印最佳摆向分析与切片估算 |
+| | `POST /api/projects/{pid}/nest` `GET …/nest/{token}.svg\|.dxf` | 2D 套料排版、预览与 DXF 下载 |
+| | `POST /api/projects/{pid}/cam` `GET …/cam/{token}.nc` | 生成铣削刀路（G-code / NC 下载） |
+| | `GET/POST /api/projects/{pid}/stdparts` | 标准件清单与参数化构建（`apply=true` 插入为新版本） |
+| | `POST /api/projects/{pid}/tolerance` | 公差链分析（极值 / RSS / 蒙特卡洛） |
+| | `POST /api/projects/{pid}/agent` | 自主设计 Agent（`apply=false` 返回预览与脚本，`apply=true` 应用为新版本） |
+| | `GET /api/projects/{pid}/fea/materials` `POST …/fea` `POST …/topopt` `POST …/lattice` | 有限元材料与面列表；静力分析；拓扑优化；晶格填充 |
+| | `GET /api/projects/{pid}/ecad` `POST …/ecad/parse\|demo\|analyze` `GET …/ecad/board.dxf\|board.svg` | ECAD 板壳配合：保存的参数、KiCad 解析、演示板、配合校核与板框导出 |
+| | `POST /api/projects/{pid}/import/2d` `POST …/image-to-model` `POST …/ai/image-to-model` | SVG/DXF 轮廓拉伸；图片转浮雕/铭牌；AI 识图推荐参数 |
+| | `GET/POST /api/projects/{pid}/drawing-adv` `GET …/drawing-adv.svg\|.dxf` | 高级工程图配置、生成、预览与下载 |
+| | `GET/POST /api/projects/{pid}/assembly/motion` `GET …/motion/{token}.gif` | 装配运动仿真（旋转 / 爆炸）与 GIF 下载 |
+| | `WS /api/projects/{pid}/collab?token=&tab=` `GET …/collab/members` | WebSocket 实时协作；成员轮询兜底 |
+| | `POST /api/projects/{pid}/sheet/forming-calc` `POST …/sheet/unfold` `GET …/sheet/unfold.dxf\|.svg` | 钣金成形工艺校核；按折弯表展开与下载 |
 
 ---
 
@@ -799,9 +863,14 @@ WantedBy=multi-user.target
 
 > 由于工作目录是 `backend/`，`ExecStart` 也可以直接用 `/opt/owlcad/venv/bin/python run.py --port 8000`。
 
-Nginx 站点片段：
+Nginx 站点片段（`Upgrade` / `Connection` 两行用于透传实时协作 WebSocket，`websockets` 已随 `requirements.txt` 安装）：
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name cad.example.com;
@@ -814,9 +883,12 @@ server {
 
     location /api/ {
         proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
     }
@@ -844,7 +916,8 @@ python tests/remote_check.py               # 部署后自检（不调用 LLM）
 python tests/v11_check.py                  # v1.1 扩展功能接口回归（分享、Token、备份、分析等）
 python tests/v12_check.py                  # v1.2 扩展功能接口回归（计算器、报价单、模板包、模型导入、Webhook、40 模板）
 python tests/v13_check.py                  # v1.3 高级编辑接口回归（特征、变量、直接编辑、配置表、草图、装配、钣金、网格、分支、评论、快照、工程图、AI 预览、外观）
-python tests/mcp_check.py                  # MCP Server 端到端测试（临时服务 + stdio 驱动 14 个工具）
+python tests/v15_check.py                  # v1.5 工艺扩展接口回归（注塑 DFM、3D 打印、套料 CAM、标准件、公差链、有限元、拓扑/晶格、ECAD、2D/图片导入、高级工程图、运动仿真、实时协作、钣金成形、Agent、多格式导出与 AR）
+python tests/mcp_check.py                  # MCP Server 端到端测试（临时服务 + stdio 驱动 52 个工具）
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright 端到端 UI 检查（桌面 1600×1000）
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # 同上，并调用真实 AI 对话
 python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 扩展功能 UI 检查
@@ -916,7 +989,7 @@ STL 是三角网格，不含参数化信息，只能查看、分析、出图与�
 
 Owl-cad 使用了以下优秀的开源项目，感谢它们的作者与社区：
 
-- **后端**：FastAPI、Uvicorn、SQLAlchemy、PyJWT、httpx、build123d / OpenCASCADE（OCCT）、ezdxf、lib3mf、NumPy、SciPy、Matplotlib、Pillow、segno（BSD-3-Clause，内置于 `backend/app/vendor/segno`，许可证见同目录 `LICENSE`）
+- **后端**：FastAPI、Uvicorn、SQLAlchemy、PyJWT、httpx、build123d / OpenCASCADE（OCCT）、ezdxf、lib3mf、NumPy、SciPy、Matplotlib、Pillow、websockets（BSD-3-Clause，实时协作）、segno（BSD-3-Clause，内置于 `backend/app/vendor/segno`，许可证见同目录 `LICENSE`）
 - **前端**：Vue 3、Vue Router、Pinia、Three.js、Vite、TypeScript
 - **标准参考**：GB/T 6170、GB/T 70.1、GB/T 5782、GB/T 119.1、GB/T 1096、GB/T 276 等紧固件与轴承标准尺寸表
 
