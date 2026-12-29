@@ -5,6 +5,7 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
   { path: '/', name: 'dashboard', component: () => import('./views/DashboardView.vue') },
   { path: '/templates', name: 'templates', component: () => import('./views/TemplatesView.vue') },
+  { path: '/calc', name: 'calc', component: () => import('./views/CalcView.vue') },
   { path: '/p/:id', name: 'workspace', component: () => import('./views/WorkspaceView.vue') },
   { path: '/s/:token', name: 'share', component: () => import('./views/ShareView.vue'), meta: { public: true } },
   { path: '/:pathMatch(.*)*', redirect: '/' },

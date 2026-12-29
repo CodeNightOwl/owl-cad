@@ -136,6 +136,18 @@ class Activity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
+class Webhook(Base):
+    """用户配置的 Webhook：将操作日志事件异步推送到外部 URL。"""
+    __tablename__ = "webhooks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(500), default="")
+    events: Mapped[str] = mapped_column(String(300), default="*")     # 逗号分隔的日志 kind，* = 全部
+    secret: Mapped[str] = mapped_column(String(120), default="")      # HMAC-SHA256 签名密钥（可选）
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
 class UserTemplate(Base):
     """用户保存的自定义模板（由项目脚本 + 参数构成）。"""
     __tablename__ = "user_templates"

@@ -145,6 +145,57 @@ export interface VersionInfo {
   threemf_url?: string | null
   bom_url?: string | null
   package_url?: string | null
+  quote_csv_url?: string | null
+  quote_pdf_url?: string | null
+}
+
+// ── v1.2 新增类型：选型校核计算器 / Webhook ──
+export interface CalcInputSpec {
+  key: string
+  label: string
+  default: number | string
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+  type?: 'sel' | string
+  options?: Array<{ value: string; label: string }>
+}
+
+export interface CalcInfo {
+  key: string
+  name: string
+  group: string
+  desc: string
+  inputs: CalcInputSpec[]
+}
+
+export interface CalcSummaryItem {
+  label: string
+  value: string
+  unit: string
+}
+
+export interface CalcResult {
+  key: string
+  name: string
+  group: string
+  desc: string
+  summary: CalcSummaryItem[]
+  verdict: { level: 'ok' | 'warn' | 'bad' | string; text: string }
+  steps: string[]
+  notes: string[]
+  disclaimer: string
+  inputs: Record<string, number | string>
+}
+
+export interface WebhookItem {
+  id: number
+  url: string
+  events: string
+  secret_set: boolean
+  enabled: boolean
+  created_at: string
 }
 
 // ── v1.1 新增类型 ──

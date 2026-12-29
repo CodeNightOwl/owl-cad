@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, type ProjectDetail, type ProjectSummary, type TemplateGroup, type TemplateInfo, type TemplateParam, type UserTemplate } from '../api'
+import { api, ApiError, downloadWithName, type ProjectDetail, type ProjectSummary, type TemplateGroup, type TemplateInfo, type TemplateParam, type UserTemplate } from '../api'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
 import TopBar from '../components/TopBar.vue'
@@ -286,6 +286,77 @@ async function create() {
   }
 }
 
+// ── 模板包 .owlpack 导出 / 导入 ──
+const packInput = ref<HTMLInputElement | null>(null)
+const packBusy = ref(false)
+interface PackSkipped { name?: string; index?: number; reason: string }
+interface PackImportResp { ok: boolean; imported: number; skipped: PackSkipped[]; templates: TemplateInfo[] }
+
+async function exportPack() {
+  if (packBusy.value) return
+  if (!userTemplates.value.length) {
+    toast('「我的模板」为空，暂无可导出的模板', 'info')
+    return
+  }
+  packBusy.value = true
+  try {
+    const name = await downloadWithName('/api/user-templates/export?download=1', 'owl-cad-templates.owlpack')
+    toast('已导出模板包 ' + name, 'ok')
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '导出失败', 'error')
+  } finally {
+    packBusy.value = false
+  }
+}
+
+function pickPack() {
+  packInput.value?.click()
+}
+
+async function onPackFile(ev: Event) {
+  const inp = ev.target as HTMLInputElement
+  const file = inp.files?.[0]
+  inp.value = ''
+  if (!file) return
+  if (file.size > 20 * 1024 * 1024) {
+    toast('模板包过大（超过 20 MB）', 'error')
+    return
+  }
+  let data: any
+  try {
+    data = JSON.parse(await file.text())
+  } catch {
+    toast('文件不是有效的模板包（应为 .owlpack JSON）', 'error')
+    return
+  }
+  if (!data || typeof data !== 'object' || data.format !== 'owlpack') {
+    toast('文件格式不正确：缺少 format="owlpack"', 'error')
+    return
+  }
+  packBusy.value = true
+  try {
+    const body = {
+      format: data.format,
+      format_version: Number(data.format_version) || 1,
+      templates: Array.isArray(data.templates) ? data.templates : [],
+      overwrite: false,
+    }
+    let r = await api.post<PackImportResp>('/api/user-templates/import', body)
+    const conflicts = (r.skipped || []).filter((s) => /同名/.test(s.reason))
+    if (conflicts.length && window.confirm(`有 ${conflicts.length} 个同名模板（脚本不同）。是否覆盖导入？`)) {
+      r = await api.post<PackImportResp>('/api/user-templates/import', { ...body, overwrite: true })
+    }
+    await loadUserTemplates()
+    const parts = [`已导入 ${r.imported} 个模板`]
+    if (r.skipped?.length) parts.push(`跳过 ${r.skipped.length} 个`)
+    toast(parts.join('，'), r.imported ? 'ok' : 'info')
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '导入失败', 'error')
+  } finally {
+    packBusy.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -298,7 +369,16 @@ onMounted(load)
           <h1>参数化模板库</h1>
           <p class="dim">共 {{ total }} 个模板 · 调整尺寸参数即可直接生成 3D 模型，支持一次批量生成多个规格，之后还能继续用 AI 对话修改</p>
         </div>
-        <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" /><span>新建代码模板</span></button>
+        <div class="row head-actions">
+          <button class="btn" :disabled="packBusy || !userTemplates.length" title="把「我的模板」打包导出为 .owlpack 文件（可分享 / 备份）" @click="exportPack">
+            <Icon name="download" :size="16" /><span>导出模板包</span>
+          </button>
+          <button class="btn" :disabled="packBusy" title="从 .owlpack 模板包导入到「我的模板」" @click="pickPack">
+            <Icon :name="packBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: packBusy }" /><span>导入模板包</span>
+          </button>
+          <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" /><span>新建代码模板</span></button>
+          <input ref="packInput" type="file" accept=".owlpack,.json,application/json" class="hidden-input" @change="onPackFile" />
+        </div>
       </div>
 
       <div class="filters">
@@ -481,6 +561,8 @@ onMounted(load)
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
 .head h1 { font-size: 26px; font-weight: 760; letter-spacing: 0.01em; }
 .head p { margin-top: 5px; font-size: 13.5px; }
+.head-actions { flex-wrap: wrap; }
+.hidden-input { display: none; }
 .gh-n { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(148, 163, 184, 0.12); color: var(--text-3); }
 .empty-card { padding: 48px 24px; }
 .empty-icon { width: 68px; height: 68px; border-radius: 20px; background: var(--grad); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: var(--glow), 0 1px 0 rgba(255, 255, 255, 0.25) inset; margin-bottom: 6px; }
@@ -553,6 +635,8 @@ onMounted(load)
   .head h1 { font-size: 21px; }
   .head p { font-size: 13px; }
   .head > .btn { width: 100%; height: 42px; }
+  .head-actions { width: 100%; }
+  .head-actions .btn { flex: 1 1 auto; height: 38px; font-size: 13px; padding: 0 8px; }
   .filters {
     flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px 16px; padding: 0 12px 2px;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;

@@ -234,6 +234,225 @@ def build_bom_csv(meta: dict, p, material_key: str | None = None) -> str:
     return "\ufeff" + buf.getvalue()
 
 
+# ─────────────────────────── 报价单 CSV / PDF ───────────────────────────
+
+_CJK_FONTS = ["Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei",
+              "Microsoft YaHei", "SimHei", "PingFang SC", "AR PL UMing CN"]
+
+
+def _local_stl_info(pid: str, version: int) -> dict | None:
+    stl = version_dir(pid, version) / "model.stl"
+    try:
+        if not stl.is_file() or stl.stat().st_size > 80 * 1024 * 1024:
+            return None
+        return materials._stl_overhang(str(stl))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _quote_est(meta: dict, category: str, material_key, process_key, infill, batch, stl_info) -> dict:
+    return materials.estimate(meta, material_key, process_key, category, infill, batch, stl_info)
+
+
+def _doc_no(p, v: Version) -> str:
+    return "CF-QT-%s-V%d" % (getattr(p, "id", "")[:6].upper(), v.version)
+
+
+def build_quote_csv(meta: dict, p, v: Version, material_key: str | None = None, process_key: str | None = None,
+                    infill: int = 25, batch: int = 1000, stl_info: dict | None = None) -> str:
+    meta = meta or {}
+    cat = get_category(getattr(p, "category", "") or "general")
+    est = _quote_est(meta, getattr(p, "category", ""), material_key, process_key, infill, batch, stl_info)
+    mat, proc, cost, extra = est["material"], est["process"], est["cost"], est["extra"]
+    bb = meta.get("bbox") or [0, 0, 0]
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Owl-cad 报价单"])
+    w.writerow(["单号", _doc_no(p, v), "日期", now])
+    w.writerow(["项目", getattr(p, "name", ""), "类别", cat["name"]])
+    w.writerow(["版本", "v%d" % v.version, "外形尺寸(mm)", "%s × %s × %s" % (bb[0], bb[1], bb[2])])
+    w.writerow(["体积(cm³)", est["volume_cm3"], "实体质量(g)", est["solid_mass_g"]])
+    w.writerow([])
+    w.writerow(["材料", mat["name"], "材料单价(元/kg)", mat["price"], "密度(g/cm³)", mat["density"]])
+    w.writerow(["工艺", proc["name"], "填充率(%)", est["infill"] if proc["key"] in ("fdm", "sla") else "", "批量(件)", batch])
+    w.writerow([])
+    w.writerow(["费用项", "金额(元)"])
+    w.writerow(["材料费", cost.get("material", 0)])
+    w.writerow(["加工费", cost.get("process", 0)])
+    if proc["key"] == "injection":
+        w.writerow(["模具费", cost.get("mold", 0)])
+        w.writerow(["单件成本(含模具分摊)", cost.get("unit", cost.get("total", 0))])
+        w.writerow(["批量总价(%d 件)" % batch, cost.get("total_batch", 0)])
+    elif proc["key"] in ("fdm", "sla"):
+        w.writerow(["单件耗材(g)", extra.get("filament_g", est["mass_g"])])
+        w.writerow(["单件报价(元)", cost.get("total", 0)])
+        w.writerow(["%d 件合计(元)" % batch, round(float(cost.get("total", 0)) * batch, 2)])
+    else:
+        w.writerow(["单件报价(元)", cost.get("total", 0)])
+        w.writerow(["%d 件合计(元)" % batch, round(float(cost.get("total", 0)) * batch, 2)])
+    w.writerow(["预计工时(min)", est["time_min"]])
+    w.writerow([])
+    for n in est.get("notes") or []:
+        w.writerow(["说明", n])
+    w.writerow(["免责声明", est.get("disclaimer", "")])
+    return "\ufeff" + buf.getvalue()
+
+
+def _cjk_ok() -> bool:
+    try:
+        from matplotlib import font_manager
+
+        names = {f.name for f in font_manager.fontManager.ttflist}
+        return any(n in names for n in _CJK_FONTS)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_quote_pdf(pid: str, version: int, p, v: Version, material_key: str | None = None,
+                     process_key: str | None = None, infill: int = 25, batch: int = 1000) -> Path | None:
+    """生成单页报价单 PDF（matplotlib 矢量文字，按参数缓存）。"""
+    d = version_dir(pid, version)
+    stl = d / "model.stl"
+    if not stl.is_file():
+        return None
+    infill = int(min(max(int(infill or 25), 5), 100))
+    batch = int(min(max(int(batch or 1000), 1), 1000000))
+    mk = material_key or "auto"
+    pk = process_key or "auto"
+    cache = d / ("quote_%s_%s_%d_%d.pdf" % (str(mk)[:16], str(pk)[:16], infill, batch))
+    try:
+        if cache.is_file() and cache.stat().st_mtime >= stl.stat().st_mtime and cache.stat().st_size > 500:
+            return cache
+    except OSError:
+        pass
+    try:
+        import matplotlib
+        matplotlib.use("Agg", force=True)
+        import matplotlib.pyplot as plt
+
+        cjk = _cjk_ok()
+        plt.rcParams["font.sans-serif"] = _CJK_FONTS + ["DejaVu Sans"]
+        plt.rcParams["axes.unicode_minus"] = False
+
+        meta = load_json(v.meta, {}) or load_json(p.meta, {}) or {}
+        cat = get_category(getattr(p, "category", "") or "general")
+        stl_info = _local_stl_info(pid, version)
+        est = _quote_est(meta, getattr(p, "category", ""), material_key, process_key, infill, batch, stl_info)
+        mat, proc, cost, extra = est["material"], est["process"], est["cost"], est["extra"]
+        bb = meta.get("bbox") or [0, 0, 0]
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+        def L(zh: str, en: str) -> str:
+            return zh if cjk else en
+
+        fig = plt.figure(figsize=(8.27, 11.69), dpi=150)
+        fig.patch.set_facecolor("white")
+        fig.text(0.07, 0.945, L("Owl-cad 报价单", "Owl-cad Quotation"), fontsize=22, fontweight="bold", color="#111")
+        fig.text(0.07, 0.922, L("单号 %s  ·  %s", "No. %s  ·  %s") % (_doc_no(p, v), now), fontsize=9.5, color="#666")
+        fig.text(0.93, 0.945, "OWL-CAD", fontsize=11, fontweight="bold", color="#2563eb", ha="right")
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.905, 0.905], color="#2563eb", lw=1.6))
+
+        y = 0.875
+        rows1 = [
+            (L("项目名称", "Project"), str(getattr(p, "name", ""))),
+            (L("产品类别", "Category"), cat["name"] if cjk else str(cat.get("key", ""))),
+            (L("版本号", "Version"), "v%d" % v.version),
+            (L("外形尺寸", "Bounding box"), "%s × %s × %s mm" % (bb[0], bb[1], bb[2])),
+            (L("体积 / 实体质量", "Volume / Solid mass"), "%.2f cm³ / %.1f g" % (est["volume_cm3"], est["solid_mass_g"])),
+        ]
+        mat_name = mat["name"] if cjk else mat["key"].upper()
+        proc_name = proc["name"] if cjk else proc["key"].upper()
+        rows2 = [
+            (L("选用材料", "Material"), "%s  (%s %s/kg, %s g/cm³)" % (mat_name, _fmt_price(mat["price"]), L("元", "CNY"), mat["density"])),
+            (L("制造工艺", "Process"), proc_name),
+            (L("填充率 / 批量", "Infill / Batch"), "%s / %s" % (("%d%%" % infill) if proc["key"] in ("fdm", "sla") else "-", batch)),
+            (L("预计工时", "Est. time"), "%.1f min" % est["time_min"]),
+        ]
+
+        def draw_rows(rows, y0):
+            yy = y0
+            for k, val in rows:
+                fig.text(0.075, yy, k, fontsize=9.5, color="#666")
+                fig.text(0.33, yy, val, fontsize=10.5, color="#111")
+                yy -= 0.026
+            return yy - 0.012
+
+        y = draw_rows(rows1, y)
+        y = draw_rows(rows2, y)
+        fig.add_artist(plt.Line2D([0.07, 0.93], [y + 0.006, y + 0.006], color="#ddd", lw=0.8))
+
+        # 费用明细表
+        if proc["key"] == "injection":
+            items = [
+                (L("材料费（单件）", "Material (unit)"), cost.get("material", 0)),
+                (L("加工费（单件）", "Processing (unit)"), cost.get("process", 0)),
+                (L("模具费", "Mold cost"), cost.get("mold", 0)),
+                (L("单件成本（含模具分摊）", "Unit cost (incl. mold)"), cost.get("unit", cost.get("total", 0))),
+                (L("批量总价（%d 件）", "Batch total (%d pcs)") % batch, cost.get("total_batch", 0)),
+            ]
+            big = L("单件成本", "Unit cost")
+            big_val = cost.get("unit", cost.get("total", 0))
+        else:
+            items = [
+                (L("材料费", "Material"), cost.get("material", 0)),
+                (L("加工费", "Processing"), cost.get("process", 0)),
+                (L("单件报价", "Unit price"), cost.get("total", 0)),
+                (L("批量总价（%d 件）", "Batch total (%d pcs)") % batch, round(float(cost.get("total", 0)) * batch, 2)),
+            ]
+            big = L("单件报价", "Unit price")
+            big_val = cost.get("total", 0)
+
+        y -= 0.03
+        fig.text(0.07, y, L("费用明细", "Cost breakdown"), fontsize=12.5, fontweight="bold", color="#111")
+        y -= 0.028
+        for k, val in items:
+            fig.text(0.075, y, k, fontsize=10, color="#333")
+            fig.text(0.925, y, L("¥ {:,.2f}", "CNY {:,.2f}").format(float(val or 0)), fontsize=10.5, ha="right", color="#111")
+            fig.add_artist(plt.Line2D([0.07, 0.93], [y - 0.006, y - 0.006], color="#eee", lw=0.6))
+            y -= 0.027
+
+        y -= 0.008
+        fig.text(0.075, y, big, fontsize=11.5, fontweight="bold", color="#111")
+        fig.text(0.925, y, L("¥ {:,.2f}", "CNY {:,.2f}").format(float(big_val or 0)), fontsize=17, fontweight="bold", ha="right", color="#2563eb")
+        y -= 0.04
+
+        notes = list(est.get("notes") or [])
+        if notes:
+            fig.text(0.07, y, L("估算说明", "Notes"), fontsize=11, fontweight="bold", color="#111")
+            y -= 0.024
+            for n in notes[:5]:
+                fig.text(0.075, y, "· " + str(n)[:120], fontsize=8.5, color="#555")
+                y -= 0.021
+        # 签章区
+        y = max(y, 0.16)
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.135, 0.135], color="#ddd", lw=0.8))
+        fig.text(0.075, 0.115, L("报价人/日期：______________", "Quoted by / Date: ______________"), fontsize=9, color="#555")
+        fig.text(0.925, 0.115, L("客户确认：______________", "Customer sign: ______________"), fontsize=9, color="#555", ha="right")
+        fig.text(0.075, 0.07, (est.get("disclaimer") or "") if cjk else "Estimate only; actual quotation is subject to formal review.",
+                 fontsize=8, color="#888")
+        fig.text(0.075, 0.045, "Generated by Owl-cad", fontsize=7.5, color="#aaa")
+
+        tmp = str(cache) + ".tmp"
+        fig.savefig(tmp, format="pdf", facecolor="white")
+        plt.close(fig)
+        os.replace(tmp, str(cache))
+        return cache
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("cadforge.exports").exception("报价单 PDF 生成失败")
+        return None
+
+
+def _fmt_price(v) -> str:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "0"
+    return ("%.0f" % f) if abs(f - round(f)) < 1e-9 else ("%.2f" % f)
+
+
 # ─────────────────────────── 一键打包 ZIP ───────────────────────────
 
 def _readme_text(p, v: Version, meta: dict, material_key: str | None = None, files: list[str] | None = None) -> str:
@@ -262,6 +481,7 @@ def _readme_text(p, v: Version, meta: dict, material_key: str | None = None, fil
         "  drawing.svg        2D 工程图矢量预览",
         "  flat.dxf / flat.svg  钣金展开图（若有）",
         "  bom.csv            BOM 明细表",
+        "  quote.pdf / quote.csv  成本估算报价单（按默认工艺，可在网页按材料/工艺重新导出）",
         "  meta.json          几何元数据",
         "  model.py           建模脚本（build123d，可再次运行修改）",
         "",
@@ -270,7 +490,8 @@ def _readme_text(p, v: Version, meta: dict, material_key: str | None = None, fil
     return "\n".join(lines) + "\n"
 
 
-def build_package_zip(pid: str, version: int, p, v: Version, material_key: str | None = None) -> Path | None:
+def build_package_zip(pid: str, version: int, p, v: Version, material_key: str | None = None,
+                      process_key: str | None = None, infill: int = 25, batch: int = 1000) -> Path | None:
     d = version_dir(pid, version)
     stl = d / "model.stl"
     if not stl.is_file():
@@ -280,6 +501,8 @@ def build_package_zip(pid: str, version: int, p, v: Version, material_key: str |
     svg = ensure_drawing_svg(pid, version, p, v)
     mf = ensure_3mf(pid, version)
     meta = load_json(v.meta, {}) or load_json(p.meta, {}) or {}
+    qpdf = ensure_quote_pdf(pid, version, p, v, material_key, process_key, infill, batch)
+    qcsv = build_quote_csv(meta, p, v, material_key, process_key, infill, batch, _local_stl_info(pid, version))
     out = d / "package.zip"
     tmp = str(out) + ".tmp"
     names = {
@@ -306,6 +529,9 @@ def build_package_zip(pid: str, version: int, p, v: Version, material_key: str |
             if fp.is_file():
                 z.write(str(fp), arc)
         z.writestr("bom.csv", build_bom_csv(meta, p, material_key))
+        z.writestr("quote.csv", qcsv)
+        if qpdf is not None and qpdf.is_file():
+            z.write(str(qpdf), "quote.pdf")
         z.writestr("meta.json", json.dumps({"project": p.name, "category": p.category, "version": version,
                                             "meta": meta}, ensure_ascii=False, indent=2))
         z.writestr("README.txt", _readme_text(p, v, meta, material_key))

@@ -8,7 +8,7 @@
 
 Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue 3 + TypeScript + Three.js** on the frontend, SQLite for storage. Multi-user, versioned, read-only sharing, PWA app shell and self-hosted deployment with systemd / Nginx.
 
-> The internal codename is `cadforge`. To stay compatible with existing data and configuration, environment variables (`CADFORGE_*`), the database filename and some internal identifiers keep the `cadforge` prefix, while the product name is **Owl-cad** (v1.1.0).
+> The internal codename is `cadforge`. To stay compatible with existing data and configuration, environment variables (`CADFORGE_*`), the database filename and some internal identifiers keep the `cadforge` prefix, while the product name is **Owl-cad** (v1.2.0).
 
 ---
 
@@ -19,7 +19,7 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
   - [1. Accounts, multi-user and security](#1-accounts-multi-user-and-security)
   - [2. Projects and versions](#2-projects-and-versions)
   - [3. Five modeling categories](#3-five-modeling-categories)
-  - [4. 30 built-in parametric templates](#4-30-built-in-parametric-templates)
+  - [4. 40 built-in parametric templates](#4-40-built-in-parametric-templates)
   - [5. My templates and code templates](#5-my-templates-and-code-templates)
   - [6. AI chat modeling](#6-ai-chat-modeling)
   - [7. Concept mode](#7-concept-mode)
@@ -38,6 +38,10 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
   - [20. Project backup, export and import](#20-project-backup-export-and-import)
   - [21. Batch generation](#21-batch-generation)
   - [22. Command palette, themes and mobile](#22-command-palette-themes-and-mobile)
+  - [23. Engineering calculators](#23-engineering-calculators)
+  - [24. Importing external models (STEP/STL)](#24-importing-external-models-stepstl)
+  - [25. Webhook notifications](#25-webhook-notifications)
+  - [26. MCP Server integration](#26-mcp-server-integration)
 - [Interface tour](#interface-tour)
 - [Quick start](#quick-start)
 - [Configuration and environment variables](#configuration-and-environment-variables)
@@ -59,7 +63,11 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
 | Capability | Description |
 |---|---|
 | Natural-language modeling | Connect any OpenAI-compatible endpoint (e.g. DeepSeek); describe dimensions, structure and purpose and Owl-cad writes a manufacturable CAD script and runs it. On failure the error is fed back to the AI for an automatic fix. |
-| Template-driven | 30 ready-to-use parametric templates covering plastic enclosures, sheet metal, turned parts, standard fasteners, brackets and general parts — every parameter is adjustable. |
+| Template-driven | 40 ready-to-use parametric templates covering plastic enclosures, sheet metal, turned parts, standard fasteners, brackets and general parts — every parameter is adjustable. |
+| Engineering calculators | 6 built-in design checks: bearing life, bolt torque, shaft torsion, gear check, spring check and beam deflection — with results, calculation steps and a verdict. |
+| Quotation export | Quotation PDF and CSV generated for the selected material / process / infill / batch size, also packed into the complete ZIP. |
+| External model import | Import STEP / STL models as new projects for 3D viewing, analysis, drawings and export. |
+| Automation | Activity events pushed to Webhooks (HMAC-signed); a stdio MCP Server exposes the whole API to AI clients. |
 | Feature tree visualization | A UG/ProE-style floating feature tree lists add, cut, modify, base and assembly parts; click a node to highlight the feature in 3D. |
 | Face / edge picking | Click any planar face, cylindrical face or edge in the 3D viewport to see its type, area, normal, diameter, height or length. |
 | Drawings and flat patterns | Automatic 2D drawings with front/top/right/isometric views (SVG, DXF R2010, PDF); sheet-metal parts unfold into DXF/SVG flat patterns. |
@@ -104,9 +112,9 @@ The category determines the AI system prompt and the modeling libraries availabl
 | `bracket` Brackets / structures | wrench | L / U mounting brackets, wall plates, motor mounts, gussets, adjustable brackets | — |
 | `general` General parts | cube | Phone stands, fixtures, jigs, knobs and handles, organizers, ornaments — anything else | — |
 
-### 4. 30 built-in parametric templates
+### 4. 40 built-in parametric templates
 
-The template library is organized by category. All 30 built-in templates define parameters; click "Use template" to generate the first version with defaults and then tune it in the Parameters panel.
+The template library is organized by category. All 40 built-in templates define parameters; click "Use template" to generate the first version with defaults and then tune it in the Parameters panel.
 
 **Plastic enclosure (3)**
 
@@ -138,7 +146,7 @@ The template library is organized by category. All 30 built-in templates define 
 | `mech_bearing_block` | Pillow block bearing unit | Bore and inner width derived from the bearing designation; foot mounting holes |
 | `mech_heat_sink` | Heat sink | Base plate + evenly spaced vertical fins |
 
-**Mechanical — standard parts (11)**
+**Mechanical — standard parts (21)**
 
 | ID | Name | Description |
 |---|---|---|
@@ -153,6 +161,16 @@ The template library is organized by category. All 30 built-in templates define 
 | `mech_spring` | Helical compression spring | Constant-pitch spring (circle swept along a helix); exports as STEP solid |
 | `mech_bearing` | Deep-groove ball bearing (simplified) | GB/T 276 — bore, OD and width from the designation; inner/outer rings and balls for visualization/assembly |
 | `mech_collar` | Shaft collar | Collar with a radial set-screw pilot hole for axial location |
+| `mech_hinge` | Butt hinge | Two leaves + knuckles + pin (with mounting holes) for enclosure doors/lids |
+| `mech_leveling_foot` | Leveling foot | Round base + threaded stud + hex lock nut; nut size looked up from the thread size |
+| `mech_handle_u` | U-handle | Bent round-bar U-handle (right-angle simplified) with base washers |
+| `mech_timing_pulley` | Timing belt pulley (simplified) | Straight-tooth timing pulley from OD / width / tooth count, with bore and hub |
+| `mech_circlip` | External circlip (simplified) | GB/T 894 shaft retaining ring (open ring); inner/outer diameter, thickness and gap |
+| `mech_tnut` | T-nut | Hammer nut for aluminium extrusions / 3D printing (rectangular flange + square boss + pilot hole) |
+| `mech_standoff` | Hex standoff | Hex spacer / brass standoff; across-flats and pilot bore looked up from the thread size |
+| `mech_rack` | Gear rack | Straight-tooth rack (rectangular teeth); pitch and total length derived from module and tooth count |
+| `mech_knob` | Knurled thumb knob | Straight-knurled knob (multi-sided prism approximation) with optional center bore |
+| `mech_taper_pin` | Taper pin | GB/T 117 taper pin, 1:50 taper, generated from small-end diameter and length |
 
 **Brackets / structures (2)**
 
@@ -174,6 +192,7 @@ The template library is organized by category. All 30 built-in templates define 
 
 - **Save as my template**: any project's current version can be saved as a personal template (`POST /api/projects/{pid}/save-template`) and regenerated later from the "My templates" section with custom parameters.
 - **New code template**: write a parametric script directly in the template library and save it as a template (`POST /api/user-templates`) to turn frequently used structures into reusable templates.
+- **Template packs (`.owlpack`)**: "Export template pack" bundles all your templates into one `.owlpack` JSON file (`format: owlpack`); "Import template pack" loads such a file in bulk (up to 120 templates / 20 MB). Same-name templates are skipped first and can be overwritten after confirmation (`overwrite: true`) (`GET /api/user-templates/export?download=1`, `POST /api/user-templates/import`). Every template script is validated in the sandbox before it is stored.
 - User templates can be deleted; built-in templates are read-only.
 
 ### 6. AI chat modeling
@@ -263,7 +282,8 @@ For **plastic enclosure** and **sheet metal** categories, a chat request first r
 | `flat.dxf` / `flat.svg` | Sheet-metal flat pattern (sheet-metal parts only) |
 | `drawing.svg` / `drawing.dxf` / `drawing.pdf` / `drawing.json` | 2D drawing |
 | `bom.csv` | BOM (version, name, volume, surface area, bounding box, mass estimate, …) |
-| `package.zip` | Complete package of all outputs above for archiving and hand-off |
+| `quote.csv` / `quote.pdf` | Quotation with cost breakdown for the chosen material, process, infill and batch size (see [section 16](#16-analysis-panel-dfm-cost-smart-reports)) |
+| `package.zip` | Complete package of all outputs above (including quotation CSV / PDF) for archiving and hand-off |
 
 The "More" menu also contains "Save as my template" and "Export project backup".
 
@@ -289,7 +309,8 @@ The "Analysis" tab on the right provides engineering estimates and manufacturabi
   - "Review report" (`POST /api/projects/{pid}/review`) and "Process sheet" (`POST /api/projects/{pid}/process-doc`) produce Markdown;
   - with AI configured, the LLM writes them (modal badge "AI generated"); otherwise a built-in rule template is used (badge "Local rules");
   - one-click copy or download as `.md`.
-- At the bottom of the panel you can also export the current version's PDF drawing, 3MF, BOM CSV and complete ZIP package.
+- At the bottom of the panel you can also export the current version's PDF drawing, 3MF, BOM CSV, quotation PDF / CSV and complete ZIP package.
+- **Quotation (PDF / CSV)**: generated for the currently selected material / process / infill / batch size (`GET /api/projects/{pid}/versions/{v}/quote.pdf|quote.csv?material=&process=&infill=&batch=`). It lists project and version, material and process, mass, material cost, processing cost, unit cost, batch total and validity notes; the PDF is a formal one-page layout and the CSV imports easily into spreadsheets.
 
 ![Analysis panel](docs/images/analysis.png)
 
@@ -369,15 +390,101 @@ The "Analysis" tab on the right provides engineering estimates and manufacturabi
 |---|---|---|---|
 | ![Mobile dashboard](docs/images/mobile-dashboard.png) | ![Mobile workspace](docs/images/mobile-workspace.png) | ![Mobile face pick](docs/images/mobile-pick-plane.png) | ![Mobile cylinder pick](docs/images/mobile-pick-cyl.png) |
 
+### 23. Engineering calculators
+
+The top-bar "Calc" entry opens the design-check page (`/calc`) — pure backend formulas driving a reactive form, no AI required, works offline. The left sidebar lists 6 calculators by group with search; the right side recalculates on blur/Enter and shows a verdict (pass / attention / fail), key results, calculation steps and notes, plus a "Reset defaults" button.
+
+| key | Name | Group | Main inputs | Main outputs |
+|---|---|---|---|---|
+| `bearing_life` | Rolling bearing life | Transmission | Basic dynamic load rating C, equivalent load P, speed n, bearing type (ball / roller), required life | Life exponent ε, L10 (million rev), L10h (hours) and verdict |
+| `bolt_torque` | Bolt preload / tightening torque | Fasteners | Size M3–M30, property class 4.8–12.9, preload utilization φ, torque factor K | Preload, tightening torque, tensile stress and utilization |
+| `shaft_torsion` | Shaft torsion strength / stiffness | Transmission | Power, speed, outer/inner diameter (solid / hollow), length, material, allowable twist | Torque, shear stress, twist per unit length, total twist, safety factor |
+| `gear_check` | Spur gear simplified check | Transmission | Module, tooth counts, face width, torque, application factor, material, required safety factors | Tooth-root bending and contact stress / safety factors |
+| `spring_check` | Helical compression spring | Elastic elements | Wire diameter, mean diameter, active coils, load, material | Spring index, rate, deflection, max shear stress (Wahl factor), solid height |
+| `beam_deflection` | Beam bending / deflection | Structures | Support and load type (simply supported / cantilever × point / uniform), span, section, elastic modulus, allowable stress and deflection | Max moment, bending stress, max deflection and verdict |
+
+- API: `GET /api/calc` lists calculators and input specs; `POST /api/calc/{key}` with `{"inputs": {"C": 30500, ...}}` returns `summary`, `verdict` (`ok` / `warn` / `bad`), `steps`, `notes` and `disclaimer`. Inputs are sanitized and clamped server-side.
+- A disclaimer at the bottom states that results are simplified engineering estimates for concept selection; formal design must follow standards, FEA and supplier data.
+
+### 24. Importing external models (STEP/STL)
+
+The dashboard "Import model" button imports an external CAD file as a new project (`POST /api/projects/import-model`):
+
+| Format | Extensions | Notes |
+|---|---|---|
+| STEP | `.step` / `.stp` | Read in the sandbox with build123d `import_step`; STL, drawings and volume / bounding box / surface area metrics are generated automatically. View, analyze, export, or ask the AI to rebuild a parametric model from it |
+| STL | `.stl` | Stored directly as the model file; triangle count, volume, bounding box, surface area and min corner are parsed. View, analyze, draw and export; no parametric features |
+
+- Limits: single file ≤ 40 MB (also checked client-side), STL bounding box max edge ≤ `MAX_DIM_MM` (default 2000 mm), length limits on file name and fields.
+- You can set the project name, category and a note; after import the workspace opens with version source `import` and an `import` entry in the activity log.
+- **Reverse proxy note**: the body is a Base64-encoded file, so Nginx needs `client_max_body_size` of at least `60m` (the example config uses `64m`).
+
+### 25. Webhook notifications
+
+The dashboard "Webhook" button opens the management modal. Whenever an activity log entry is created (project created, version generated, share created, template pack exported, …) Owl-cad POSTs the event asynchronously to your URL — ready for chat bots, n8n, Zapier or your own service.
+
+- Fields: URL (`http://` or `https://`), event filter (`*` for all, or comma-separated kinds such as `create,run,share`), optional signing secret, enabled flag.
+- Delivery: `POST`, `Content-Type: application/json`, headers `X-OwlCAD-Event: activity` and (when a secret is set) `X-OwlCAD-Signature: sha256=<HMAC-SHA256 hex>` computed over the raw body. Body:
+
+```json
+{"event": "activity", "kind": "create", "text": "Created project: …", "project_id": "…", "timestamp": "2026-01-01T00:00:00+00:00"}
+```
+
+- Delivery times out after 5 seconds and failures are only logged; events with `kind == "webhook"` (adding/removing a webhook itself) are never delivered, avoiding loops.
+- API: `GET /api/webhooks`, `POST /api/webhooks`, `DELETE /api/webhooks/{wid}`, `POST /api/webhooks/{wid}/test` (sends a test message immediately and returns the HTTP status).
+
+Signature verification example (Python):
+
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(expected, request.headers.get("X-OwlCAD-Signature", ""))
+```
+
+### 26. MCP Server integration
+
+`mcp_server.py` in the repository root is a **Model Context Protocol (MCP)** server written with the Python standard library only. It speaks stdio and exposes Owl-cad modeling, calculators, analysis, quotation and export to MCP-compatible AI clients (Claude Desktop, Claude Code or any other MCP client).
+
+- Auth: create an **API token** in the Owl-cad dashboard and pass it via `OWLCAD_TOKEN`; alternatively use `OWLCAD_USERNAME` / `OWLCAD_PASSWORD` (default `admin` / `admin123`), re-logging in automatically when the token expires (credentials mode only). The HTTP client bypasses system proxies; set `OWLCAD_INSECURE=1` for self-signed certificates.
+- 14 tools: `list_templates`, `build_template`, `create_project_from_template`, `list_projects`, `get_project`, `get_project_params`, `update_project_params`, `run_project_code`, `get_analysis`, `get_quote`, `export_file`, `list_calculators`, `run_calculator`, `import_model`. `export_file` supports `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `bom` / `quote_csv` / `quote_pdf` / `package`.
+- Both newline-delimited JSON and `Content-Length` framing are supported; protocol version `2024-11-05`.
+
+Client configuration example (Claude Desktop `claude_desktop_config.json`, or any client with `mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "owl-cad": {
+      "command": "python",
+      "args": ["/path/to/owl-cad/mcp_server.py"],
+      "env": {
+        "OWLCAD_BASE": "http://127.0.0.1:3402",
+        "OWLCAD_TOKEN": "<API token created in Owl-cad>"
+      }
+    }
+  }
+}
+```
+
+Or with the Claude Code CLI:
+
+```bash
+claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token> \
+  -- python /path/to/owl-cad/mcp_server.py
+```
+
+Self-test: `python mcp_server.py --selftest` (lists tools and calls `list_projects`). The MCP server stores no secrets; the token is read from the environment only.
+
 ---
 
 ## Interface tour
 
 | Area | Contents |
 |---|---|
-| Top bar | Brand and version, Projects / Templates navigation, command palette (Ctrl K), theme switcher, user menu (change password / sign out) |
-| Dashboard | My projects, search, import backup, activity log, API tokens, create from template, new project |
-| Template library | Category filter + "My templates" + new code template; template cards show parameter count and description |
+| Top bar | Brand and version, Projects / Templates / Calc navigation, command palette (Ctrl K), theme switcher, user menu (change password / sign out) |
+| Dashboard | My projects, search, import backup, import model (STEP/STL), Webhooks, activity log, API tokens, create from template, new project |
+| Template library | Category filter + "My templates" + export/import template pack (`.owlpack`) + new code template; template cards show parameter count and description |
+| Calc page | 6 engineering calculators: group filter, dynamic form, verdict / results / steps / notes, reset defaults |
 | Workspace · top | Project name, 2D drawing, DXF, flat pattern, STL, STEP, Script, Share, Compare, More, version switcher |
 | Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom |
 | Workspace · left | Floating feature tree (expand / collapse / collapse all / clear highlight / re-parse); legend: add / cut / modify / base·part |
@@ -496,8 +603,10 @@ cadforge/
 │       ├── categories.py          # 5 modeling categories
 │       ├── prompts.py llm.py      # prompts and LLM calls (OpenAI-compatible)
 │       ├── generation.py          # chat modeling / concept mode / confirm / auto-fix
-│       ├── templates.py           # 30 built-in parametric templates
+│       ├── templates.py           # 40 built-in parametric templates
 │       ├── utemplates.py          # my templates / code templates
+│       ├── calc.py                # 6 engineering design calculators (bearing/bolt/shaft/gear/spring/beam)
+│       ├── webhooks.py            # async webhook delivery with HMAC signing
 │       ├── params.py              # top-level numeric constants → parameters
 │       ├── worker.py              # sandboxed subprocess: run script and export
 │       ├── runner.py              # main-process worker runner and validation
@@ -508,22 +617,23 @@ cadforge/
 │       ├── materials.py           # 19 materials, 6 processes, cost & DFM estimates
 │       ├── drawing.py             # 2D drawing SVG rendering
 │       ├── drawing_dxf.py         # 2D drawing DXF (ezdxf, R2010)
-│       ├── exports.py threemf.py  # 3MF, PDF, BOM, ZIP exports
+│       ├── exports.py threemf.py  # 3MF, PDF, BOM, quotation (CSV/PDF), ZIP exports
 │       ├── tracer.py              # feature tree tracing and highlight rendering
 │       ├── vendor/segno/          # bundled QR code library (BSD-3-Clause)
-│       └── routers/               # auth projects generate files templates extra
+│       └── routers/               # auth projects generate files templates extra calc
 ├── frontend/                      # Vue 3 + TypeScript frontend
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest, sw.js, icons/
 │   ├── scripts/gen_icons.py       # generates PWA / Apple Touch icons
 │   ├── src/
 │   │   ├── api.ts router.ts stores/auth.ts toast.ts themes.ts md.ts styles.css
-│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share
+│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share / Calc
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
 │   └── dist/                      # npm run build output (not committed)
-├── tests/                         # automated tests: smoke / remote_check / v11_check / ui_check / v11_ui_check / mobile_check
+├── mcp_server.py                  # MCP stdio server (14 tools, standard library only)
+├── tests/                         # automated tests: smoke / remote_check / v11_check / v12_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # example model scripts
 │   ├── remote/                    # handheld remote control: back shell / front / keypad / battery door + assembly
 │   ├── camera/                    # bullet camera: body / front cover / sunshield / wall bracket + assembly
@@ -554,11 +664,15 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | | `POST /api/projects/{pid}/run` `POST /api/projects/{pid}/restore` | Run script to create a new version; restore a version |
 | | `POST /api/projects/batch` | Batch generation |
 | | `GET /api/projects/{pid}/export` `POST /api/projects/import` | Project backup export / import |
+| | `POST /api/projects/import-model` | Import a STEP / STL model as a new project (Base64, ≤ 40 MB) |
 | Generation | `POST /api/projects/{pid}/chat` | AI chat modeling (or concept mode) |
 | | `POST /api/projects/{pid}/concepts/{cid}/confirm` | Confirm a concept to build the final model |
 | Templates | `GET /api/templates` `GET /api/templates/{tid}` `POST /api/templates/{tid}/build` | Built-in template list, detail, build with parameters |
 | My templates | `GET/POST /api/user-templates` `DELETE /api/user-templates/{tid}` | User template CRUD |
+| | `GET /api/user-templates/export?download=1` `POST /api/user-templates/import` | Export / import `.owlpack` template packs (`overwrite` optional) |
 | | `POST /api/projects/{pid}/save-template` | Save the current project version as a user template |
+| Calculators | `GET /api/calc` `POST /api/calc/{key}` | Calculator list; run a design calculation |
+| | `GET /api/projects/{pid}/versions/{v}/quote.csv` `…/quote.pdf` | Quotation CSV / PDF (`material` `process` `infill` `batch` query params) |
 | Parameters / features | `GET/POST /api/projects/{pid}/params` | Parse parameters; rebuild from submitted parameters |
 | | `GET /api/projects/{pid}/versions/{v}/tree` | Feature tree |
 | | `GET /api/projects/{pid}/versions/{v}/tree/hl/{sid}.stl` | Highlight STL for a feature |
@@ -567,12 +681,13 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | | `GET /api/projects/{pid}/analysis` | DFM, cost, mass, time, score |
 | | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | Review report / process sheet (Markdown) |
 | Compare | `GET /api/projects/{pid}/compare` | Version metrics, features and script diff |
-| Files | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `package.zip` |
+| Files | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
 | | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | Concept preview model |
 | Shares | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | Create, list, revoke shares |
 | | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | Public info, QR code, file download |
 | Integration | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API token management |
 | | `GET /api/activity?limit=&kind=&project_id=` | Activity log |
+| | `GET/POST /api/webhooks` `DELETE /api/webhooks/{wid}` `POST /api/webhooks/{wid}/test` | Webhook management, deletion and test delivery |
 
 ---
 
@@ -676,6 +791,8 @@ Then `sudo systemctl enable --now owlcad && sudo nginx -s reload`. Backups only 
 python tests/smoke.py                      # API smoke tests (fake LLM + temp data dir)
 python tests/remote_check.py               # post-deploy self-check (no LLM calls)
 python tests/v11_check.py                  # v1.1 API regression (shares, tokens, backup, analysis, …)
+python tests/v12_check.py                  # v1.2 API regression (calculators, quotation, template packs, model import, webhooks, 40 templates)
+python tests/mcp_check.py                  # MCP Server end-to-end test (temp server + stdio driving all 14 tools)
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright end-to-end UI check (desktop 1600×1000)
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # same, plus a real AI chat call
 python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 UI checks
@@ -720,6 +837,12 @@ Compilation/geometry errors are automatically fed back to the AI for one fix. If
 **Q: Does a share link leak my script source?**
 No. `GET /api/public/share/{token}` returns only title, version, KPIs and downloadable files, never script content. Revoking or expiry takes effect immediately.
 
+**Q: Can an imported STEP / STL model be edited parametrically?**
+STL is a triangle mesh with no parametric data — it can be viewed, analyzed, drawn and exported only. An imported STEP is converted to a solid with metrics and can be viewed, analyzed and exported, or the AI can rebuild a parametric script from its dimensions in chat. For true parametric editing, start from a template or let the AI model it.
+
+**Q: Are calculator results good enough for formal design?**
+The calculators use simplified engineering formulas for quick estimates and concept comparison. Formal design must follow national standards, FEA and supplier data.
+
 **Q: How do I upgrade?**
 Replace the code, re-run `pip install -r requirements.txt` and `npm run build`; keep `data/` and `config.json` untouched.
 
@@ -733,6 +856,7 @@ Replace the code, re-run `pip install -r requirements.txt` and `npm run build`; 
 - Serve over HTTPS via a reverse proxy and bind the app to `127.0.0.1`.
 - If you enable open registration, evaluate the sandbox boundary (see [Modeling script model and sandbox](#modeling-script-model-and-sandbox)); solo or small-team deployments should disable public registration or sit behind an intranet/VPN.
 - Back up `data/` and `config.json` regularly; use "Export backup" for per-project archives.
+- Webhooks only make outbound requests to URLs you configure — use trusted endpoints only; with a signing secret set, receivers should verify `X-OwlCAD-Signature`. The MCP Server reads its API token from environment variables only; never write it into config files or commit it.
 
 ---
 

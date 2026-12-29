@@ -111,6 +111,29 @@ class ImportIn(BaseModel):
     data: dict[str, Any] | None = None
 
 
+class OwlpackImportIn(BaseModel):
+    format: str = Field(default="", max_length=32)
+    format_version: int = Field(default=1, ge=1, le=99)
+    templates: list[dict[str, Any]] = Field(default_factory=list)
+    data_b64: str = Field(default="", max_length=40_000_000)
+    overwrite: bool = False
+
+
+class ModelImportIn(BaseModel):
+    filename: str = Field(default="", max_length=200)
+    data_b64: str = Field(default="", max_length=60_000_000)
+    name: str = Field(default="", max_length=120)
+    category: str = Field(default="", max_length=40)
+    description: str = Field(default="", max_length=4000)
+
+
+class WebhookCreateIn(BaseModel):
+    url: str = Field(min_length=8, max_length=500)
+    events: str = Field(default="*", max_length=300)
+    secret: str = Field(default="", max_length=120)
+    enabled: bool = True
+
+
 class AnalysisReviewIn(BaseModel):
     version: int | None = Field(default=None, ge=1)
     material: str | None = Field(default=None, max_length=32)

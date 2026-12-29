@@ -145,6 +145,19 @@ const extraRows = computed(() => {
 
 const verInfo = computed(() => props.versions.find((v) => v.version === props.version) || null)
 
+// 报价单沿用当前选择的材料 / 工艺 / 填充 / 批量
+const quoteQs = computed(() => {
+  const qs = new URLSearchParams()
+  if (material.value) qs.set('material', material.value)
+  if (process.value) qs.set('process', process.value)
+  qs.set('infill', String(infill.value))
+  qs.set('batch', String(batch.value))
+  return qs.toString()
+})
+function quoteUrl(base: string | null | undefined): string {
+  return base ? `${base}?${quoteQs.value}` : ''
+}
+
 function baseName(ext: string): string {
   const n = (props.projectName || 'model').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40)
   return `${n}-v${props.version}${ext}`
@@ -379,10 +392,17 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.bom_url || dlBusy === 'bom'" @click="dl('bom', verInfo?.bom_url, baseName('-bom.csv'))">
             <Icon name="table" :size="14" /> BOM 清单 CSV
           </button>
+          <button class="btn btn-sm btn-dl" :disabled="!verInfo?.quote_pdf_url || dlBusy === 'qpdf'" @click="dl('qpdf', quoteUrl(verInfo?.quote_pdf_url), baseName('-quote.pdf'))">
+            <Icon name="doc" :size="14" /> 报价单 PDF
+          </button>
+          <button class="btn btn-sm btn-dl" :disabled="!verInfo?.quote_csv_url || dlBusy === 'qcsv'" @click="dl('qcsv', quoteUrl(verInfo?.quote_csv_url), baseName('-quote.csv'))">
+            <Icon name="table" :size="14" /> 报价单 CSV
+          </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.package_url || dlBusy === 'zip'" @click="dl('zip', verInfo?.package_url, baseName('.zip'))">
             <Icon name="package" :size="14" /> 打包下载 ZIP
           </button>
         </div>
+        <p class="ap-hint">报价单与打包 ZIP 按当前所选材料 / 工艺 / 填充率 / 批量生成。</p>
       </div>
     </template>
 

@@ -6,25 +6,29 @@ from __future__ import annotations
 import base64
 import difflib
 import json
+import math
+import os
 import re
 import secrets
 import shutil
+import struct
+import tempfile
 from datetime import timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from .. import config, exports, llm, materials, params as params_mod, templates as tpl_mod, utemplates
+from .. import config, exports, llm, materials, params as params_mod, templates as tpl_mod, utemplates, webhooks
 from ..categories import CATEGORIES, DEFAULT_CATEGORY, get_category
 from ..database import get_db
-from ..generation import clean_outputs, run_to_dir, short_error
-from ..models import Activity, ApiToken, Message, Project, Share, User, UserTemplate, Version, now_utc
+from ..generation import clean_outputs, output_paths, run_to_dir, short_error
+from ..models import Activity, ApiToken, Message, Project, Share, User, UserTemplate, Version, Webhook, new_id, now_utc
 from ..runner import run_code
 from ..schemas import (
-    AnalysisReviewIn, BatchCreateIn, ImportIn, ParamsApplyIn, ShareCreateIn, TokenCreateIn,
-    UserTemplateCreateIn, UserTemplateSaveIn,
+    AnalysisReviewIn, BatchCreateIn, ImportIn, ModelImportIn, OwlpackImportIn, ParamsApplyIn, ShareCreateIn,
+    TokenCreateIn, UserTemplateCreateIn, UserTemplateSaveIn, WebhookCreateIn,
 )
 from ..security import get_current_user, hash_api_token, new_api_token
 from ..service import (
@@ -393,6 +397,114 @@ def delete_user_template(tid: str, user: User = Depends(get_current_user), db: S
     db.commit()
     log_activity(db, user, "template", "删除我的模板「%s」" % name)
     return {"ok": True}
+
+
+# ─────────────────────────────── 模板包 .owlpack ───────────────────────────────
+
+OWLPACK_FORMAT = "owlpack"
+OWLPACK_MAX_TEMPLATES = 120
+
+
+@router.get("/user-templates/export")
+def export_user_templates(download: int = 0, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """把当前用户的全部自定义模板打包导出为 .owlpack（JSON）文件。"""
+    rows = db.query(UserTemplate).filter(UserTemplate.user_id == user.id).order_by(UserTemplate.created_at.asc()).all()
+    items = []
+    for u in rows:
+        items.append({
+            "name": u.name or "",
+            "category": u.category or "general",
+            "description": u.description or "",
+            "code": u.code or "",
+            "params_schema": load_json(u.params_schema, []),
+        })
+    data = {
+        "format": OWLPACK_FORMAT, "format_version": 1, "generator": "Owl-cad",
+        "exported_at": iso(now_utc()), "templates": items,
+    }
+    log_activity(db, user, "template", "导出模板包：%d 个模板" % len(items))
+    if download:
+        headers = {"Content-Disposition": _attachment("owl-cad-templates.owlpack", _ascii_name("owl-cad-templates", ".owlpack"))}
+        return Response(content=json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json; charset=utf-8", headers=headers)
+    return data
+
+
+@router.post("/user-templates/import")
+def import_user_templates(data: OwlpackImportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """导入 .owlpack 模板包：校验脚本可参数化后保存到当前用户的「我的模板」。"""
+    items = data.templates if isinstance(data.templates, list) else []
+    fmt = data.format
+    if not items and (data.data_b64 or "").strip():
+        raw_b64 = data.data_b64.strip()
+        if raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[-1]
+        try:
+            raw = base64.b64decode(raw_b64, validate=False)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="模板包不是合法的 Base64 数据")
+        if len(raw) > 20 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="模板包过大（上限 20 MB）")
+        try:
+            obj = json.loads(raw.decode("utf-8-sig"))
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="模板包不是合法的 JSON")
+        if not isinstance(obj, dict):
+            raise HTTPException(status_code=400, detail="模板包格式不正确")
+        fmt = str(obj.get("format") or "")
+        items = obj.get("templates") if isinstance(obj.get("templates"), list) else []
+    if fmt != OWLPACK_FORMAT:
+        raise HTTPException(status_code=400, detail="不是 Owl-cad 模板包文件（format 应为 owlpack）")
+    if not items:
+        raise HTTPException(status_code=400, detail="模板包中没有模板")
+    if len(items) > OWLPACK_MAX_TEMPLATES:
+        raise HTTPException(status_code=400, detail="模板包中模板过多（上限 %d 个）" % OWLPACK_MAX_TEMPLATES)
+
+    existing = db.query(UserTemplate).filter(UserTemplate.user_id == user.id).all()
+    seen = {(u.name.strip(), (u.code or "").strip()) for u in existing}
+    names = {u.name.strip() for u in existing}
+    imported = 0
+    skipped: list[dict] = []
+    for i, it in enumerate(items, start=1):
+        if not isinstance(it, dict):
+            skipped.append({"index": i, "reason": "条目格式不正确"})
+            continue
+        name = str(it.get("name") or "").strip()[:120] or ("导入模板 %d" % i)
+        code = str(it.get("code") or "").strip()
+        if not code:
+            skipped.append({"name": name, "reason": "缺少脚本代码"})
+            continue
+        if len(code) > 60000:
+            skipped.append({"name": name, "reason": "脚本过长"})
+            continue
+        if (name, code) in seen:
+            skipped.append({"name": name, "reason": "已存在相同模板"})
+            continue
+        if not data.overwrite and name in names:
+            skipped.append({"name": name, "reason": "已存在同名模板"})
+            continue
+        if not utemplates.schema_for_code(code):
+            skipped.append({"name": name, "reason": "脚本中没有可识别的顶层数字常量，无法参数化"})
+            continue
+        category = str(it.get("category") or "general")
+        if category not in CATEGORIES:
+            category = "general"
+        desc = str(it.get("description") or "")[:600]
+        try:
+            _save_user_template(db, user, name, category, desc, code, "导入自模板包")
+        except HTTPException as e:
+            skipped.append({"name": name, "reason": str(e.detail)})
+            continue
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            skipped.append({"name": name, "reason": short_error(str(e))})
+            continue
+        seen.add((name, code))
+        names.add(name)
+        imported += 1
+    log_activity(db, user, "template", "导入模板包：成功 %d 个%s" % (imported, ("，跳过 %d 个" % len(skipped)) if skipped else ""))
+    rows = db.query(UserTemplate).filter(UserTemplate.user_id == user.id).order_by(UserTemplate.created_at.desc()).all()
+    return {"ok": True, "imported": imported, "skipped": skipped,
+            "templates": [utemplates.user_template_payload(u) for u in rows]}
 
 
 # ─────────────────────────────── 版本对比 ───────────────────────────────
@@ -947,6 +1059,245 @@ def import_project(data: ImportIn, user: User = Depends(get_current_user), db: S
     log_activity(db, user, "import", "导入项目备份：%s（%d 个版本）" % (p.name, imported), p.id)
     db.refresh(p)
     return {"ok": True, "project": project_detail(db, p), "imported_versions": imported, "errors": errors}
+
+
+# ─────────────────────────────── 导入外部模型 STEP / STL ───────────────────────────────
+
+_IMPORT_STEP_EXT = (".step", ".stp")
+_IMPORT_STL_EXT = (".stl",)
+_IMPORT_MAX_BYTES = 40 * 1024 * 1024
+
+
+def _stl_metrics(path: str):
+    """读取 STL 三角形，返回 (体积, 包围盒尺寸, 表面积, 三角形数, 最小角点)；无法解析返回 None。"""
+    try:
+        with open(path, "rb") as f:
+            blob = f.read()
+        tris: list[tuple] = []
+        n = len(blob)
+        if n >= 84:
+            cnt = struct.unpack_from("<I", blob, 80)[0]
+            if 0 < cnt and 84 + cnt * 50 == n:
+                off = 84
+                for _ in range(cnt):
+                    tris.append(struct.unpack_from("<9f", blob, off + 12))
+                    off += 50
+        if not tris:
+            txt = blob.decode("utf-8", "ignore")
+            nums = re.findall(r"vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)", txt)
+            for i in range(0, len(nums) - 2, 3):
+                tris.append(tuple(float(x) for p in nums[i:i + 3] for x in p))
+        if not tris:
+            return None
+        vol6 = 0.0
+        area = 0.0
+        lo = [1e18, 1e18, 1e18]
+        hi = [-1e18, -1e18, -1e18]
+        for v in tris:
+            ax, ay, az, bx, by, bz, cx, cy, cz = v[:9]
+            vol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+            ux, uy, uz = bx - ax, by - ay, bz - az
+            vx, vy, vz = cx - ax, cy - ay, cz - az
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            area += 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz)
+            for px, py, pz in ((ax, ay, az), (bx, by, bz), (cx, cy, cz)):
+                if px < lo[0]:
+                    lo[0] = px
+                if py < lo[1]:
+                    lo[1] = py
+                if pz < lo[2]:
+                    lo[2] = pz
+                if px > hi[0]:
+                    hi[0] = px
+                if py > hi[1]:
+                    hi[1] = py
+                if pz > hi[2]:
+                    hi[2] = pz
+        vol = abs(vol6) / 6.0
+        bbox = [hi[k] - lo[k] for k in range(3)]
+        if vol <= 1e-6 or min(bbox) <= 1e-6:
+            return None
+        return vol, bbox, area, len(tris), lo
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.post("/projects/import-model")
+def import_model(data: ModelImportIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """导入外部 STEP / STL 模型为新项目版本。"""
+    filename = os.path.basename((data.filename or "").replace("\\", "/")).strip()[:200] or "model"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in _IMPORT_STEP_EXT + _IMPORT_STL_EXT:
+        raise HTTPException(status_code=400, detail="仅支持导入 STEP（.step/.stp）或 STL（.stl）模型文件")
+    raw_b64 = (data.data_b64 or "").strip()
+    if raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[-1]
+    if not raw_b64:
+        raise HTTPException(status_code=400, detail="请提供模型文件")
+    try:
+        raw = base64.b64decode(raw_b64, validate=False)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="模型文件不是合法的 Base64 数据")
+    if not raw:
+        raise HTTPException(status_code=400, detail="模型文件为空")
+    if len(raw) > _IMPORT_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="模型文件过大（上限 40 MB）")
+    if ext in _IMPORT_STEP_EXT and b"ISO-10303-21" not in raw[:400] and b"ISO-10303" not in raw[:4000]:
+        raise HTTPException(status_code=400, detail="STEP 文件内容无效（缺少 ISO-10303-21 文件头）")
+
+    category = data.category if data.category in CATEGORIES else "general"
+    base_name = os.path.splitext(filename)[0].strip()[:80]
+    name = (data.name or "").strip()[:120] or base_name or "导入模型"
+    description = (data.description or "").strip()[:4000]
+    pid = new_id()
+    out = version_dir(pid, 1)
+    out.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        if ext in _IMPORT_STEP_EXT:
+            staging = config.FILES_DIR / "_staging"
+            staging.mkdir(parents=True, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix="import_", suffix=".step", dir=str(staging))
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            safe_label = filename.replace("\n", " ").replace("\r", " ")
+            code = (
+                "# 导入的 STEP 模型：%s\n"
+                "from build123d import *\n"
+                "_imp = import_step(\"input.step\")\n"
+                "_solids = list(_imp.solids()) if hasattr(_imp, \"solids\") else []\n"
+                "if len(_solids) == 1:\n"
+                "    result = _solids[0]\n"
+                "elif len(_solids) > 1:\n"
+                "    result = Compound(children=_solids)\n"
+                "else:\n"
+                "    result = _imp\n"
+            ) % safe_label
+            meta, err = run_code(code, input_files={"input.step": tmp_path}, **output_paths(out))
+            if err or not meta:
+                raise HTTPException(status_code=400, detail="STEP 导入失败：%s" % short_error(err or "未能读取几何"))
+            dst_step = out / "model.step"
+            if not dst_step.is_file():
+                shutil.copyfile(tmp_path, str(dst_step))
+            meta["imported"] = True
+            meta["import_format"] = "step"
+            meta["source_filename"] = filename
+            meta["has_step"] = True
+            note = "导入 STEP：%s" % filename
+            n_solids = meta.get("solids")
+            msg = "已导入 STEP 模型「%s」（%s 个实体，包围盒 %s mm）。可直接查看、分析、导出；如需参数化修改可继续对话让 AI 重建模型。" % (
+                filename, n_solids if n_solids is not None else "?",
+                "×".join("%.1f" % float(x) for x in (meta.get("bbox") or [])))
+        else:
+            tmp_path = str(out / "model.stl")
+            with open(tmp_path, "wb") as f:
+                f.write(raw)
+            m = _stl_metrics(tmp_path)
+            if m is None:
+                raise HTTPException(status_code=400, detail="STL 文件无法解析或不是有效的三角网格实体")
+            vol, bbox, area, ntri, bmin = m
+            if max(bbox) > config.MAX_DIM_MM:
+                raise HTTPException(status_code=400, detail="模型尺寸 %.0fmm 超出上限（最大 %.0fmm）" % (max(bbox), config.MAX_DIM_MM))
+            safe_label = filename.replace("\n", " ").replace("\r", " ")
+            meta = {
+                "volume": round(vol, 2), "bbox": [round(x, 2) for x in bbox], "area": round(area, 2),
+                "bmin": [round(x, 2) for x in bmin], "has_stl": True, "has_step": False,
+                "imported": True, "import_format": "stl", "source_filename": filename, "triangles": ntri,
+            }
+            code = ("# 导入的 STL 模型：%s\n"
+                    "# STL 为三角网格格式，不含参数化脚本；可 3D 查看、剖切、做成本/DFM 分析并导出，"
+                    "如需参数化请在对话中让 AI 重新建模。\n") % safe_label
+            note = "导入 STL：%s" % filename
+            msg = "已导入 STL 模型「%s」（%d 个三角形，体积 %.1f cm³，包围盒 %s mm）。STL 为网格格式，不含参数化特征。" % (
+                filename, ntri, vol / 1000.0, "×".join("%.1f" % float(x) for x in meta["bbox"]))
+        meta_json = json.dumps(meta, ensure_ascii=False)
+        p = Project(
+            id=pid, user_id=user.id, name=name, category=category,
+            description=description or "导入的模型：%s" % filename,
+            code=code, meta=meta_json, current_version=1,
+        )
+        db.add(p)
+        db.flush()
+        db.add(Version(project_id=pid, version=1, code=code, meta=meta_json, note=note[:300], source="import"))
+        db.add(Message(project_id=pid, role="assistant", content=msg, kind="model", ref_id=1))
+        db.commit()
+        db.refresh(p)
+        log_activity(db, user, "import", "导入模型：%s（%s）" % (p.name, filename), p.id)
+        return {"ok": True, "project": project_detail(db, p)}
+    except HTTPException:
+        db.rollback()
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        shutil.rmtree(out, ignore_errors=True)
+        raise HTTPException(status_code=500, detail="导入失败：%s" % short_error(str(e)))
+    finally:
+        if tmp_path and ext in _IMPORT_STEP_EXT:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+# ─────────────────────────────── Webhook ───────────────────────────────
+
+def _webhook_payload(h: Webhook) -> dict:
+    return {
+        "id": h.id, "url": h.url, "events": h.events or "*", "secret_set": bool(h.secret),
+        "enabled": bool(h.enabled), "created_at": iso(h.created_at),
+    }
+
+
+def _get_webhook(db: Session, user: User, wid: int) -> Webhook:
+    h = db.query(Webhook).filter(Webhook.id == int(wid), Webhook.user_id == user.id).first()
+    if h is None:
+        raise HTTPException(status_code=404, detail="Webhook 不存在")
+    return h
+
+
+@router.get("/webhooks")
+def list_webhooks(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Webhook).filter(Webhook.user_id == user.id).order_by(Webhook.id.desc()).all()
+    return {"webhooks": [_webhook_payload(h) for h in rows]}
+
+
+@router.post("/webhooks")
+def create_webhook(data: WebhookCreateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    url = (data.url or "").strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Webhook 地址必须是 http:// 或 https:// 开头的完整 URL")
+    raw_events = [e.strip().lower() for e in (data.events or "*").split(",") if e.strip()]
+    events = ",".join(raw_events)[:300] or "*"
+    h = Webhook(user_id=user.id, url=url, events=events, secret=(data.secret or "").strip()[:120],
+                enabled=bool(data.enabled))
+    db.add(h)
+    db.commit()
+    db.refresh(h)
+    log_activity(db, user, "webhook", "添加 Webhook：%s（事件：%s）" % (parsed.netloc, events))
+    return {"ok": True, "webhook": _webhook_payload(h)}
+
+
+@router.delete("/webhooks/{wid}")
+def delete_webhook(wid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    h = _get_webhook(db, user, wid)
+    host = urlparse(h.url).netloc
+    db.delete(h)
+    db.commit()
+    log_activity(db, user, "webhook", "删除 Webhook：%s" % host)
+    return {"ok": True}
+
+
+@router.post("/webhooks/{wid}/test")
+def test_webhook(wid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    h = _get_webhook(db, user, wid)
+    payload = {
+        "event": "test", "kind": "test", "text": "Owl-cad Webhook 测试消息",
+        "project_id": "", "timestamp": iso(now_utc()),
+    }
+    status, msg = webhooks.deliver(h.url, payload, h.secret or "")
+    return {"ok": 200 <= status < 300, "status": status, "message": msg}
 
 
 # ─────────────────────────────── 只读分享链接 ───────────────────────────────

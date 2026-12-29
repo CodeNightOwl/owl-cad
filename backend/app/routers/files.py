@@ -244,13 +244,51 @@ def _url_quote(s: str) -> str:
     return quote(s, safe="")
 
 
-@router.get("/{pid}/versions/{version}/package.zip")
-def get_package(pid: str, version: int, material: str | None = Query(None), user: User = Depends(get_current_user),
-                db: Session = Depends(get_db)):
-    """一键打包：STL/STEP/3MF/工程图 DXF·PDF·SVG/展开图/BOM/README/脚本。"""
+@router.get("/{pid}/versions/{version}/quote.csv")
+def get_quote_csv(pid: str, version: int, download: bool = Query(True), material: str | None = Query(None),
+                  process: str | None = Query(None), infill: int = Query(25, ge=5, le=100),
+                  batch: int = Query(1000, ge=1, le=1000000),
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """按材料/工艺/批量导出的成本估算报价单（CSV）。"""
     p = get_owned(db, user, pid)
     v = _get_version(db, pid, version)
-    path = exports.build_package_zip(pid, version, p, v, material)
+    if not (version_dir(pid, version) / "model.stl").is_file():
+        raise HTTPException(status_code=404, detail="模型不存在")
+    meta = load_json(v.meta, {}) or load_json(p.meta, {}) or {}
+    stl_info = exports._local_stl_info(pid, version)
+    text = exports.build_quote_csv(meta, p, v, material, process, infill, batch, stl_info)
+    base = _safe_name(p.name, "quote")
+    disp = "attachment" if download else "inline"
+    fn = _url_quote("%s-报价单-v%d.csv" % (base, version))
+    return Response(content=text.encode("utf-8"), media_type=_MEDIA["csv"],
+                    headers={"Content-Disposition": "%s; filename*=UTF-8''%s" % (disp, fn),
+                             "Cache-Control": "private, max-age=0, must-revalidate"})
+
+
+@router.get("/{pid}/versions/{version}/quote.pdf")
+def get_quote_pdf(pid: str, version: int, download: bool = Query(True), material: str | None = Query(None),
+                  process: str | None = Query(None), infill: int = Query(25, ge=5, le=100),
+                  batch: int = Query(1000, ge=1, le=1000000),
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """按材料/工艺/批量导出的成本估算报价单（PDF，按参数缓存）。"""
+    p = get_owned(db, user, pid)
+    v = _get_version(db, pid, version)
+    path = exports.ensure_quote_pdf(pid, version, p, v, material, process, infill, batch)
+    if path is None:
+        raise HTTPException(status_code=500, detail="生成报价单失败：模型不存在或渲染器不可用")
+    base = _safe_name(p.name, "quote")
+    return _file_response(path, _MEDIA["pdf"], "quote-v%d.pdf" % version, download,
+                          "%s-报价单-v%d.pdf" % (base, version))
+
+
+@router.get("/{pid}/versions/{version}/package.zip")
+def get_package(pid: str, version: int, material: str | None = Query(None), process: str | None = Query(None),
+                infill: int = Query(25, ge=5, le=100), batch: int = Query(1000, ge=1, le=1000000),
+                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """一键打包：STL/STEP/3MF/工程图 DXF·PDF·SVG/展开图/BOM/报价单/README/脚本。"""
+    p = get_owned(db, user, pid)
+    v = _get_version(db, pid, version)
+    path = exports.build_package_zip(pid, version, p, v, material, process, infill, batch)
     if path is None:
         raise HTTPException(status_code=404, detail="模型不存在")
     base = _safe_name(p.name, "package")

@@ -87,11 +87,12 @@ function initial(s: string) {
     <router-link to="/" class="brand">
       <span class="logo"><Icon name="cube" :size="19" /></span>
       <span class="name">Owl-cad</span>
-      <span class="ver">v1.1</span>
+      <span class="ver">v1.2</span>
     </router-link>
     <nav class="nav">
       <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />项目</router-link>
       <router-link to="/templates" :class="{ on: active === 'templates' }"><Icon name="template" :size="16" />模板库</router-link>
+      <router-link to="/calc" :class="{ on: active === 'calc' }"><Icon name="flask" :size="16" />计算</router-link>
     </nav>
     <div class="grow"></div>
     <button class="tool-btn pal-btn" title="命令面板：快速跳转项目 / 切换主题（Ctrl / ⌘ + K）" @click="openPalette">

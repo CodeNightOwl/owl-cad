@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api, ApiError, copyText, fmtNum, fmtTime, shortTime,
-  type ActivityItem, type Category, type ProjectDetail, type ProjectSummary, type TokenItem,
+  type ActivityItem, type Category, type ProjectDetail, type ProjectSummary, type TokenItem, type WebhookItem,
 } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { toast } from '../toast'
@@ -132,6 +132,161 @@ async function onImportFile(ev: Event) {
   }
 }
 
+// ── 导入外部模型（STEP / STL）──
+const modelInput = ref<HTMLInputElement | null>(null)
+const modelOpen = ref(false)
+const modelFile = ref<File | null>(null)
+const modelName = ref('')
+const modelCat = ref('general')
+const modelDesc = ref('')
+const modelBusy = ref(false)
+const modelErr = ref('')
+const modelSizeMB = computed(() => (modelFile.value ? modelFile.value.size / 1024 / 1024 : 0))
+
+function pickModel() {
+  modelInput.value?.click()
+}
+
+function onModelFile(ev: Event) {
+  const inp = ev.target as HTMLInputElement
+  const file = inp.files?.[0]
+  inp.value = ''
+  if (!file) return
+  const lower = file.name.toLowerCase()
+  if (!/\.(step|stp|stl)$/.test(lower)) {
+    toast('仅支持 .step / .stp / .stl 文件', 'error')
+    return
+  }
+  if (file.size > 40 * 1024 * 1024) {
+    toast('模型文件过大（超过 40 MB）', 'error')
+    return
+  }
+  if (!file.size) {
+    toast('文件为空', 'error')
+    return
+  }
+  modelFile.value = file
+  modelName.value = file.name.replace(/\.[^.]+$/, '').slice(0, 100)
+  modelCat.value = 'general'
+  modelDesc.value = ''
+  modelErr.value = ''
+  modelOpen.value = true
+}
+
+function readAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader()
+    fr.onload = () => {
+      const s = String(fr.result || '')
+      const i = s.indexOf(',')
+      resolve(i >= 0 ? s.slice(i + 1) : s)
+    }
+    fr.onerror = () => reject(new Error('读取文件失败'))
+    fr.readAsDataURL(file)
+  })
+}
+
+async function submitModelImport() {
+  if (!modelFile.value || modelBusy.value) return
+  modelBusy.value = true
+  modelErr.value = ''
+  try {
+    const data_b64 = await readAsBase64(modelFile.value)
+    const r = await api.post<{ ok: boolean; project: ProjectDetail }>('/api/projects/import-model', {
+      filename: modelFile.value.name,
+      data_b64,
+      name: modelName.value.trim(),
+      category: modelCat.value,
+      description: modelDesc.value.trim(),
+    })
+    const fname = modelFile.value.name
+    modelOpen.value = false
+    modelFile.value = null
+    toast(`已导入模型「${r.project?.name || fname}」`, 'ok')
+    await load()
+    if (r.project?.id) router.push('/p/' + r.project.id)
+  } catch (e) {
+    modelErr.value = e instanceof ApiError ? e.message : '导入模型失败'
+  } finally {
+    modelBusy.value = false
+  }
+}
+
+// ── Webhook ──
+const whOpen = ref(false)
+const whLoading = ref(false)
+const webhooks = ref<WebhookItem[]>([])
+const whUrl = ref('')
+const whEvents = ref('*')
+const whSecret = ref('')
+const whBusy = ref(false)
+const whTesting = ref(0)
+
+async function loadWebhooks() {
+  whLoading.value = true
+  try {
+    const r = await api.get<{ webhooks: WebhookItem[] }>('/api/webhooks')
+    webhooks.value = r.webhooks || []
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '加载 Webhook 失败', 'error')
+  } finally {
+    whLoading.value = false
+  }
+}
+
+function openWebhooks() {
+  whOpen.value = true
+  whUrl.value = ''
+  whEvents.value = '*'
+  whSecret.value = ''
+  loadWebhooks()
+}
+
+async function createWebhook() {
+  const url = whUrl.value.trim()
+  if (!url) {
+    toast('请填写 Webhook 地址', 'error')
+    return
+  }
+  whBusy.value = true
+  try {
+    await api.post('/api/webhooks', { url, events: whEvents.value.trim() || '*', secret: whSecret.value.trim() })
+    whUrl.value = ''
+    whEvents.value = '*'
+    whSecret.value = ''
+    await loadWebhooks()
+    toast('Webhook 已添加', 'ok')
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '添加 Webhook 失败', 'error')
+  } finally {
+    whBusy.value = false
+  }
+}
+
+async function delWebhook(w: WebhookItem) {
+  if (!window.confirm(`确定删除 Webhook「${w.url}」吗？`)) return
+  try {
+    await api.del('/api/webhooks/' + w.id)
+    await loadWebhooks()
+    toast('Webhook 已删除', 'ok')
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '删除失败', 'error')
+  }
+}
+
+async function testWebhook(w: WebhookItem) {
+  if (whTesting.value) return
+  whTesting.value = w.id
+  try {
+    const r = await api.post<{ ok: boolean; status: number; message: string }>(`/api/webhooks/${w.id}/test`, {})
+    toast(r.ok ? `测试推送成功（HTTP ${r.status}）` : `测试推送失败：${r.message || 'HTTP ' + r.status}`, r.ok ? 'ok' : 'error')
+  } catch (e) {
+    toast(e instanceof ApiError ? e.message : '测试失败', 'error')
+  } finally {
+    whTesting.value = 0
+  }
+}
+
 // ── 操作日志 ──
 const actOpen = ref(false)
 const actLoading = ref(false)
@@ -148,6 +303,7 @@ const ACT_KIND_OPTIONS: Array<{ key: string; label: string }> = [
   { key: 'review', label: '审图' },
   { key: 'process', label: '工艺文档' },
   { key: 'import', label: '导入' },
+  { key: 'webhook', label: 'Webhook' },
   { key: 'delete', label: '删除' },
 ]
 const ACT_META: Record<string, { label: string; icon: string; color: string }> = {
@@ -165,6 +321,7 @@ const ACT_META: Record<string, { label: string; icon: string; color: string }> =
   concept: { label: '外观方案', icon: 'image', color: '#c084fc' },
   restore: { label: '版本恢复', icon: 'reset', color: '#fbbf24' },
   run: { label: '脚本运行', icon: 'play', color: '#22d3ee' },
+  webhook: { label: 'Webhook', icon: 'link', color: '#38bdf8' },
 }
 
 function actMeta(kind: string) {
@@ -292,11 +449,16 @@ onMounted(() => {
           <button class="btn" :disabled="importing" title="导入 .cadforge.json 项目备份文件" @click="pickImport">
             <Icon :name="importing ? 'refresh' : 'upload'" :size="16" :class="{ spin: importing }" /><span>{{ importing ? '导入中…' : '导入备份' }}</span>
           </button>
+          <button class="btn" title="导入 STEP / STP / STL 外部模型为新项目" @click="pickModel">
+            <Icon name="cube" :size="16" /><span>导入模型</span>
+          </button>
           <button class="btn" title="查看最近的操作记录" @click="openActs"><Icon name="activity" :size="16" /><span>操作日志</span></button>
           <button class="btn" title="管理 API Token（用于脚本 / 自动化调用）" @click="openTokens"><Icon name="key" :size="16" /><span>API Token</span></button>
+          <button class="btn" title="配置 Webhook：项目活动自动推送到外部系统" @click="openWebhooks"><Icon name="link" :size="16" /><span>Webhook</span></button>
           <button class="btn" @click="router.push('/templates')"><Icon name="template" :size="16" /><span>从模板创建</span></button>
           <button class="btn btn-primary" @click="openNew()"><Icon name="plus" :size="16" /><span>新建项目</span></button>
           <input ref="importInput" type="file" accept=".json,application/json" class="hidden-input" @change="onImportFile" />
+          <input ref="modelInput" type="file" accept=".step,.stp,.stl,model/step,model/stl" class="hidden-input" @change="onModelFile" />
         </div>
       </div>
 
@@ -477,6 +639,99 @@ onMounted(() => {
           </div>
         </div>
       </div>
+
+      <!-- 导入 STEP / STL 模型 -->
+      <div v-if="modelOpen" class="modal-mask" @click.self="!modelBusy && (modelOpen = false)">
+        <div class="modal" style="width: 520px">
+          <div class="modal-head">
+            <h3><Icon name="cube" :size="17" style="margin-right: 6px" />导入外部模型</h3>
+            <button class="btn btn-ghost btn-icon btn-sm" :disabled="modelBusy" @click="modelOpen = false"><Icon name="close" :size="16" /></button>
+          </div>
+          <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+            <div class="imp-card card">
+              <div class="imp-icon"><Icon name="file" :size="22" /></div>
+              <div class="grow">
+                <div class="imp-name ellipsis" :title="modelFile?.name">{{ modelFile?.name }}</div>
+                <div class="dim" style="font-size: 12.5px; margin-top: 3px">{{ modelSizeMB.toFixed(2) }} MB · {{ /\.stl$/i.test(modelFile?.name || '') ? 'STL 网格模型（仅预览与导出，无参数化脚本）' : 'STEP 实体模型（可测量、导出与剖分）' }}</div>
+              </div>
+            </div>
+            <label class="field">
+              <span class="label" style="margin-bottom: 0">项目名称</span>
+              <input v-model="modelName" class="input" maxlength="120" placeholder="导入后的项目名称" />
+            </label>
+            <div>
+              <div class="label">分类</div>
+              <div class="cat-grid">
+                <div v-for="c in categories" :key="c.key" class="cat card" :class="{ on: modelCat === c.key }" :style="modelCat === c.key ? { borderColor: c.color, boxShadow: '0 0 0 2px ' + c.color + '33' } : {}" @click="modelCat = c.key">
+                  <div class="cat-head">
+                    <span class="picon" :style="{ background: c.color + '26', color: c.color, border: '1px solid ' + c.color + '44' }"><Icon :name="c.icon" :size="16" /></span>
+                    <b style="font-size: 13px">{{ c.name }}</b>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <label class="field">
+              <span class="label" style="margin-bottom: 0">备注（可选）</span>
+              <textarea v-model="modelDesc" class="textarea" rows="2" maxlength="2000" placeholder="来源、材料、用途等说明" />
+            </label>
+            <p class="tok-hint" style="margin: 0">
+              <Icon name="info" :size="13" /> 导入后生成 v1 版本：STEP 支持在线查看、测量、STL 导出与报价；STL 仅支持查看、重新切片与导出。导入的模型不支持参数重建 / AI 改码。
+            </p>
+            <div v-if="modelErr" class="badge badge-err" style="height: auto; padding: 8px 10px; white-space: normal">{{ modelErr }}</div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" :disabled="modelBusy" @click="modelOpen = false">取消</button>
+            <button class="btn btn-primary" :disabled="modelBusy" @click="submitModelImport">
+              <Icon :name="modelBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: modelBusy }" />{{ modelBusy ? '正在导入解析…' : '导入为新项目' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Webhook -->
+      <div v-if="whOpen" class="modal-mask" @click.self="whOpen = false">
+        <div class="modal" style="width: 640px">
+          <div class="modal-head">
+            <h3><Icon name="link" :size="17" style="margin-right: 6px" />Webhook</h3>
+            <button class="btn btn-ghost btn-icon btn-sm" @click="whOpen = false"><Icon name="close" :size="16" /></button>
+          </div>
+          <div class="modal-body">
+            <p class="tok-hint">
+              项目活动（新建、参数调整、导出、分享、审图、导入等）发生时，以 HTTP POST 推送 JSON 到你的地址。事件填 <code>*</code> 表示全部，或用逗号分隔指定类型（如 <code>create,param,export</code>）。配置密钥后，请求头会带 <code>X-OwlCAD-Signature: sha256=&lt;HMAC-SHA256(请求体)&gt;</code>。
+            </p>
+            <div class="wh-form">
+              <input v-model="whUrl" class="input" maxlength="500" placeholder="https://example.com/hooks/owlcad" @keyup.enter="createWebhook" />
+              <input v-model="whEvents" class="input" maxlength="300" placeholder="事件：* 或 create,param,export" />
+              <input v-model="whSecret" class="input" maxlength="120" type="password" placeholder="签名密钥（可选）" autocomplete="new-password" />
+              <button class="btn btn-primary" :disabled="whBusy" @click="createWebhook">
+                <Icon :name="whBusy ? 'refresh' : 'plus'" :size="16" :class="{ spin: whBusy }" />添加
+              </button>
+            </div>
+            <div class="label" style="margin-top: 16px">已配置的 Webhook</div>
+            <div v-if="whLoading" class="empty" style="padding: 28px 0"><Icon name="refresh" :size="22" class="spin" />加载中…</div>
+            <div v-else-if="!webhooks.length" class="empty" style="padding: 28px 0"><Icon name="link" :size="24" />还没有配置任何 Webhook</div>
+            <div v-else class="tok-list">
+              <div v-for="w in webhooks" :key="w.id" class="tok-item">
+                <div class="grow" style="min-width: 0">
+                  <div class="tok-name"><Icon name="link" :size="14" /><span class="ellipsis" :title="w.url">{{ w.url }}</span></div>
+                  <div class="tok-meta">
+                    <span><Icon name="activity" :size="12" />事件：{{ w.events || '*' }}</span>
+                    <span><Icon name="lock" :size="12" />{{ w.secret_set ? '已配置签名密钥' : '无签名' }}</span>
+                    <span><Icon name="clock" :size="12" />{{ fmtTime(w.created_at) }}</span>
+                  </div>
+                </div>
+                <button class="btn btn-sm" :disabled="whTesting === w.id" title="发送一条测试事件" @click="testWebhook(w)">
+                  <Icon :name="whTesting === w.id ? 'refresh' : 'send'" :size="14" :class="{ spin: whTesting === w.id }" />测试
+                </button>
+                <button class="btn btn-sm btn-ghost tok-del" title="删除此 Webhook" @click="delWebhook(w)"><Icon name="trash" :size="14" />删除</button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn btn-primary" @click="whOpen = false">完成</button>
+          </div>
+        </div>
+      </div>
     </teleport>
   </div>
 </template>
@@ -555,6 +810,11 @@ onMounted(() => {
 .tok-meta span { display: inline-flex; align-items: center; gap: 3px; }
 .tok-del { color: #fca5a5; }
 .tok-del:hover { background: rgba(239, 68, 68, 0.16) !important; }
+.wh-form { display: grid; grid-template-columns: 1fr 150px; gap: 8px; }
+.wh-form .input:first-child { grid-column: 1 / -1; }
+.wh-form .input[type='password'] { grid-column: 1 / 2; }
+.wh-form .btn { grid-column: 2 / 3; justify-content: center; }
+.tok-item .btn { flex-shrink: 0; }
 
 @media (max-width: 720px) {
   .main {
@@ -573,6 +833,9 @@ onMounted(() => {
   .head .row .btn { flex: 1 1 calc(50% - 4px); font-size: 13.5px; padding: 0 8px; }
   .tok-form { flex-wrap: wrap; }
   .tok-form .btn { flex: 1 1 100%; }
+  .wh-form { grid-template-columns: 1fr; }
+  .wh-form .input:first-child, .wh-form .input[type='password'], .wh-form .btn { grid-column: 1 / -1; }
+  .tok-item { flex-wrap: wrap; }
   .grid { grid-template-columns: 1fr; gap: 12px; }
   .pcard { padding: 14px; }
   .pcard:hover { transform: none; box-shadow: var(--shadow); border-color: var(--border); }

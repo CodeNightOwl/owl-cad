@@ -40,7 +40,7 @@ def _strip_tree_sids(node, keep=None):
 
 
 def run_code(code, stl_path=None, step_path=None, dxf_path=None, flat_svg_path=None, drawing_path=None, hl_dir=None,
-             pick_path=None, timeout=None):
+             pick_path=None, timeout=None, input_files=None):
     """执行脚本。
 
     成功返回 (meta, None)；失败返回 (None, 错误信息)。
@@ -48,9 +48,21 @@ def run_code(code, stl_path=None, step_path=None, dxf_path=None, flat_svg_path=N
     给出 stl_path/step_path/dxf_path/flat_svg_path/drawing_path 时，对应文件会移动到这些位置（仅当其存在）。
     给出 hl_dir 时，特征树各节点对应的着色高亮 STL 会移动为该目录下的 hl_<sid>.stl。
     给出 pick_path 时，3D 面/边拾取数据（CFPK 二进制）会移动到该位置。
+    给出 input_files（{工作目录内文件名: 本地源路径}）时，先把输入文件复制到沙箱工作目录供脚本读取（如 import_step）。
     """
     workdir = tempfile.mkdtemp(prefix="cadforge_job_")
     try:
+        if input_files:
+            for name, src in input_files.items():
+                base = os.path.basename(str(name))
+                if not base or base in (".", "..") or base == "code.py":
+                    continue
+                if not src or not os.path.isfile(str(src)):
+                    continue
+                try:
+                    shutil.copyfile(str(src), os.path.join(workdir, base))
+                except OSError:
+                    pass
         code_file = os.path.join(workdir, "code.py")
         out_stl = os.path.join(workdir, "out.stl")
         out_step = os.path.join(workdir, "out.step")

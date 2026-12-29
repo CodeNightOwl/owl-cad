@@ -783,6 +783,232 @@ def _mech_collar(p):
     ])
 
 
+def _mech_hinge(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── 合页铰链（两片合页 + 卷筒 + 销轴，简化）──",
+        f"LENGTH = {_g(p['length'])}   # 合页长度（Y 向，铰链轴向）",
+        f"LEAF_W = {_g(p['leaf_w'])}   # 单片合页宽度（X 向）",
+        f"THICK = {_g(p['thick'])}    # 合页片厚度",
+        f"KNUCKLE_OD = {_g(p['knuckle_od'])}   # 卷筒外径",
+        f"PIN_D = {_g(p['pin_d'])}    # 销轴直径",
+        f"HOLE_D = {_g(p['hole_d'])}    # 安装孔径",
+        f"HOLES = {bool(p['holes'])}",
+        "",
+        "R = KNUCKLE_OD / 2",
+        "leaf1 = Box(LEAF_W, LENGTH, THICK, align=(Align.MIN, Align.CENTER, Align.MIN))",
+        "leaf2 = Box(LEAF_W, LENGTH, THICK, align=(Align.MAX, Align.CENTER, Align.MIN))",
+        "b1 = Cylinder(R, LENGTH / 2, rotation=(-90, 0, 0)).translate((0, LENGTH / 4, THICK / 2))",
+        "b2 = Cylinder(R, LENGTH / 2, rotation=(-90, 0, 0)).translate((0, -LENGTH / 4, THICK / 2))",
+        "body = leaf1 + leaf2 + b1 + b2",
+        "if HOLES:",
+        "    for sx in (1, -1):",
+        "        for sy in (1, -1):",
+        "            body = body - Cylinder(HOLE_D / 2, THICK + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((sx * LEAF_W * 0.6, sy * LENGTH * 0.28, -1))",
+        "pin = Cylinder(PIN_D / 2, LENGTH + 2, rotation=(-90, 0, 0)).translate((0, 0, THICK / 2))",
+        "head = Cylinder(PIN_D * 0.9, PIN_D * 0.8, rotation=(-90, 0, 0)).translate((0, -LENGTH / 2 - PIN_D * 0.4, THICK / 2))",
+        "result = body + pin + head",
+        "",
+    ])
+
+
+def _mech_leveling_foot(p):
+    thread = p["thread"].upper()
+    return "\n".join([
+        "from build123d import *",
+        "import math",
+        "import gb",
+        "",
+        "# ── 调节脚杯（底座 + 螺杆 + 六角锁紧螺母，简化）──",
+        f'THREAD = "{thread}"',
+        "D = float(THREAD[1:])",
+        f"BASE_D = {_g(p['base_d'])}   # 底座直径",
+        f"BASE_H = {_g(p['base_h'])}   # 底座高度",
+        f"STUD_LEN = {_g(p['stud_len'])}  # 螺杆长度",
+        "NUT_S, NUT_M = gb.HEX_NUT[THREAD]",
+        "",
+        "base = Cylinder(BASE_D / 2, BASE_H, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+        "stud = Cylinder(D / 2, STUD_LEN, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, BASE_H))",
+        "nut = extrude(RegularPolygon(NUT_S / math.sqrt(3.0), 6), amount=NUT_M).translate((0, 0, BASE_H + STUD_LEN * 0.3))",
+        "nut = nut - Cylinder(D / 2 + 0.05, NUT_M + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, BASE_H + STUD_LEN * 0.3 - 1))",
+        "result = base + stud + nut",
+        "",
+    ])
+
+
+def _mech_handle_u(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── U 型拉手（圆棒弯折，直角简化）──",
+        f"SPAN = {_g(p['span'])}    # 两立柱中心距",
+        f"HEIGHT = {_g(p['height'])}   # 拉手高度",
+        f"BAR_D = {_g(p['bar_d'])}    # 圆棒直径",
+        "",
+        "post1 = Cylinder(BAR_D / 2, HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((SPAN / 2, 0, 0))",
+        "post2 = Cylinder(BAR_D / 2, HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((-SPAN / 2, 0, 0))",
+        "bar = Cylinder(BAR_D / 2, SPAN + BAR_D, rotation=(0, 90, 0)).translate((0, 0, HEIGHT))",
+        "pad1 = Cylinder(BAR_D * 0.9, 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((SPAN / 2, 0, 0))",
+        "pad2 = Cylinder(BAR_D * 0.9, 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((-SPAN / 2, 0, 0))",
+        "result = post1 + post2 + bar + pad1 + pad2",
+        "",
+    ])
+
+
+def _mech_timing_pulley(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── 同步带轮（简化直齿形，圆弧齿省略为矩形齿）──",
+        f"OD = {_g(p['od'])}       # 齿顶圆直径",
+        f"WIDTH = {_g(p['width'])}    # 轮宽",
+        f"TEETH = {int(p['teeth'])}     # 齿数",
+        f"TOOTH_W = {_g(p['tooth_w'])}   # 齿宽（周向）",
+        f"TOOTH_H = {_g(p['tooth_h'])}   # 齿高",
+        f"BORE = {_g(p['bore'])}     # 轴孔直径",
+        f"HUB_D = {_g(p['hub_d'])}    # 轮毂直径（0=无）",
+        f"HUB_H = {_g(p['hub_h'])}    # 轮毂每侧凸出",
+        "",
+        "ROOT_R = max(OD / 2 - TOOTH_H, BORE / 2 + 2.0)",
+        "body = Cylinder(ROOT_R, WIDTH, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+        "for i in range(TEETH):",
+        "    a = 360.0 * i / TEETH",
+        "    tooth = Box(TOOTH_W, TOOTH_H + 2.0, WIDTH, align=(Align.CENTER, Align.MIN, Align.MIN)).translate((ROOT_R - 1.0, 0, 0)).rotate(Axis.Z, a)",
+        "    body = body + tooth",
+        "body = body - Cylinder(BORE / 2, WIDTH + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -1))",
+        "if HUB_D > 0 and HUB_H > 0:",
+        "    HUB_D = min(HUB_D, 2 * ROOT_R - 2.0)",
+        "    hub = Cylinder(HUB_D / 2, WIDTH + 2 * HUB_H, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -HUB_H))",
+        "    hub = hub - Cylinder(BORE / 2, WIDTH + 2 * HUB_H + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -HUB_H - 1))",
+        "    body = body + hub",
+        "result = body",
+        "",
+    ])
+
+
+def _mech_circlip(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── 轴用弹性挡圈（GB/T 894 简化：开口圆环）──",
+        f"ID = {_g(p['id'])}      # 内径（轴径 + 约 0.2）",
+        f"OD = {_g(p['od'])}      # 外径",
+        f"THICK = {_g(p['thick'])}   # 厚度",
+        f"GAP = {_g(p['gap'])}     # 开口宽度",
+        "",
+        "ring = Cylinder(OD / 2, THICK, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+        "ring = ring - Cylinder(ID / 2, THICK + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -1))",
+        "gap_len = (OD - ID) / 2.0 + 4.0",
+        "cut = Box(gap_len, GAP, THICK + 2).translate((ID / 2.0 + gap_len / 2.0 - 2.0, 0, THICK / 2))",
+        "result = ring - cut",
+        "",
+    ])
+
+
+def _mech_tnut(p):
+    thread = p["thread"].upper()
+    return "\n".join([
+        "from build123d import *",
+        "import gb",
+        "",
+        "# ── T 型螺母（铝型材/3D 打印用锤子螺母，简化）──",
+        f'THREAD = "{thread}"',
+        "HOLE = gb.tap_drill(THREAD)",
+        f"LENGTH = {_g(p['length'])}   # 长（沿型材槽方向）",
+        f"WIDTH = {_g(p['width'])}    # 宽（槽宽）",
+        f"FLANGE_T = {_g(p['flange_t'])}  # 法兰厚",
+        f"BOSS_H = {_g(p['boss_h'])}   # 凸台高",
+        "",
+        "flange = Box(LENGTH, WIDTH, FLANGE_T, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+        "boss = Box(LENGTH * 0.55, WIDTH * 0.55, BOSS_H, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, FLANGE_T))",
+        "body = flange + boss",
+        "body = body - Cylinder(HOLE / 2, FLANGE_T + BOSS_H + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -1))",
+        "result = body",
+        "",
+    ])
+
+
+def _mech_standoff(p):
+    thread = p["thread"].upper()
+    return "\n".join([
+        "from build123d import *",
+        "import math",
+        "import gb",
+        "",
+        "# ── 六角隔离柱（外六角 + 通孔/攻丝底孔，简化无螺纹）──",
+        f'THREAD = "{thread}"',
+        f'STYLE = "{p["style"]}"',
+        "D = float(THREAD[1:])",
+        f"ACROSS = {_g(p['across'])}",
+        f"LENGTH = {_g(p['length'])}",
+        "if ACROSS <= 0 or ACROSS < D * 1.4:",
+        "    ACROSS = D * 1.75 + 0.5",
+        'HOLE_D = gb.tap_drill(THREAD) if STYLE == "tap" else gb.clearance(THREAD)',
+        "",
+        "body = extrude(RegularPolygon(ACROSS / math.sqrt(3.0), 6), amount=LENGTH)",
+        "body = body - Cylinder(HOLE_D / 2, LENGTH + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -1))",
+        "result = body",
+        "",
+    ])
+
+
+def _mech_rack(p):
+    return "\n".join([
+        "from build123d import *",
+        "import math",
+        "",
+        "# ── 齿条（GB/T 1356 齿形矩形简化）──",
+        f"MODULE = {_g(p['module'])}   # 模数 m",
+        f"TEETH = {int(p['teeth'])}     # 齿数",
+        f"WIDTH = {_g(p['width'])}    # 齿宽（Y 向）",
+        f"HEIGHT = {_g(p['height'])}   # 总高",
+        "",
+        "PITCH = math.pi * MODULE",
+        "TOOTH_H = min(2.25 * MODULE, HEIGHT * 0.55)",
+        "BASE_H = HEIGHT - TOOTH_H",
+        "L = PITCH * TEETH",
+        "body = Box(L, WIDTH, BASE_H, align=(Align.MIN, Align.CENTER, Align.MIN))",
+        "for i in range(TEETH):",
+        "    tooth = Box(PITCH * 0.5, WIDTH, TOOTH_H, align=(Align.MIN, Align.CENTER, Align.MIN)).translate((PITCH * i + PITCH * 0.25, 0, BASE_H))",
+        "    body = body + tooth",
+        "result = body",
+        "",
+    ])
+
+
+def _mech_knob(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── 滚花手拧旋钮（多棱柱近似直纹滚花）──",
+        f"OD = {_g(p['od'])}       # 外径（滚花齿顶圆）",
+        f"HEIGHT = {_g(p['height'])}   # 高度",
+        f"BORE = {_g(p['bore'])}     # 安装孔直径",
+        f"FLUTES = {int(p['flutes'])}     # 滚花棱数",
+        "",
+        "body = extrude(RegularPolygon(OD / 2.0, FLUTES), amount=HEIGHT)",
+        "if BORE > 0:",
+        "    body = body - Cylinder(BORE / 2, HEIGHT + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).translate((0, 0, -1))",
+        "result = body",
+        "",
+    ])
+
+
+def _mech_taper_pin(p):
+    return "\n".join([
+        "from build123d import *",
+        "",
+        "# ── 圆锥销（GB/T 117，锥度 1:50）──",
+        f"D = {_g(p['d'])}       # 小端直径",
+        f"LENGTH = {_g(p['length'])}   # 长度",
+        "",
+        "D2 = D + LENGTH / 50.0",
+        "result = Cone(D / 2.0, D2 / 2.0, LENGTH, align=(Align.CENTER, Align.CENTER, Align.MIN))",
+        "",
+    ])
+
+
 BOLTS = ["M3", "M4", "M5", "M6", "M8", "M10"]
 
 
@@ -969,6 +1195,60 @@ TEMPLATES = [
      "params": [N("bore", "轴孔直径", 10, 1, 200), N("od", "外径", 22, 4, 300), N("length", "轴向长度", 12, 2, 200),
                 S("screw", "紧定螺钉", "M4", ["M3", "M4", "M5", "M6", "M8"])],
      "build": _mech_collar_tpl},
+    # v1.2 新增标准件
+    {"id": "mech_hinge", "name": "合页铰链", "category": "mechanical", "group": "标准件",
+     "desc": "两片合页 + 卷筒 + 销轴（含安装孔），适合机箱门/盖板",
+     "params": [N("length", "合页长度", 40, 10, 300), N("leaf_w", "单片宽度", 30, 8, 200), N("thick", "片厚", 1.5, 0.5, 10, 0.1),
+                N("knuckle_od", "卷筒外径", 8, 3, 40), N("pin_d", "销轴直径", 3, 1, 20, 0.1),
+                B("holes", "安装孔（每片 2 个）", True), N("hole_d", "安装孔径", 3.4, 1, 12, 0.1)],
+     "build": _mech_hinge},
+    {"id": "mech_leveling_foot", "name": "调节脚杯", "category": "mechanical", "group": "标准件",
+     "desc": "圆形底座 + 螺杆 + 六角锁紧螺母，按螺纹规格自动取螺母尺寸",
+     "params": [S("thread", "螺纹规格", "M8", ["M6", "M8", "M10", "M12", "M16"]),
+                N("base_d", "底座直径", 30, 10, 120), N("base_h", "底座高度", 10, 3, 40),
+                N("stud_len", "螺杆长度", 40, 10, 200)],
+     "build": _mech_leveling_foot},
+    {"id": "mech_handle_u", "name": "U 型拉手", "category": "mechanical", "group": "标准件",
+     "desc": "圆棒弯制的 U 型拉手（直角简化），带底座垫片",
+     "params": [N("span", "两柱中心距", 80, 20, 400), N("height", "高度", 35, 10, 200), N("bar_d", "圆棒直径", 8, 2, 30, 0.5)],
+     "build": _mech_handle_u},
+    {"id": "mech_timing_pulley", "name": "同步带轮（简化）", "category": "mechanical", "group": "标准件",
+     "desc": "按齿数/齿顶圆/齿宽生成的直齿形同步带轮，带轴孔与轮毂",
+     "params": [N("od", "齿顶圆直径", 40, 12, 400), N("width", "轮宽", 16, 4, 100), I("teeth", "齿数", 20, 8, 80),
+                N("tooth_w", "齿宽（周向）", 2.6, 0.5, 15, 0.1), N("tooth_h", "齿高", 2.0, 0.3, 12, 0.1),
+                N("bore", "轴孔直径", 8, 0, 90), N("hub_d", "轮毂直径（0=无）", 16, 0, 200), N("hub_h", "轮毂凸出", 4, 0, 40)],
+     "build": _mech_timing_pulley},
+    {"id": "mech_circlip", "name": "轴用弹性挡圈（简化）", "category": "mechanical", "group": "标准件",
+     "desc": "GB/T 894 轴用卡簧（开口圆环），输入内/外径、厚度与开口宽",
+     "params": [N("id", "内径", 12.2, 3, 300, 0.1), N("od", "外径", 18, 5, 400, 0.1), N("thick", "厚度", 1.0, 0.2, 8, 0.1),
+                N("gap", "开口宽度", 2.0, 0.5, 30, 0.1)],
+     "build": _mech_circlip},
+    {"id": "mech_tnut", "name": "T 型螺母", "category": "mechanical", "group": "标准件",
+     "desc": "铝型材/3D 打印常用锤子螺母（矩形法兰 + 方形凸台 + 底孔）",
+     "params": [S("thread", "螺纹规格", "M4", ["M3", "M4", "M5", "M6", "M8"]),
+                N("length", "长度", 10, 4, 40), N("width", "宽度（槽宽）", 6, 3, 30, 0.5),
+                N("flange_t", "法兰厚", 2.0, 0.5, 10, 0.1), N("boss_h", "凸台高", 2.5, 0.5, 15, 0.1)],
+     "build": _mech_tnut},
+    {"id": "mech_standoff", "name": "六角隔离柱", "category": "mechanical", "group": "标准件",
+     "desc": "外六角隔离柱/铜柱，按螺纹规格自动取对边宽与底孔",
+     "params": [S("thread", "螺纹规格", "M3", ["M3", "M4", "M5", "M6", "M8"]),
+                S("style", "孔类型", "tap", [{"value": "tap", "label": "攻丝底孔（内螺纹）"}, {"value": "clear", "label": "通孔（过孔）"}]),
+                N("across", "对边宽（0=自动）", 0, 0, 80), N("length", "长度", 10, 2, 200)],
+     "build": _mech_standoff},
+    {"id": "mech_rack", "name": "齿条", "category": "mechanical", "group": "标准件",
+     "desc": "直齿齿条（矩形齿简化），按模数与齿数自动定节距与总长",
+     "params": [N("module", "模数 m", 2.0, 0.3, 20, 0.1), I("teeth", "齿数", 20, 3, 100),
+                N("width", "齿宽", 20, 4, 200), N("height", "总高", 20, 4, 200)],
+     "build": _mech_rack},
+    {"id": "mech_knob", "name": "滚花手拧旋钮", "category": "mechanical", "group": "标准件",
+     "desc": "直纹滚花旋钮（多棱柱近似），可带中心安装孔",
+     "params": [N("od", "外径", 30, 8, 150), N("height", "高度", 18, 4, 100), N("bore", "安装孔直径（0=无）", 6, 0, 80, 0.1),
+                I("flutes", "滚花棱数", 24, 6, 60)],
+     "build": _mech_knob},
+    {"id": "mech_taper_pin", "name": "圆锥销", "category": "mechanical", "group": "标准件",
+     "desc": "GB/T 117 圆锥销，锥度 1:50，按小端直径与长度生成",
+     "params": [N("d", "小端直径", 5, 1, 50, 0.1), N("length", "长度", 30, 6, 300)],
+     "build": _mech_taper_pin},
 ]
 
 _BY_ID = {t["id"]: t for t in TEMPLATES}

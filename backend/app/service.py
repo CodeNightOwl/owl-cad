@@ -28,9 +28,16 @@ def log_activity(db: Session, user, kind: str, text: str, project_id: str = ""):
     try:
         from .models import Activity
 
-        db.add(Activity(user_id=getattr(user, "id", 0) or 0, project_id=project_id or "",
+        uid = getattr(user, "id", 0) or 0
+        db.add(Activity(user_id=uid, project_id=project_id or "",
                         kind=kind or "", text=(text or "")[:380]))
         db.commit()
+        try:
+            from . import webhooks
+
+            webhooks.dispatch(db, uid, kind or "", text or "", project_id or "")
+        except Exception:  # noqa: BLE001
+            pass
     except Exception:  # noqa: BLE001
         try:
             db.rollback()
@@ -110,6 +117,8 @@ def version_payload(pid: str, v: Version):
         "pdf_url": ("/api/projects/%s/versions/%d/drawing.pdf" % (pid, v.version)) if files["drawing"] else None,
         "threemf_url": ("/api/projects/%s/versions/%d/model.3mf" % (pid, v.version)) if files["stl"] else None,
         "bom_url": ("/api/projects/%s/versions/%d/bom.csv" % (pid, v.version)) if files["stl"] else None,
+        "quote_csv_url": ("/api/projects/%s/versions/%d/quote.csv" % (pid, v.version)) if files["stl"] else None,
+        "quote_pdf_url": ("/api/projects/%s/versions/%d/quote.pdf" % (pid, v.version)) if files["stl"] else None,
         "package_url": ("/api/projects/%s/versions/%d/package.zip" % (pid, v.version)) if files["stl"] else None,
     }
 

@@ -8,7 +8,7 @@
 
 技术栈：后端 **Python + FastAPI + build123d（OpenCASCADE）**，前端 **Vue 3 + TypeScript + Three.js**，数据存储为 SQLite，支持多用户、多版本、只读分享、PWA 离线外壳与 Docker/Systemd 自托管部署。
 
-> 项目早期内部代号为 `cadforge`，为避免破坏已有数据与配置，环境变量（`CADFORGE_*`）、数据库文件名及部分内部标识仍沿用 `cadforge` 前缀，对外品牌名统一为 **Owl-cad**（v1.1.0）。
+> 项目早期内部代号为 `cadforge`，为避免破坏已有数据与配置，环境变量（`CADFORGE_*`）、数据库文件名及部分内部标识仍沿用 `cadforge` 前缀，对外品牌名统一为 **Owl-cad**（v1.2.0）。
 
 ---
 
@@ -19,7 +19,7 @@
   - [1. 账号、多用户与安全](#1-账号多用户与安全)
   - [2. 项目与版本管理](#2-项目与版本管理)
   - [3. 五种建模分类](#3-五种建模分类)
-  - [4. 30 个内置参数化模板](#4-30-个内置参数化模板)
+  - [4. 40 个内置参数化模板](#4-40-个内置参数化模板)
   - [5. 我的模板与代码模板](#5-我的模板与代码模板)
   - [6. AI 对话建模](#6-ai-对话建模)
   - [7. 外观方案模式（Concept）](#7-外观方案模式concept)
@@ -38,6 +38,10 @@
   - [20. 项目备份导入导出](#20-项目备份导入导出)
   - [21. 批量生成](#21-批量生成)
   - [22. 命令面板、主题与移动端](#22-命令面板主题与移动端)
+  - [23. 选型校核计算器](#23-选型校核计算器)
+  - [24. 导入外部模型（STEP/STL）](#24-导入外部模型stepstl)
+  - [25. Webhook 事件通知](#25-webhook-事件通知)
+  - [26. MCP Server 集成](#26-mcp-server-集成)
 - [界面导览](#界面导览)
 - [快速开始](#快速开始)
 - [配置与环境变量](#配置与环境变量)
@@ -59,7 +63,11 @@
 | 能力 | 说明 |
 |---|---|
 | 自然语言建模 | 接入任意 OpenAI 兼容接口（如 DeepSeek），描述清楚尺寸、结构、用途即可生成可制造的 CAD 脚本并执行出模型；失败时自动把错误回传给 AI 修正 |
-| 模板驱动 | 30 个开箱即用的参数化模板，涵盖塑胶外壳、钣金、回转体、标准件、支架与通用件，全部参数可调 |
+| 模板驱动 | 40 个开箱即用的参数化模板，涵盖塑胶外壳、钣金、回转体、标准件、支架与通用件，全部参数可调 |
+| 选型校核计算器 | 内置轴承寿命、螺栓扭矩、轴扭转、齿轮、弹簧、梁挠度 6 个工程计算器，给出结果、计算过程与校核结论 |
+| 报价单导出 | 按所选材料 / 工艺 / 填充率 / 批量生成报价单 PDF 与 CSV，并随完整包 ZIP 一并打包 |
+| 外部模型导入 | 直接把 STEP / STL 模型导入为新项目，可 3D 查看、分析、出图与导出 |
+| 自动化集成 | 操作日志可推送到 Webhook（HMAC 签名）；附带基于 stdio 的 MCP Server，可被 AI 客户端直接调用 |
 | 特征树可视化 | 类似 UG / ProE 的浮动特征树，列出加料、切除、修饰、基体与装配零件；点击节点在 3D 中着色高亮 |
 | 面 / 边点选测量 | 3D 视区单击任意平面、圆柱面或边，显示类型、面积、法向、直径、高度、长度等参数 |
 | 工程图与展开图 | 自动生成主/俯/右/等轴测四视图的 2D 工程图（SVG、DXF R2010、PDF）；钣金件自动展开为 DXF/SVG |
@@ -104,9 +112,9 @@
 | `bracket` 支架/结构件 | wrench | L 形 / U 形安装支架、壁挂板、电机座、加强角码、可调支架 | — |
 | `general` 通用零件 | cube | 手机支架、治具、工装夹具、旋钮手柄、收纳件、摆件等任何其他零件 | — |
 
-### 4. 30 个内置参数化模板
+### 4. 40 个内置参数化模板
 
-模板库按分类展示，内置 30 个模板，全部带参数定义，点击「使用模板」即可以默认参数生成第一个版本，随后可在参数面板中调整。模板清单：
+模板库按分类展示，内置 40 个模板，全部带参数定义，点击「使用模板」即可以默认参数生成第一个版本，随后可在参数面板中调整。模板清单：
 
 **塑胶外壳（3）**
 
@@ -138,7 +146,7 @@
 | `mech_bearing_block` | 立式轴承座 | 按轴承型号自动定座孔和内腔宽度，带地脚螺钉孔 |
 | `mech_heat_sink` | 散热片 | 底板 + 均布竖直鳍片 |
 
-**机械零件 — 标准件（11）**
+**机械零件 — 标准件（21）**
 
 | ID | 名称 | 说明 |
 |---|---|---|
@@ -153,6 +161,16 @@
 | `mech_spring` | 圆柱螺旋压缩弹簧 | 等节距螺旋弹簧（沿螺旋线扫掠圆截面），可导出 STEP 实体 |
 | `mech_bearing` | 深沟球轴承（简化） | 按 GB/T 276 型号自动取内外径与宽度，含内外圈与钢球（外观/装配示意用） |
 | `mech_collar` | 轴环 / 固定环 | 带径向紧定螺钉底孔的轴环，用于轴向定位 |
+| `mech_hinge` | 合页铰链 | 两片合页 + 卷筒 + 销轴（含安装孔），适合机箱门/盖板 |
+| `mech_leveling_foot` | 调节脚杯 | 圆形底座 + 螺杆 + 六角锁紧螺母，按螺纹规格自动取螺母尺寸 |
+| `mech_handle_u` | U 型拉手 | 圆棒弯制的 U 型拉手（直角简化），带底座垫片 |
+| `mech_timing_pulley` | 同步带轮（简化） | 按齿数/齿顶圆/齿宽生成的直齿形同步带轮，带轴孔与轮毂 |
+| `mech_circlip` | 轴用弹性挡圈（简化） | GB/T 894 轴用卡簧（开口圆环），输入内/外径、厚度与开口宽 |
+| `mech_tnut` | T 型螺母 | 铝型材/3D 打印常用锤子螺母（矩形法兰 + 方形凸台 + 底孔） |
+| `mech_standoff` | 六角隔离柱 | 外六角隔离柱/铜柱，按螺纹规格自动取对边宽与底孔 |
+| `mech_rack` | 齿条 | 直齿齿条（矩形齿简化），按模数与齿数自动定节距与总长 |
+| `mech_knob` | 滚花手拧旋钮 | 直纹滚花旋钮（多棱柱近似），可带中心安装孔 |
+| `mech_taper_pin` | 圆锥销 | GB/T 117 圆锥销，锥度 1:50，按小端直径与长度生成 |
 
 **支架 / 结构件（2）**
 
@@ -174,6 +192,7 @@
 
 - **另存为我的模板**：任何项目的当前版本都可以保存为个人模板（`POST /api/projects/{pid}/save-template`），之后在模板库「我的模板」中以自定义参数重新生成。
 - **新建代码模板**：在模板库中直接编写参数化脚本并保存为模板（`POST /api/user-templates`），适合把常用的结构固化成可复用模板。
+- **模板包 `.owlpack` 导入导出**：模板库顶部「导出模板包」把全部我的模板打包为 `.owlpack`（JSON，`format: owlpack`）；「导入模板包」选择 `.owlpack` 文件即可批量导入（上限 120 个模板 / 20 MB）。同名模板会先跳过，确认后可用 `overwrite: true` 覆盖（`GET /api/user-templates/export?download=1`、`POST /api/user-templates/import`）。每个模板脚本都会在沙箱中校验可执行后才会入库。
 - 我的模板支持删除；内置模板为只读。
 
 ### 6. AI 对话建模
@@ -263,7 +282,8 @@
 | `flat.dxf` / `flat.svg` | 钣金展开图（仅钣金件） |
 | `drawing.svg` / `drawing.dxf` / `drawing.pdf` / `drawing.json` | 2D 工程图 |
 | `bom.csv` | BOM 清单（版本、名称、体积、表面积、包围盒、质量估算等） |
-| `package.zip` | 完整包：一次打包上述全部产物，便于归档与交付 |
+| `quote.csv` / `quote.pdf` | 报价单：按材料、工艺、填充率与批量估算成本明细，可直接发给客户或归档（见[第 16 节](#16-分析面板dfm成本智能报告)） |
+| `package.zip` | 完整包：一次打包上述全部产物（含报价单 CSV / PDF），便于归档与交付 |
 
 「更多」菜单中还包含另存为我的模板与导出项目备份。
 
@@ -289,7 +309,8 @@
   - 「审图报告」（`POST /api/projects/{pid}/review`）与「工艺单」（`POST /api/projects/{pid}/process-doc`）生成 Markdown 报告；
   - 已配置 AI 时由大模型生成（弹窗标记「AI 生成」），未配置时回退本地规则模板（标记「本地规则」）；
   - 弹窗内可一键复制或下载 `.md`。
-- 面板底部也可直接导出当前版本的 PDF 工程图、3MF、BOM CSV 与完整包 ZIP。
+- 面板底部也可直接导出当前版本的 PDF 工程图、3MF、BOM CSV、报价单 PDF / CSV 与完整包 ZIP。
+- **报价单（PDF / CSV）**：按当前所选材料 / 工艺 / 填充率 / 批量生成（`GET /api/projects/{pid}/versions/{v}/quote.pdf|quote.csv?material=&process=&infill=&batch=`）。报价单包含项目与版本、材料与工艺、质量、材料费、加工费、单件成本、批量总价与有效期说明等；PDF 为正式单页排版，CSV 便于导入表格。
 
 ![分析面板](docs/images/analysis.png)
 
@@ -369,15 +390,101 @@
 |---|---|---|---|
 | ![移动端仪表盘](docs/images/mobile-dashboard.png) | ![移动端工作区](docs/images/mobile-workspace.png) | ![移动端点选平面](docs/images/mobile-pick-plane.png) | ![移动端点选圆柱面](docs/images/mobile-pick-cyl.png) |
 
+### 23. 选型校核计算器
+
+顶栏「计算」进入选型校核页（`/calc`），纯后端公式 + 前端交互，不依赖 AI，离线可用。左侧按分组列出 6 个计算器并支持搜索，右侧填写参数后自动计算（失焦或回车触发），显示校核结论（通过 / 关注 / 不通过）、关键结果、计算过程与说明，并提供「恢复默认值」。
+
+| key | 名称 | 分组 | 主要输入 | 主要输出 |
+|---|---|---|---|---|
+| `bearing_life` | 滚动轴承寿命 | 传动件 | 基本额定动载荷 C、当量动载荷 P、转速 n、轴承类型（球 / 滚子）、期望寿命 | 寿命指数 ε、L10（百万转）、L10h（小时）与校核结论 |
+| `bolt_torque` | 螺栓预紧力 / 拧紧扭矩 | 紧固件 | 规格 M3–M30、性能等级 4.8–12.9、预紧利用系数 φ、扭矩系数 K | 预紧力、拧紧扭矩、拉应力与利用率 |
+| `shaft_torsion` | 轴扭转强度 / 刚度 | 传动件 | 功率、转速、外径、内径（实心 / 空心）、轴段长度、材料、许用扭转角 | 扭矩、切应力、单位长度扭转角、总扭转角与安全系数 |
+| `gear_check` | 直齿圆柱齿轮简化校核 | 传动件 | 模数、齿数、齿宽、扭矩、使用系数、材料、要求安全系数 | 齿根弯曲应力 / 安全系数、齿面接触应力 / 安全系数 |
+| `spring_check` | 圆柱螺旋压缩弹簧 | 弹性元件 | 丝径、中径、有效圈数、载荷、材料 | 旋绕比、刚度、变形、最大切应力（Wahl 系数）、压并高度 |
+| `beam_deflection` | 梁弯曲强度 / 挠度 | 结构 | 支承与载荷形式（简支 / 悬臂 × 集中 / 均布）、跨度、截面、弹性模量、许用应力与许用挠度 | 最大弯矩、弯曲应力、最大挠度与校核结论 |
+
+- 接口：`GET /api/calc` 返回计算器清单与输入定义；`POST /api/calc/{key}`，请求体 `{"inputs": {"C": 30500, ...}}`，返回 `summary`、`verdict`（`ok` / `warn` / `bad`）、`steps`、`notes` 与 `disclaimer`。服务端会对输入做范围清洗与类型转换。
+- 页面底部附免责声明：结果为简化工程估算，用于方案选型参考，实际设计请以国家标准 / 有限元分析 / 厂家样本为准。
+
+### 24. 导入外部模型（STEP/STL）
+
+仪表盘顶部「导入模型」按钮支持把外部 CAD 模型导入为新项目（`POST /api/projects/import-model`）：
+
+| 格式 | 扩展名 | 说明 |
+|---|---|---|
+| STEP | `.step` / `.stp` | 在沙箱中通过 build123d `import_step` 读取实体，自动生成 STL / 工程图 / 体积、包围盒、表面积等指标；可继续 3D 查看、分析、导出与让 AI 参考重建参数化模型 |
+| STL | `.stl` | 直接作为模型文件保存，解析三角形数量、体积、包围盒、表面积与最小坐标；可 3D 查看、分析、出图与导出，不含参数化特征 |
+
+- 限制：单文件 ≤ 40 MB（前端同样校验），STL 包围盒最大边长不超过 `MAX_DIM_MM`（默认 2000 mm），文件名与字段有长度限制。
+- 导入时可填写项目名称、选择建模分类、填写备注；导入完成后自动跳转到工作区，版本来源显示为 `import`，操作日志记录 `import`。
+- **反向代理注意**：请求体为 Base64 编码的文件，Nginx 需把 `client_max_body_size` 调到至少 `60m`（示例配置为 `64m`）。
+
+### 25. Webhook 事件通知
+
+仪表盘顶部「Webhook」打开管理弹窗。当用户产生操作日志（创建项目、生成版本、分享、导出模板包等）时，Owl-cad 会把事件异步 POST 到你配置的 URL，方便接入飞书 / 钉钉机器人、企业微信、n8n、Zapier 或自建服务。
+
+- 配置字段：URL（`http://` 或 `https://`）、事件过滤（`*` 表示全部，或逗号分隔的 kind，如 `create,run,share`）、签名密钥（可选）、启用开关。
+- 投递格式：`POST`，`Content-Type: application/json`，请求头 `X-OwlCAD-Event: activity`，配置密钥时附 `X-OwlCAD-Signature: sha256=<HMAC-SHA256 hex>`（对原始请求体计算）。请求体：
+
+```json
+{"event": "activity", "kind": "create", "text": "创建项目：……", "project_id": "…", "timestamp": "2026-01-01T00:00:00+00:00"}
+```
+
+- 投递超时 5 秒、失败仅记录日志不影响主流程；`kind == "webhook"` 的事件（添加 / 删除 Webhook 本身）不会触发投递，避免循环。
+- 接口：`GET /api/webhooks`、`POST /api/webhooks`、`DELETE /api/webhooks/{wid}`、`POST /api/webhooks/{wid}/test`（立即发送测试消息并返回 HTTP 状态码）。
+
+校验签名示例（Python）：
+
+```python
+import hashlib, hmac
+expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(expected, request.headers.get("X-OwlCAD-Signature", ""))
+```
+
+### 26. MCP Server 集成
+
+仓库根目录的 `mcp_server.py` 是一个仅依赖 Python 标准库的 **MCP（Model Context Protocol）** 服务器，通过 stdio 与客户端通信，把 Owl-cad 的建模、计算、分析、报价与导出能力暴露给兼容 MCP 的 AI 客户端（如 Claude Desktop、Claude Code 或其他 MCP 客户端）。
+
+- 鉴权：推荐在 Owl-cad 仪表盘创建 **API Token**，通过 `OWLCAD_TOKEN` 传入；也可用 `OWLCAD_USERNAME` / `OWLCAD_PASSWORD`（默认 `admin` / `admin123`）登录，Token 失效时自动重登（仅账号密码模式）。HTTP 客户端绕过系统代理，自签名证书环境可设 `OWLCAD_INSECURE=1`。
+- 提供 14 个工具：`list_templates`、`build_template`、`create_project_from_template`、`list_projects`、`get_project`、`get_project_params`、`update_project_params`、`run_project_code`、`get_analysis`、`get_quote`、`export_file`、`list_calculators`、`run_calculator`、`import_model`。其中 `export_file` 支持 `stl` / `step` / `dxf` / `flat_svg` / `drawing_pdf` / `drawing_svg` / `drawing_dxf` / `3mf` / `bom` / `quote_csv` / `quote_pdf` / `package`。
+- 传输兼容换行分隔 JSON 与 `Content-Length` 两种消息分帧；协议版本 `2024-11-05`。
+
+客户端配置示例（Claude Desktop 的 `claude_desktop_config.json`，或任意支持 `mcpServers` 的客户端）：
+
+```json
+{
+  "mcpServers": {
+    "owl-cad": {
+      "command": "python",
+      "args": ["/path/to/owl-cad/mcp_server.py"],
+      "env": {
+        "OWLCAD_BASE": "http://127.0.0.1:3402",
+        "OWLCAD_TOKEN": "<在 Owl-cad 中生成的 API Token>"
+      }
+    }
+  }
+}
+```
+
+Claude Code 可用命令行添加：
+
+```bash
+claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token> \
+  -- python /path/to/owl-cad/mcp_server.py
+```
+
+自检：`python mcp_server.py --selftest`（列出工具并调用 `list_projects`）。MCP 服务器本身不保存任何密钥，Token 只从环境变量读取。
+
 ---
 
 ## 界面导览
 
 | 区域 | 内容 |
 |---|---|
-| 顶栏 | 品牌与版本号、项目 / 模板库导航、命令面板（Ctrl K）、主题切换、用户菜单（修改密码 / 退出登录） |
-| 仪表盘 | 我的项目、搜索项目、导入备份、操作日志、API Token、从模板创建、新建项目 |
-| 模板库 | 分类筛选 + «我的模板» + 新建代码模板；模板卡片展示参数数量与说明 |
+| 顶栏 | 品牌与版本号、项目 / 模板库 / 计算导航、命令面板（Ctrl K）、主题切换、用户菜单（修改密码 / 退出登录） |
+| 仪表盘 | 我的项目、搜索项目、导入备份、导入模型（STEP/STL）、Webhook、操作日志、API Token、从模板创建、新建项目 |
+| 模板库 | 分类筛选 + «我的模板» + 导出 / 导入模板包（`.owlpack`）+ 新建代码模板；模板卡片展示参数数量与说明 |
+| 计算页 | 6 个选型校核计算器：分组筛选、动态表单、结论 / 结果 / 过程 / 说明、恢复默认值 |
 | 工作区 · 顶部 | 项目名、2D 工程图、DXF、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
 | 工作区 · 3D | StlViewer：复位 / 线框 / 边线 / 标注 / 自动旋转 / 截图 / 全屏 + 预设视角；底部操作提示 |
 | 工作区 · 左侧 | 浮动特征树（展开 / 折叠 / 收起 / 清除高亮 / 重新解析），图例：加料 / 切除 / 修饰 / 基体·零件 |
@@ -496,8 +603,10 @@ cadforge/
 │       ├── categories.py          # 5 大分类定义
 │       ├── prompts.py llm.py      # 提示词与 LLM 调用（OpenAI 兼容接口）
 │       ├── generation.py          # 对话建模 / 外观方案 / 确认生成 / 自动修正
-│       ├── templates.py           # 30 个内置参数化模板
+│       ├── templates.py           # 40 个内置参数化模板
 │       ├── utemplates.py          # 我的模板 / 代码模板
+│       ├── calc.py                # 6 个机械选型校核计算器（轴承/螺栓/轴/齿轮/弹簧/梁）
+│       ├── webhooks.py            # Webhook 异步投递与 HMAC 签名
 │       ├── params.py              # 顶层数字常量解析为参数
 │       ├── worker.py              # 沙箱子进程：受限执行建模脚本并导出
 │       ├── runner.py              # 主进程调用 worker、校验产物
@@ -508,22 +617,23 @@ cadforge/
 │       ├── materials.py           # 19 种材料、6 种工艺、成本与 DFM 估算
 │       ├── drawing.py             # 2D 工程图 SVG 渲染
 │       ├── drawing_dxf.py         # 2D 工程图 DXF（ezdxf，R2010）
-│       ├── exports.py threemf.py  # 3MF、PDF、BOM、ZIP 等导出
+│       ├── exports.py threemf.py  # 3MF、PDF、BOM、报价单（CSV/PDF）、ZIP 等导出
 │       ├── tracer.py              # 特征树追踪与着色高亮
 │       ├── vendor/segno/          # 内置二维码库（BSD-3-Clause）
-│       └── routers/               # auth projects generate files templates extra
+│       └── routers/               # auth projects generate files templates extra calc
 ├── frontend/                      # Vue 3 + TypeScript 前端
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest、sw.js、icons/
 │   ├── scripts/gen_icons.py       # 生成 PWA / Apple Touch 图标
 │   ├── src/
 │   │   ├── api.ts router.ts stores/auth.ts toast.ts themes.ts md.ts styles.css
-│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share
+│   │   ├── views/                 # Login / Dashboard / Templates / Workspace / Share / Calc
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
 │   └── dist/                      # npm run build 产物（不入库）
-├── tests/                         # 自动化测试：smoke / remote_check / v11_check / ui_check / v11_ui_check / mobile_check
+├── mcp_server.py                  # MCP stdio 服务器（14 个工具，仅标准库）
+├── tests/                         # 自动化测试：smoke / remote_check / v11_check / v12_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # 示例模型脚本
 │   ├── remote/                    # 手持遥控器：后壳 / 前盖 / 按键 / 电池盖 + 整机装配
 │   ├── camera/                    # 枪式摄像头：机身 / 前盖 / 遮阳罩 / 壁挂支架 + 整机装配
@@ -554,11 +664,15 @@ cadforge/
 | | `POST /api/projects/{pid}/run` `POST /api/projects/{pid}/restore` | 运行脚本生成新版本；恢复到指定版本 |
 | | `POST /api/projects/batch` | 批量生成 |
 | | `GET /api/projects/{pid}/export` `POST /api/projects/import` | 项目备份导出 / 导入 |
+| | `POST /api/projects/import-model` | 导入 STEP / STL 模型为新项目（Base64，≤ 40 MB） |
 | 生成 | `POST /api/projects/{pid}/chat` | AI 对话建模（或外观方案） |
 | | `POST /api/projects/{pid}/concepts/{cid}/confirm` | 确认外观方案生成最终模型 |
 | 模板 | `GET /api/templates` `GET /api/templates/{tid}` `POST /api/templates/{tid}/build` | 内置模板列表、详情、用参数构建 |
 | 我的模板 | `GET/POST /api/user-templates` `DELETE /api/user-templates/{tid}` | 我的模板 CRUD |
+| | `GET /api/user-templates/export?download=1` `POST /api/user-templates/import` | 导出 / 导入 `.owlpack` 模板包（`overwrite` 可选） |
 | | `POST /api/projects/{pid}/save-template` | 将项目当前版本另存为我的模板 |
+| 计算 | `GET /api/calc` `POST /api/calc/{key}` | 计算器清单；执行选型校核计算 |
+| | `GET /api/projects/{pid}/versions/{v}/quote.csv` `…/quote.pdf` | 报价单 CSV / PDF（`material` `process` `infill` `batch` 查询参数） |
 | 参数/特征 | `GET/POST /api/projects/{pid}/params` | 解析参数；提交参数重建 |
 | | `GET /api/projects/{pid}/versions/{v}/tree` | 特征树 |
 | | `GET /api/projects/{pid}/versions/{v}/tree/hl/{sid}.stl` | 特征着色高亮 STL |
@@ -567,12 +681,13 @@ cadforge/
 | | `GET /api/projects/{pid}/analysis` | DFM、成本、质量、时间、评分 |
 | | `POST /api/projects/{pid}/review` `POST /api/projects/{pid}/process-doc` | 审图报告 / 工艺单（Markdown） |
 | 对比 | `GET /api/projects/{pid}/compare` | 版本指标、特征与脚本对比 |
-| 文件 | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `package.zip` |
+| 文件 | `GET /api/projects/{pid}/versions/{v}/{name}` | `model.stl` `model.step` `flat.dxf` `flat.svg` `drawing.json` `drawing.svg` `drawing.dxf` `model.3mf` `drawing.pdf` `bom.csv` `quote.csv` `quote.pdf` `package.zip` |
 | | `GET /api/projects/{pid}/concepts/{cid}/model.stl` | 外观方案预览模型 |
 | 分享 | `POST/GET /api/projects/{pid}/shares` `DELETE /api/projects/{pid}/shares/{sid}` `DELETE /api/shares/{sid}` | 创建、列出、撤销分享 |
 | | `GET /api/public/share/{token}` `…/qr.svg?origin=` `…/{name}` | 公开只读信息、二维码、文件下载 |
 | 集成 | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API Token 管理 |
 | | `GET /api/activity?limit=&kind=&project_id=` | 操作日志 |
+| | `GET/POST /api/webhooks` `DELETE /api/webhooks/{wid}` `POST /api/webhooks/{wid}/test` | Webhook 管理、删除与测试投递 |
 
 ---
 
@@ -676,6 +791,8 @@ server {
 python tests/smoke.py                      # 后端接口冒烟（假 LLM + 临时数据目录）
 python tests/remote_check.py               # 部署后自检（不调用 LLM）
 python tests/v11_check.py                  # v1.1 扩展功能接口回归（分享、Token、备份、分析等）
+python tests/v12_check.py                  # v1.2 扩展功能接口回归（计算器、报价单、模板包、模型导入、Webhook、40 模板）
+python tests/mcp_check.py                  # MCP Server 端到端测试（临时服务 + stdio 驱动 14 个工具）
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright 端到端 UI 检查（桌面 1600×1000）
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # 同上，并调用真实 AI 对话
 python tests/v11_ui_check.py http://127.0.0.1:8000        # v1.1 扩展功能 UI 检查
@@ -720,6 +837,12 @@ CF_BASE=http://127.0.0.1:8000 CF_USER=admin CF_PASS=admin123 python examples/pub
 **Q：分享链接会泄露脚本源码吗？**
 不会。公开接口 `GET /api/public/share/{token}` 只返回标题、版本号、KPI 与可下载文件，不返回脚本内容；撤销或过期后立即失效。
 
+**Q：导入的 STEP / STL 模型能参数化修改吗？**
+STL 是三角网格，不含参数化信息，只能查看、分析、出图与导出；STEP 导入后会转成实体并生成指标，可直接查看、分析与导出，也可以在对话中让 AI 参考原模型尺寸重新生成参数化脚本。真正的参数化编辑请优先使用模板或让 AI 建模。
+
+**Q：选型校核计算器的结果能直接用于正式设计吗？**
+计算器采用简化工程经验公式，用于方案阶段的快速估算与选型对比；正式设计请以国家标准、有限元分析和厂家样本为准。
+
 **Q：怎么升级？**
 替换代码、重新 `pip install -r requirements.txt` 与 `npm run build` 即可，`data/` 目录与 `config.json` 保持不动。会新增字段时数据库自动兼容旧库。
 
@@ -733,6 +856,7 @@ CF_BASE=http://127.0.0.1:8000 CF_USER=admin CF_PASS=admin123 python examples/pub
 - 建议通过 HTTPS 反向代理对外提供服务；服务监听 `127.0.0.1`。
 - 如开放注册，请评估沙箱边界（见[建模脚本模型与沙箱](#建模脚本模型与沙箱)）；自用或小团队使用时建议关闭公开注册入口或置于内网/VPN 之后。
 - 定期备份 `data/` 与 `config.json`；可使用项目的「导出备份」功能做单项目归档。
+- Webhook 只会向你自己配置的 URL 发起出站请求，请只填写可信地址；配置签名密钥后，接收端应校验 `X-OwlCAD-Signature`。MCP Server 的 API Token 仅通过环境变量传入，不要写入配置文件或提交到版本库。
 
 ---
 
