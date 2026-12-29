@@ -42,6 +42,7 @@
   - [24. 导入外部模型（STEP/STL）](#24-导入外部模型stepstl)
   - [25. Webhook 事件通知](#25-webhook-事件通知)
   - [26. MCP Server 集成](#26-mcp-server-集成)
+  - [27. 高级编辑工作室（v1.3）](#27-高级编辑工作室v13)
 - [界面导览](#界面导览)
 - [快速开始](#快速开始)
 - [配置与环境变量](#配置与环境变量)
@@ -68,6 +69,7 @@
 | 报价单导出 | 按所选材料 / 工艺 / 填充率 / 批量生成报价单 PDF 与 CSV，并随完整包 ZIP 一并打包 |
 | 外部模型导入 | 直接把 STEP / STL 模型导入为新项目，可 3D 查看、分析、出图与导出 |
 | 自动化集成 | 操作日志可推送到 Webhook（HMAC 签名）；附带基于 stdio 的 MCP Server，可被 AI 客户端直接调用 |
+| 高级编辑工作室 | 在工作区点「编辑」打开 12 个页签的一站式编辑面板：特征参数直改、尺寸变量、面/边直接编辑、配置表、约束草图、装配与配合、钣金折弯表、网格修复、协作分支与评论、工程图标注、AI 修改预览、外观实时调节 |
 | 特征树可视化 | 类似 UG / ProE 的浮动特征树，列出加料、切除、修饰、基体与装配零件；点击节点在 3D 中着色高亮 |
 | 面 / 边点选测量 | 3D 视区单击任意平面、圆柱面或边，显示类型、面积、法向、直径、高度、长度等参数 |
 | 工程图与展开图 | 自动生成主/俯/右/等轴测四视图的 2D 工程图（SVG、DXF R2010、PDF）；钣金件自动展开为 DXF/SVG |
@@ -477,6 +479,33 @@ claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token
 
 ---
 
+### 27. 高级编辑工作室（v1.3）
+
+工作区顶栏的「编辑」按钮会打开 **高级编辑工作室**（全屏弹窗，Esc 关闭）。十二个页签共用同一套「先预览、后应用」机制：右侧预览区实时显示改动结果（可切换 STL / 线框观察），点「应用」才生成新版本，未应用直接关闭不会改动项目。
+
+| 页签 | 能力 | 主要接口 |
+|---|---|---|
+| 特征 | 直接修改特征参数、抑制 / 恢复、重排顺序、回滚到指定特征、在任意位置插入新特征 | `GET /features`、`POST /features/edit\|insert\|reorder\|rollback` |
+| 变量 | 编辑脚本顶层尺寸变量（如 `L = 120`），一键替换脚本中所有引用并重建 | `GET/POST /variables` |
+| 直接编辑 | 针对 3D 中拾取的面 / 边执行倒圆、倒角、打孔、抽壳、推拉、删除面、布尔加/减/交，也支持手动输入边长等几何参数 | `POST /pick-op`、`POST /direct-op` |
+| 配置表 | 保存多组变量配置，一键切换生成、两两对比差异、批量重建并导出 CSV | `GET/POST/PATCH/DELETE /configs`、`/configs/{cid}/apply\|compare`、`/configs/rebuild-all`、`/configs/export.csv` |
+| 草图 | 浏览器内约束草图：线段 / 矩形 / 圆 / 圆弧 / 点，水平、垂直、重合、平行、垂直、相切、等长、对称等约束；求解后拉伸 / 旋转 / 扫掠生成 3D 实体 | `GET/PUT /sketch`、`POST /sketch/solve\|build`、`POST /sketch/project`（把已有面投影成草图） |
+| 装配 | 把多个项目的零件组装在一起，设置同轴 / 重合 / 距离 / 角度等配合，静默干涉检查、装配预览 STL 与爆炸视图 | `GET/PUT /assembly`、`/assembly/mates/apply\|explode\|preview`、`preview.stl` |
+| 钣金 | 折弯表编辑与展开计算：折弯角、内半径、K 因子 → 折弯余量 BA / 扣除 BD、展开长度、孔到折弯最小边距校核，导出 CSV | `GET/PUT /sheet`、`POST /sheet/calc`、`GET /sheet/export.csv` |
+| 网格 | 网格健康分析（流形 / 边界边 / 非流形边 / 壳数 / 包围盒 / 体积 / 面积）、壁厚估算、悬垂检测，以及修复（补洞 / 去重）、简化、统一法线等离线处理，处理后可直接下载 STL | `GET /mesh/analyze`、`POST /mesh/process`、`GET /mesh/file/{token}.stl` |
+| 协作 | 轻量版本协作：新建分支、在分支上提交、检出、合并（含冲突提示）、删除分支；按行 / 按模型范围评论批注；项目快照保存与恢复 | `GET/POST /branches`、`/branches/{bid}/commit\|checkout\|merge`、`GET/POST /comments`、`GET/POST /snapshots` |
+| 工程图 | 在自动出图基础上手工编辑标题栏、技术要求、比例、材料与尺寸标注数字（增删改坐标与文字），保存后重新输出 SVG / DXF / PDF | `GET/PUT /drawing` |
+| AI 预览 | 先用 AI 按自然语言生成修改后的脚本，沙箱试跑并预览模型差异，确认满意后再应用为新版本；失败自动回传错误让 AI 修正 | `POST /ai/preview`、`POST /code/preview\|apply`、`GET /previews/{token}/model.stl\|step` |
+| 外观 | 实时调节材质、颜色、金属度、粗糙度、透明度与工艺并同步到 3D 视区预览；可保存到项目，重新打开项目后自动恢复（着色器基于 PBR 近似） | `GET/PUT /appearance` |
+
+补充说明：
+
+- 所有预览模型（`/previews/{token}/…`）与网格处理产物（`/mesh/file/{token}.stl`）均带一次性 token 并校验项目归属，不落用户可猜路径。
+- 3D 视区拾取到面或边后，视区右上角会出现快捷操作条：倒圆 / 倒角 / 打孔 / 直接编辑 / 问 AI；「问 AI」会把拾取元素的类型、标签与中心坐标作为上下文附带到对话请求里（`/chat` 的 `context` 与 `selected` 字段）。
+- 所有脚本类操作（AI 预览、草图拉伸、装配、直接编辑等）都仍经同一个受限 worker 沙箱执行：禁止写工作目录之外、禁止联网、禁止派生子进程。
+
+---
+
 ## 界面导览
 
 | 区域 | 内容 |
@@ -485,8 +514,8 @@ claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token
 | 仪表盘 | 我的项目、搜索项目、导入备份、导入模型（STEP/STL）、Webhook、操作日志、API Token、从模板创建、新建项目 |
 | 模板库 | 分类筛选 + «我的模板» + 导出 / 导入模板包（`.owlpack`）+ 新建代码模板；模板卡片展示参数数量与说明 |
 | 计算页 | 6 个选型校核计算器：分组筛选、动态表单、结论 / 结果 / 过程 / 说明、恢复默认值 |
-| 工作区 · 顶部 | 项目名、2D 工程图、DXF、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
-| 工作区 · 3D | StlViewer：复位 / 线框 / 边线 / 标注 / 自动旋转 / 截图 / 全屏 + 预设视角；底部操作提示 |
+| 工作区 · 顶部 | 项目名、编辑（高级编辑工作室）、2D 工程图、DXF、展开图、STL、STEP、脚本、分享、对比、更多、版本切换 |
+| 工作区 · 3D | StlViewer：复位 / 线框 / 边线 / 标注 / 自动旋转 / 截图 / 全屏 + 预设视角；底部操作提示；拾取面/边后右上角出现快捷操作条（倒圆 / 倒角 / 打孔 / 直接编辑 / 问 AI） |
 | 工作区 · 左侧 | 浮动特征树（展开 / 折叠 / 收起 / 清除高亮 / 重新解析），图例：加料 / 切除 / 修饰 / 基体·零件 |
 | 工作区 · 右侧 | 对话 / 版本 / 参数 / 分析 / 规格 五个标签页 |
 
@@ -619,8 +648,13 @@ cadforge/
 │       ├── drawing_dxf.py         # 2D 工程图 DXF（ezdxf，R2010）
 │       ├── exports.py threemf.py  # 3MF、PDF、BOM、报价单（CSV/PDF）、ZIP 等导出
 │       ├── tracer.py              # 特征树追踪与着色高亮
+│       ├── script_edit.py         # v1.3：特征定位/参数改写/重排/插入/回滚
+│       ├── sketch_solver.py       # v1.3：约束草图求解与拉伸/旋转/扫掠
+│       ├── assembly.py            # v1.3：项目零件装配、配合与干涉检查
+│       ├── sheet_adv.py           # v1.3：钣金折弯表与展开计算
+│       ├── mesh_adv.py            # v1.3：网格分析、壁厚/悬垂检测与修复简化
 │       ├── vendor/segno/          # 内置二维码库（BSD-3-Clause）
-│       └── routers/               # auth projects generate files templates extra calc
+│       └── routers/               # auth projects generate files templates extra calc advanced
 ├── frontend/                      # Vue 3 + TypeScript 前端
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest、sw.js、icons/
@@ -631,9 +665,10 @@ cadforge/
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
+│   │       └── studio/            # v1.3 高级编辑工作室：EditStudioModal + 12 个面板 + SketchCanvas
 │   └── dist/                      # npm run build 产物（不入库）
 ├── mcp_server.py                  # MCP stdio 服务器（14 个工具，仅标准库）
-├── tests/                         # 自动化测试：smoke / remote_check / v11_check / v12_check / mcp_check / ui_check / v11_ui_check / mobile_check
+├── tests/                         # 自动化测试：smoke / remote_check / v11_check / v12_check / v13_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # 示例模型脚本
 │   ├── remote/                    # 手持遥控器：后壳 / 前盖 / 按键 / 电池盖 + 整机装配
 │   ├── camera/                    # 枪式摄像头：机身 / 前盖 / 遮阳罩 / 壁挂支架 + 整机装配
@@ -688,6 +723,20 @@ cadforge/
 | 集成 | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API Token 管理 |
 | | `GET /api/activity?limit=&kind=&project_id=` | 操作日志 |
 | | `GET/POST /api/webhooks` `DELETE /api/webhooks/{wid}` `POST /api/webhooks/{wid}/test` | Webhook 管理、删除与测试投递 |
+| 高级编辑 | `GET /api/projects/{pid}/features` `POST …/features/edit\|insert\|reorder\|rollback` | 特征参数直改、抑制恢复、重排、回滚、插入 |
+| | `GET/POST /api/projects/{pid}/variables` | 尺寸变量读取与更新 |
+| | `POST /api/projects/{pid}/pick-op` `POST …/direct-op` | 面/边拾取操作（倒圆/倒角/打孔/抽壳/推拉/布尔） |
+| | `GET/POST/PATCH/DELETE /api/projects/{pid}/configs…` `POST …/configs/compare` `…/rebuild-all` `GET …/configs/export.csv` | 配置表管理与批量重建 |
+| | `GET/PUT /api/projects/{pid}/sketch` `POST …/sketch/solve\|build` `GET /api/sketch/default` `POST /api/sketch/project` | 约束草图保存、求解、生成实体与投影 |
+| | `GET/PUT /api/projects/{pid}/assembly` `POST …/assembly/mates/apply\|explode\|preview` `GET …/assembly/preview.stl` | 装配、配合、干涉、爆炸与预览 |
+| | `GET/PUT /api/projects/{pid}/sheet` `POST …/sheet/calc` `GET …/sheet/export.csv` | 钣金折弯表、展开计算与导出 |
+| | `GET /api/projects/{pid}/mesh/analyze` `POST …/mesh/process` `GET …/mesh/file/{token}.stl` | 网格分析、修复/简化与下载 |
+| | `GET/POST /api/projects/{pid}/branches` `POST …/branches/{bid}/commit\|checkout\|merge` `DELETE …/branches/{bid}` | 分支创建、提交、检出、合并、删除 |
+| | `GET/POST /api/projects/{pid}/comments` `PATCH/DELETE /api/comments/{cid}` | 评论批注 |
+| | `GET/POST /api/projects/{pid}/snapshots` `POST …/snapshots/{sid}/restore` `DELETE …/snapshots/{sid}` | 快照保存、恢复、删除 |
+| | `GET/PUT /api/projects/{pid}/drawing` | 2D 工程图标题、标注与技术要求编辑 |
+| | `POST /api/projects/{pid}/ai/preview` `POST …/code/preview\|apply` `GET …/previews/{token}/model.stl\|step` | AI 修改预览、脚本预览与应用 |
+| | `GET/PUT /api/projects/{pid}/appearance` | 材质外观方案读取与保存 |
 
 ---
 
@@ -792,6 +841,7 @@ python tests/smoke.py                      # 后端接口冒烟（假 LLM + 临�
 python tests/remote_check.py               # 部署后自检（不调用 LLM）
 python tests/v11_check.py                  # v1.1 扩展功能接口回归（分享、Token、备份、分析等）
 python tests/v12_check.py                  # v1.2 扩展功能接口回归（计算器、报价单、模板包、模型导入、Webhook、40 模板）
+python tests/v13_check.py                  # v1.3 高级编辑接口回归（特征、变量、直接编辑、配置表、草图、装配、钣金、网格、分支、评论、快照、工程图、AI 预览、外观）
 python tests/mcp_check.py                  # MCP Server 端到端测试（临时服务 + stdio 驱动 14 个工具）
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright 端到端 UI 检查（桌面 1600×1000）
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # 同上，并调用真实 AI 对话

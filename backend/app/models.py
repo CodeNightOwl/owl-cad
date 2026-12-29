@@ -159,3 +159,57 @@ class UserTemplate(Base):
     code: Mapped[str] = mapped_column(Text, default="")
     params_schema: Mapped[str] = mapped_column(Text, default="[]")    # JSON: [{name,label,value,kind,unit,min,max,step}]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class ParamConfig(Base):
+    """参数配置表：命名参数方案，可批量重建与对比。"""
+    __tablename__ = "param_configs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    name: Mapped[str] = mapped_column(String(120), default="")
+    values: Mapped[str] = mapped_column(Text, default="{}")          # JSON {参数名: 数值}
+    note: Mapped[str] = mapped_column(String(300), default="")
+    meta: Mapped[str] = mapped_column(Text, default="{}")             # 最近一次重建的摘要 JSON（质量/成本/尺寸/版本）
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class Branch(Base):
+    """代码分支：保存脚本快照，支持检出/提交/合并。"""
+    __tablename__ = "branches"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    name: Mapped[str] = mapped_column(String(80), default="")
+    code: Mapped[str] = mapped_column(Text, default="")
+    base_version: Mapped[int] = mapped_column(Integer, default=1)
+    base_code: Mapped[str] = mapped_column(Text, default="")          # 分支起点代码，用于合并 diff
+    note: Mapped[str] = mapped_column(String(300), default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    merged_into: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class Comment(Base):
+    """版本/项目批注评论。"""
+    __tablename__ = "comments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    version: Mapped[int] = mapped_column(Integer, default=0)          # 0 = 针对整个项目
+    body: Mapped[str] = mapped_column(Text, default="")
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    line: Mapped[int] = mapped_column(Integer, default=0)             # 关联脚本行（可选）
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class ProjectSetting(Base):
+    """项目级键值设置：外观覆盖/钣金折弯表/装配/草图等 JSON 配置。"""
+    __tablename__ = "project_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True, default="")
+    key: Mapped[str] = mapped_column(String(64), default="")
+    value: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

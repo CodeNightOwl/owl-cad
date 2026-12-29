@@ -51,6 +51,8 @@ class ProjectPatchIn(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     mode: str = Field(default="auto", max_length=16)   # auto | model | concept
+    context: str = Field(default="", max_length=2000)  # 界面上下文（当前标签页/参数/选中特征等）
+    selected: list[dict[str, Any]] = Field(default_factory=list)  # 3D 视图当前选中的元素
 
 
 class TemplateCreateIn(BaseModel):

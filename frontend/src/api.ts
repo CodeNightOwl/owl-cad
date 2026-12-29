@@ -512,6 +512,333 @@ export interface ConfirmResp {
   project?: ProjectSummary
 }
 
+// ── v1.3 新增类型：高级编辑（特征 / 变量 / 配置 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观）──
+export interface ModelBrief {
+  bbox: number[]
+  volume_cm3: number
+  area_cm2: number
+  mass_g: number
+  holes: number
+  solids: number
+  [k: string]: unknown
+}
+
+export interface PreviewInfo {
+  token: string
+  stl_url: string
+  step_url?: string
+  meta: ModelBrief | Record<string, any>
+  code?: string
+  line?: number
+}
+
+export interface FeatureNumeric {
+  id: string
+  label: string
+  value: number
+  line: number
+}
+
+export interface FeatureItem {
+  index: number
+  line: number
+  end_line: number
+  call: string
+  target: string
+  text: string
+  numeric: FeatureNumeric[]
+  is_feature: boolean
+  suppressed: boolean
+  deps: string[]
+  uses: string[]
+  stores: string[]
+}
+
+export interface FeatureVar {
+  name: string
+  expr: string
+  value: number
+  line: number
+  label: string
+  is_const: boolean
+}
+
+export interface FeatureListResp {
+  code: string
+  features: FeatureItem[]
+  variables: FeatureVar[]
+  version: number
+}
+
+export interface PickInfo {
+  kind: 'face' | 'edge'
+  type: string
+  tags?: string[]
+  center: [number, number, number]
+  meta?: Record<string, any>
+}
+
+export interface ConfigItem {
+  id: number
+  name: string
+  values: Record<string, number>
+  note: string
+  meta: Record<string, any>
+  created_at: string
+  updated_at: string
+}
+
+export interface ConfigsResp {
+  configs: ConfigItem[]
+  schema: ProjectParam[]
+}
+
+export interface SketchPoint {
+  id: string
+  x: number
+  y: number
+}
+
+export interface SketchEntity {
+  id: string
+  type: 'line' | 'circle' | 'arc' | string
+  p1?: string
+  p2?: string
+  center?: string
+  r?: number
+}
+
+export interface SketchConstraint {
+  type: string
+  [k: string]: any
+}
+
+export interface Sketch {
+  points: SketchPoint[]
+  entities: SketchEntity[]
+  constraints: SketchConstraint[]
+}
+
+export interface AssemblyItem {
+  id: string
+  name: string
+  project: string
+  version: number
+  ref_name?: string
+  color?: string
+  density?: number
+  x: number
+  y: number
+  z: number
+  rx?: number
+  ry?: number
+  rz?: number
+  visible?: boolean
+  volume_cm3?: number
+  area_cm2?: number
+  mass_g?: number
+  centroid?: number[]
+  bbox?: any
+}
+
+export interface AssemblyMate {
+  a: string
+  b: string
+  type: 'distance' | 'align' | string
+  axis: 'x' | 'y' | 'z' | string
+  value?: number
+}
+
+export interface AssemblyInterference {
+  a: string
+  b: string
+  a_name: string
+  b_name: string
+  volume_mm3: number
+  bbox?: any
+}
+
+export interface AssemblyPayload {
+  items: AssemblyItem[]
+  mates: AssemblyMate[]
+  interferences: AssemblyInterference[]
+  total: { count: number; volume_cm3: number; mass_g: number; centroid?: number[]; bbox?: { min: number[]; max: number[] } }
+  ok: boolean
+  saved: { items: AssemblyItem[]; mates: AssemblyMate[] }
+  projects: Array<{ id: string; name: string; version: number; category: string }>
+}
+
+export interface SheetBendIn {
+  name: string
+  angle: number
+  r: number
+  k: number
+  flange_a: number
+  flange_b: number
+  pos?: number
+}
+
+export interface SheetTable {
+  material: string
+  thickness: number
+  k_factor: number
+  bend_r: number
+  bends: SheetBendIn[]
+  holes: Array<{ name: string; d: number; to_bend: number | string }>
+  [k: string]: unknown
+}
+
+export interface SheetCompute {
+  ok: boolean
+  material: string
+  thickness: number
+  k_factor: number
+  bend_r: number
+  bends: Array<Record<string, any>>
+  holes: Array<Record<string, any>>
+  total_ba: number
+  total_bd: number
+  flat_length_chain: number
+  flat_length_sum: number
+  warnings: string[]
+  min_bend_r: number
+  formula: Record<string, string>
+}
+
+export interface MeshWall {
+  ok: boolean
+  samples: number
+  min_mm: number
+  p10_mm: number
+  median_mm: number
+  max_mm: number
+}
+
+export interface MeshSupport {
+  ok: boolean
+  overhang_mm2: number
+  total_mm2: number
+  overhang_ratio: number
+  needs_support: boolean
+  tip: string
+}
+
+export interface MeshProcessed {
+  token: string
+  version: number
+  ops: string[]
+  logs: string[]
+  before: number | Record<string, any>
+  after: number | Record<string, any>
+  stl_url: string
+  created_at: string
+}
+
+export interface MeshAnalysis {
+  ok: boolean
+  triangles: number
+  vertices: number
+  edges: number
+  boundary_edges: number
+  nonmanifold_edges: number
+  degenerate: number
+  duplicate_faces: number
+  watertight: boolean
+  components?: number
+  volume?: number
+  wall: MeshWall
+  support: MeshSupport
+  version: number
+  processed: MeshProcessed | null
+}
+
+export interface BranchItem {
+  id: number
+  name: string
+  code: string
+  base_code?: string
+  base_version?: number
+  note?: string
+  is_default: boolean
+  merged_into?: number | null
+  created_at: string
+  updated_at: string
+  lines?: number
+}
+
+export interface SnapshotItem {
+  id: number
+  name: string
+  note?: string
+  version: number
+  code: string
+  created_at: string
+  lines?: number
+}
+
+export interface CommentItem {
+  id: number
+  version: number
+  body: string
+  resolved: boolean
+  line?: number | null
+  author?: string
+  created_at: string
+}
+
+export interface DrawingSpec {
+  product: string
+  sheetTitle: string
+  sheetPill: string
+  docNo: string
+  overall: { length: number; width: number; height: number }
+  callouts: Array<Record<string, any>>
+  notes: string[]
+  [k: string]: unknown
+}
+
+export interface Appearance {
+  material: string
+  process: string
+  color: string
+  metalness: number
+  roughness: number
+  opacity: number
+  infill: number
+}
+
+export interface AppearanceResp {
+  appearance: Appearance
+  materials: Array<{ key: string; name: string; [k: string]: any }>
+  processes: Array<{ key: string; name: string; [k: string]: any }>
+}
+
+export interface AiPreviewResp {
+  ok: boolean
+  kind: string
+  reply: string
+  error?: string
+  code?: string
+  diff?: string[]
+  diff_truncated?: boolean
+  meta?: ModelBrief
+  preview?: PreviewInfo
+}
+
+export interface ProjectResult {
+  ok: boolean
+  changed?: boolean
+  version?: VersionInfo | null
+  project?: ProjectSummary
+  detail?: ProjectDetail
+  code?: string
+  features?: FeatureItem[]
+  variables?: FeatureVar[]
+  reply?: string
+  preview?: PreviewInfo
+  [k: string]: any
+}
+
 const TOKEN_KEY = 'cadforge_token'
 const USER_KEY = 'cadforge_user'
 
@@ -540,9 +867,12 @@ export function cachedUser(): User | null {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** 响应体（如 409 合并冲突的 conflicts 数组） */
+  data: any
+  constructor(status: number, message: string, data: any = null) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -583,7 +913,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   }
   if (!res.ok) {
     const msg = errText(data?.detail) || `请求失败（HTTP ${res.status}）`
-    throw new ApiError(res.status, msg)
+    throw new ApiError(res.status, msg, data)
   }
   return data as T
 }
@@ -591,6 +921,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
 export const api = {
   get: <T>(path: string, opts?: { raw?: boolean }) => request<T>('GET', path, undefined, opts),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
   del: <T>(path: string) => request<T>('DELETE', path),
 }

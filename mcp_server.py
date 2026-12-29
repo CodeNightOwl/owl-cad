@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "owl-cad"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -393,6 +393,206 @@ def tool_import_model(args: dict) -> dict:
     return {"ok": True, "project": _project_summary(r.get("project") or {})}
 
 
+# ─────────────────────────── 高级编辑工具（v1.3） ───────────────────────────
+
+def _pid_of(args: dict) -> str:
+    pid = str(args.get("project_id") or "").strip()
+    if not pid:
+        raise OwlError("缺少参数 project_id")
+    return urllib.parse.quote(pid, safe="")
+
+
+def _preview_brief(pv: dict | None) -> dict | None:
+    if not isinstance(pv, dict):
+        return None
+    out = _pick(pv, ["token", "stl_url", "step_url", "meta", "line"])
+    if isinstance(pv.get("code"), str):
+        out["lines"] = len(pv["code"].splitlines())
+    return out
+
+
+def _feat_brief(f: dict) -> dict:
+    nums = [{"id": n.get("id"), "label": n.get("label"), "value": n.get("value")} for n in (f.get("numeric") or [])]
+    return {"line": f.get("line"), "end_line": f.get("end_line"), "call": f.get("call"), "target": f.get("target"),
+            "suppressed": bool(f.get("suppressed")), "leaves_result": bool(f.get("stores") and "result" in (f.get("stores") or [])),
+            "numeric": nums, "text": f.get("text")}
+
+
+def _edit_brief(r: dict) -> dict:
+    out = {"ok": r.get("ok"), "changed": r.get("changed"), "reply": r.get("reply")}
+    if r.get("preview"):
+        out["preview"] = _preview_brief(r.get("preview"))
+    v = r.get("version")
+    if isinstance(v, dict):
+        out["version"] = {"version": v.get("version"), "note": v.get("note"),
+                          "bbox_mm": (v.get("meta") or {}).get("bbox"), "volume_mm3": (v.get("meta") or {}).get("volume")}
+        out["note"] = "已生成 v%s" % v.get("version")
+    if "features" in r:
+        out["features"] = [_feat_brief(f) for f in (r.get("features") or [])]
+    if "variables" in r:
+        out["variables"] = [_pick(x, ["name", "expr", "value", "line", "label"]) for x in (r.get("variables") or [])]
+    if "value" in r:
+        out["value"] = r.get("value")
+    if "branch" in r:
+        out["branch"] = _pick(r.get("branch") or {}, ["id", "name", "merged_into", "code"])
+    if "conflicts" in r:
+        out["conflicts"] = r.get("conflicts")
+    return out
+
+
+def tool_get_features(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/features" % _pid_of(args))
+    return {"version": r.get("version"), "features": [_feat_brief(f) for f in (r.get("features") or [])],
+            "variables": [_pick(x, ["name", "expr", "value", "line", "label"]) for x in (r.get("variables") or [])],
+            "code": r.get("code")}
+
+
+def tool_edit_feature(args: dict) -> dict:
+    line = args.get("line")
+    if not isinstance(line, int) or line < 1:
+        raise OwlError("缺少参数 line（特征起始行号，来自 get_features）")
+    body: dict = {"line": line, "preview": bool(args.get("preview"))}
+    if isinstance(args.get("values"), dict) and args["values"]:
+        body["values"] = args["values"]
+    if args.get("suppress") is not None:
+        body["suppress"] = bool(args["suppress"])
+    if args.get("note"):
+        body["note"] = str(args["note"])[:200]
+    if "values" not in body and "suppress" not in body:
+        raise OwlError("请提供 values（如 {\"n0\": 3}）或 suppress")
+    return _edit_brief(CLIENT.post("/api/projects/%s/features/edit" % _pid_of(args), body, timeout=300))
+
+
+def tool_insert_feature(args: dict) -> dict:
+    kind = str(args.get("kind") or "").strip()
+    if not kind:
+        raise OwlError("缺少参数 kind（如 hole / fillet / chamfer / shell / rib / boss）")
+    body = {"kind": kind, "params": args.get("params") or {}, "preview": bool(args.get("preview")),
+            "note": str(args.get("note") or "")[:200]}
+    if args.get("after_line") is not None:
+        body["after_line"] = int(args["after_line"])
+    return _edit_brief(CLIENT.post("/api/projects/%s/features/insert" % _pid_of(args), body, timeout=300))
+
+
+def tool_reorder_feature(args: dict) -> dict:
+    line = args.get("line")
+    if not isinstance(line, int):
+        raise OwlError("缺少参数 line")
+    direction = str(args.get("direction") or "up").lower()
+    if direction not in ("up", "down"):
+        raise OwlError("direction 只能是 up 或 down")
+    body = {"line": line, "direction": direction, "preview": bool(args.get("preview")),
+            "note": str(args.get("note") or "")[:200]}
+    return _edit_brief(CLIENT.post("/api/projects/%s/features/reorder" % _pid_of(args), body, timeout=300))
+
+
+def tool_pick_operation(args: dict) -> dict:
+    kind = str(args.get("kind") or "").strip().lower()
+    if not kind:
+        raise OwlError("缺少参数 kind（fillet / chamfer / hole / shell 等）")
+    pick = args.get("pick")
+    if not isinstance(pick, dict) or not pick.get("center"):
+        raise OwlError("缺少参数 pick（如 {\"type\":\"edge\",\"center\":[x,y,z]}，中心点取拾取元素中点）")
+    body = {"kind": kind, "pick": pick, "params": args.get("params") or {}, "preview": bool(args.get("preview")),
+            "note": str(args.get("note") or "")[:200]}
+    if args.get("after_line") is not None:
+        body["after_line"] = int(args["after_line"])
+    return _edit_brief(CLIENT.post("/api/projects/%s/pick-op" % _pid_of(args), body, timeout=300))
+
+
+def tool_direct_op(args: dict) -> dict:
+    op = str(args.get("op") or "").strip()
+    if not op:
+        raise OwlError("缺少参数 op（如 boolean_cylinder / boolean_box / offset / shell / mirror / linear_pattern 等）")
+    body = {"op": op, "params": args.get("params") or {}, "preview": bool(args.get("preview")),
+            "note": str(args.get("note") or "")[:200]}
+    return _edit_brief(CLIENT.post("/api/projects/%s/direct-op" % _pid_of(args), body, timeout=300))
+
+
+def tool_preview_code(args: dict) -> dict:
+    code = str(args.get("code") or "")
+    if not code.strip():
+        raise OwlError("code 不能为空")
+    r = CLIENT.post("/api/projects/%s/code/preview" % _pid_of(args), {"code": code}, timeout=300)
+    return {"ok": r.get("ok"), "preview": _preview_brief(r.get("preview"))}
+
+
+def tool_apply_code(args: dict) -> dict:
+    code = str(args.get("code") or "")
+    if not code.strip():
+        raise OwlError("code 不能为空")
+    body = {"code": code, "note": str(args.get("note") or "")[:300], "source": str(args.get("source") or "manual")}
+    return _edit_brief(CLIENT.post("/api/projects/%s/code/apply" % _pid_of(args), body, timeout=300))
+
+
+def tool_list_variables(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/variables" % _pid_of(args))
+    return {"variables": [_pick(x, ["name", "expr", "value", "line", "label"]) for x in (r.get("variables") or [])]}
+
+
+def tool_set_variable(args: dict) -> dict:
+    name = str(args.get("name") or "").strip()
+    expr = str(args.get("expr") if args.get("expr") is not None else "").strip()
+    if not name or not expr:
+        raise OwlError("缺少参数 name 或 expr")
+    body = {"name": name, "expr": expr, "preview": bool(args.get("preview")), "note": str(args.get("note") or "")[:200]}
+    return _edit_brief(CLIENT.post("/api/projects/%s/variables" % _pid_of(args), body, timeout=300))
+
+
+def tool_list_configs(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/configs" % _pid_of(args))
+    return {"schema": r.get("schema") or [],
+            "configs": [_pick(c, ["id", "name", "values", "note", "meta"]) for c in (r.get("configs") or [])]}
+
+
+def tool_compare_configs(args: dict) -> dict:
+    r = CLIENT.post("/api/projects/%s/configs/compare" % _pid_of(args), {}, timeout=600)
+    cols = [_pick(c, ["id", "name", "ok", "error", "bbox", "volume_cm3", "area_cm2", "mass_g", "cost_total", "estimate"])
+            for c in (r.get("columns") or [])]
+    return {"columns": cols, "param_rows": r.get("param_rows"), "metric_rows": r.get("metric_rows")}
+
+
+def tool_apply_config(args: dict) -> dict:
+    cid = args.get("config_id")
+    if cid is None:
+        raise OwlError("缺少参数 config_id（来自 list_configs）")
+    q = "?preview=true" if args.get("preview") else ""
+    r = CLIENT.post("/api/projects/%s/configs/%d/apply%s" % (_pid_of(args), int(cid), q), {}, timeout=300)
+    out = _edit_brief(r)
+    if r.get("config"):
+        out["config"] = _pick(r["config"], ["id", "name", "values", "meta"])
+    return out
+
+
+def tool_mesh_analyze(args: dict) -> dict:
+    q = _pick(args, ["version"])
+    r = CLIENT.get("/api/projects/%s/mesh/analyze" % _pid_of(args), q)
+    return _pick(r, ["ok", "version", "triangles", "vertices", "watertight", "boundary_edges", "nonmanifold_edges",
+                     "inverted", "bbox", "issues", "wall", "support", "processed"])
+
+
+def tool_mesh_process(args: dict) -> dict:
+    ops = args.get("ops")
+    if ops is None:
+        ops = ["repair"]
+    if not isinstance(ops, list) or not ops:
+        raise OwlError("ops 必须是非空数组，元素取自 repair / simplify / orient / bed")
+    body = {"ops": ops, "simplify_ratio": float(args.get("simplify_ratio", 0.5) or 0.5)}
+    if args.get("version") is not None:
+        body["version"] = int(args["version"])
+    r = CLIENT.post("/api/projects/%s/mesh/process" % _pid_of(args), body, timeout=600)
+    res = r.get("result") or {}
+    return {"ok": r.get("ok"), "logs": r.get("logs"), "processed": r.get("processed"),
+            "result": _pick(res, ["triangles", "watertight", "boundary_edges", "nonmanifold_edges", "bbox", "issues",
+                                  "wall", "support"])}
+
+
+def tool_list_branches(args: dict) -> dict:
+    r = CLIENT.get("/api/projects/%s/branches" % _pid_of(args))
+    return {"branches": [_pick(b, ["id", "name", "is_default", "merged_into", "base_version", "note", "lines", "updated_at"])
+                         for b in (r.get("branches") or [])]}
+
+
 # ─────────────────────────── 工具定义 ───────────────────────────
 
 def _schema(props: dict | None = None, required: list[str] | None = None) -> dict:
@@ -517,6 +717,146 @@ TOOLS = [
         }),
         "fn": tool_import_model,
     },
+    {
+        "name": "get_features",
+        "description": "读取项目脚本的特征树（每个特征的起止行号、调用、可编辑数值 n0/n1… 及其标签、是否被抑制）与变量表。编辑特征前先调用它取得 line 与 numeric id。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_get_features,
+    },
+    {
+        "name": "edit_feature",
+        "description": "编辑特征树中的某个特征：按 values（如 {\"n0\": 3}，key 为 numeric id 或标签）修改数值，或 suppress=true/false 抑制/恢复。preview=true 只生成预览不建版本；否则生成新版本。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "line": {"type": "integer", "description": "特征起始行号（来自 get_features）"},
+            "values": {"type": "object", "description": "数值修改，如 {\"n0\": 3}", "additionalProperties": True},
+            "suppress": {"type": "boolean", "description": "true=抑制该特征，false=恢复"},
+            "preview": {"type": "boolean", "description": "只预览不落库（默认 false）"},
+            "note": {"type": "string"},
+        }, ["project_id", "line"]),
+        "fn": tool_edit_feature,
+    },
+    {
+        "name": "insert_feature",
+        "description": "插入新特征（hole 孔 / fillet 倒圆 / chamfer 倒角 / shell 抽壳 / boss 凸台 / rib 加强筋等）。after_line 省略则追加到末尾；preview=true 只预览。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "kind": {"type": "string", "description": "特征类型，如 hole / fillet / chamfer / shell / boss / rib"},
+            "params": {"type": "object", "description": "特征参数，如 {\"d\": 6, \"depth\": 12, \"x\": 0, \"y\": 0, \"z\": -1}", "additionalProperties": True},
+            "after_line": {"type": "integer", "description": "插到该行特征之后（可选）"},
+            "preview": {"type": "boolean"},
+            "note": {"type": "string"},
+        }, ["project_id", "kind"]),
+        "fn": tool_insert_feature,
+    },
+    {
+        "name": "reorder_feature",
+        "description": "上移/下移特征（up / down）。若交换会破坏依赖（例如把倒圆移到实体创建之前）会被拒绝。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "line": {"type": "integer"},
+            "direction": {"type": "string", "enum": ["up", "down"]},
+            "preview": {"type": "boolean"},
+            "note": {"type": "string"},
+        }, ["project_id", "line", "direction"]),
+        "fn": tool_reorder_feature,
+    },
+    {
+        "name": "pick_operation",
+        "description": "拾取驱动编辑：根据拾取到的边/面中心点，在模型上追加（或插入到 after_line 之后）倒圆/倒角/打孔等操作。边倒圆时 pick.center 取边中点；打孔时 pick.center 取面中心。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "kind": {"type": "string", "description": "fillet / chamfer / hole 等"},
+            "pick": {"type": "object", "description": "拾取元素，如 {\"type\": \"edge\", \"center\": [x, y, z]}", "additionalProperties": True},
+            "params": {"type": "object", "description": "操作参数，如倒圆 {\"radius\": 2, \"tol\": 1.5} 或孔 {\"d\": 6, \"depth\": 10, \"axis\": \"z\"}", "additionalProperties": True},
+            "after_line": {"type": "integer"},
+            "preview": {"type": "boolean"},
+            "note": {"type": "string"},
+        }, ["project_id", "kind", "pick"]),
+        "fn": tool_pick_operation,
+    },
+    {
+        "name": "direct_op",
+        "description": "直接编辑与布尔：整体偏移/抽壳/增厚、倒圆倒角、基本体（圆柱/盒）加减、分割/炸开/合并/镜像/阵列。op 名称如 boolean_cylinder / boolean_box / offset / shell / mirror / linear_pattern。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "op": {"type": "string"},
+            "params": {"type": "object", "additionalProperties": True},
+            "preview": {"type": "boolean"},
+            "note": {"type": "string"},
+        }, ["project_id", "op"]),
+        "fn": tool_direct_op,
+    },
+    {
+        "name": "preview_code",
+        "description": "预览一段 build123d 脚本的运行结果（包围盒/体积/孔数），不创建版本。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "code": {"type": "string"}}, ["project_id", "code"]),
+        "fn": tool_preview_code,
+    },
+    {
+        "name": "apply_code",
+        "description": "把 build123d 脚本确认落库为新版本（先 preview_code 检查再 apply_code 更稳妥）。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "code": {"type": "string"}, "note": {"type": "string"},
+                                "source": {"type": "string", "description": "feature / sketch / direct / manual / ai / config"}},
+                               ["project_id", "code"]),
+        "fn": tool_apply_code,
+    },
+    {
+        "name": "list_variables",
+        "description": "读取项目脚本顶层的参数变量表（名称、表达式、当前值、注释标签）。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_list_variables,
+    },
+    {
+        "name": "set_variable",
+        "description": "修改变量表达式的值（支持四则运算表达式，如 8*2+1）并重建模型；preview=true 只预览。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "name": {"type": "string"}, "expr": {"type": "string"},
+                                "preview": {"type": "boolean"}, "note": {"type": "string"}},
+                               ["project_id", "name", "expr"]),
+        "fn": tool_set_variable,
+    },
+    {
+        "name": "list_configs",
+        "description": "列出项目的参数配置表（多变体方案：名称、参数取值、上次构建的指标）及可配置参数 schema。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_list_configs,
+    },
+    {
+        "name": "compare_configs",
+        "description": "批量运行所有配置方案，返回并排对比表（包围盒/体积/面积/质量/成本），用于方案选型。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_compare_configs,
+    },
+    {
+        "name": "apply_config",
+        "description": "把某个配置方案的参数应用到项目并重建（preview=true 只预览），生成新版本。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "config_id": {"type": "integer"}, "preview": {"type": "boolean"}},
+                               ["project_id", "config_id"]),
+        "fn": tool_apply_config,
+    },
+    {
+        "name": "mesh_analyze",
+        "description": "对项目 STL 网格做打印前分析：是否水密、开放边/非流形边、退化面、壁厚估算与悬垂支撑提示。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID, "version": {"type": "integer"}}, ["project_id"]),
+        "fn": tool_mesh_analyze,
+    },
+    {
+        "name": "mesh_process",
+        "description": "打印前网格处理：repair 修复 / simplify 简化（保持水密）/ orient 自动摆向 / bed 落到工作台 Z=0，返回处理后的分析结果与可下载 STL 地址。",
+        "inputSchema": _schema({
+            "project_id": S_PROJECT_ID,
+            "ops": {"type": "array", "items": {"type": "string", "enum": ["repair", "simplify", "orient", "bed"]}},
+            "simplify_ratio": {"type": "number", "description": "简化比例 0.02~0.95，默认 0.5"},
+            "version": {"type": "integer"},
+        }, ["project_id", "ops"]),
+        "fn": tool_mesh_process,
+    },
+    {
+        "name": "list_branches",
+        "description": "列出项目的设计分支（名称、是否主分支、是否已合并、行数、更新时间）。",
+        "inputSchema": _schema({"project_id": S_PROJECT_ID}, ["project_id"]),
+        "fn": tool_list_branches,
+    },
 ]
 _TOOL_MAP = {t["name"]: t for t in TOOLS}
 
@@ -542,7 +882,7 @@ def handle(msg: dict) -> dict | None:
             "protocolVersion": pv if isinstance(pv, str) else PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": "Owl-cad 参数化 3D 建模：list_templates → create_project_from_template → update_project_params → get_analysis / get_quote / export_file。",
+            "instructions": "Owl-cad 参数化 3D 建模：list_templates → create_project_from_template → update_project_params → get_analysis / get_quote / export_file；高级编辑：get_features / edit_feature / insert_feature / set_variable / compare_configs / mesh_analyze。",
         })
     if is_notification:
         return None

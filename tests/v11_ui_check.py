@@ -116,7 +116,7 @@ def main():
         page.goto(BASE + "/templates", wait_until="networkidle")
         page.wait_for_selector("text=参数化模板库", timeout=15000)
         page.wait_for_timeout(400)
-        check(page.locator(".head > .btn").count() == 1, "模板库顶栏有「新建代码模板」按钮")
+        check(page.locator(".head .btn:has-text('新建代码模板')").count() == 1, "模板库顶栏有「新建代码模板」按钮")
         page.click("button:has-text('新建代码模板')")
         page.wait_for_selector(".modal .batch-ta", timeout=5000)
         page.fill('.modal input[placeholder="例如：可调铰链座"]', "UI 测试方盒 %d" % (int(time.time()) % 10000))

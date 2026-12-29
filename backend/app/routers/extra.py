@@ -24,7 +24,7 @@ from .. import config, exports, llm, materials, params as params_mod, templates 
 from ..categories import CATEGORIES, DEFAULT_CATEGORY, get_category
 from ..database import get_db
 from ..generation import clean_outputs, output_paths, run_to_dir, short_error
-from ..models import Activity, ApiToken, Message, Project, Share, User, UserTemplate, Version, Webhook, new_id, now_utc
+from ..models import Activity, ApiToken, Message, Project, ProjectSetting, Share, User, UserTemplate, Version, Webhook, new_id, now_utc
 from ..runner import run_code
 from ..schemas import (
     AnalysisReviewIn, BatchCreateIn, ImportIn, ModelImportIn, OwlpackImportIn, ParamsApplyIn, ShareCreateIn,
@@ -629,6 +629,21 @@ def _analysis_payload(db, user, p: Project, version: int | None, material: str |
         spec = load_json(p.spec, {}) or {}
     stl_info = _local_stl_info(p.id, v.version)
     schema = params_mod.parse_params(code)
+    # 外观/材料覆盖：未显式传参时采用项目保存的覆盖设置
+    appearance = {}
+    try:
+        row = db.query(ProjectSetting).filter(ProjectSetting.project_id == p.id, ProjectSetting.key == "appearance").first()
+        if row is not None:
+            appearance = json.loads(row.value or "{}") or {}
+    except Exception:  # noqa: BLE001
+        appearance = {}
+    if isinstance(appearance, dict):
+        if not material and appearance.get("material"):
+            material = appearance.get("material")
+        if not process and appearance.get("process"):
+            process = appearance.get("process")
+        if infill in (None, 25) and appearance.get("infill") and int(appearance.get("infill")) != 25:
+            infill = int(appearance.get("infill"))
     est = materials.estimate(meta, material, process, p.category, infill, batch, stl_info)
     dfm = materials.dfm_checks(meta, code, p.category, spec, stl_info,
                                (est.get("material") or {}).get("key"), (est.get("process") or {}).get("key"), schema)
@@ -639,6 +654,7 @@ def _analysis_payload(db, user, p: Project, version: int | None, material: str |
     score = max(0, 100 - counts["error"] * 35 - counts["warn"] * 10 - counts["info"] * 2)
     return {"project_id": p.id, "version": v.version, "note": v.note or "", "meta": meta, "schema": schema, "spec": spec,
             "estimate": est, "dfm": dfm, "counts": counts, "score": score,
+            "appearance": appearance if isinstance(appearance, dict) else {},
             "materials": materials.material_list(), "processes": materials.process_list()}
 
 

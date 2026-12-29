@@ -128,7 +128,10 @@ def main():
         names = [t["name"] for t in r["result"]["tools"]]
         need = ["list_templates", "create_project_from_template", "update_project_params", "get_analysis",
                 "get_quote", "export_file", "list_calculators", "run_calculator", "import_model"]
-        check(all(n in names for n in need) and len(names) == 14, "tools/list (%d): %s" % (len(names), names))
+        need += ["get_features", "edit_feature", "insert_feature", "pick_operation", "direct_op", "preview_code",
+                 "apply_code", "list_variables", "set_variable", "list_configs", "compare_configs", "mesh_analyze",
+                 "mesh_process", "list_branches"]
+        check(all(n in names for n in need) and len(names) == 30, "tools/list (%d): %s" % (len(names), names))
 
         err, data, _ = m.call("list_templates")
         check(not err and data and data["count"] == 40, "list_templates count 40")
@@ -174,6 +177,48 @@ def main():
 
         err, data, _ = m.call("import_model", {"path": out_step, "name": "MCP 导入件", "category": "mechanical"})
         check(not err and data["project"]["name"] == "MCP 导入件" and data["project"]["volume_mm3"] > 0, "import_model step")
+
+        # ── v1.3 高级编辑工具 ──
+        box_code = "from build123d import *\nHEIGHT = 10  # 高度\nresult = Box(60, 40, HEIGHT)\n"
+        err, data, _ = m.call("preview_code", {"project_id": pid, "code": box_code})
+        check(not err and data["preview"]["meta"]["bbox"] == [60.0, 40.0, 10.0] and data["preview"]["meta"]["volume_cm3"] == 24.0,
+              "preview_code box: %s" % (data,))
+        err, data, _ = m.call("apply_code", {"project_id": pid, "code": box_code, "note": "MCP 代码"})
+        check(not err and data.get("version", {}).get("version") == 3 and len(data.get("features") or []) >= 1, "apply_code -> v3")
+        err, data, _ = m.call("get_features", {"project_id": pid})
+        feats = (data or {}).get("features") or []
+        boxf = next((f for f in feats if f.get("call") == "Box"), None)
+        check(not err and boxf and len(boxf["numeric"]) == 2, "get_features parsed Box: %s" % feats)
+        err, data, _ = m.call("edit_feature", {"project_id": pid, "line": boxf["line"], "values": {"n1": 50}, "preview": True})
+        check(not err and data.get("preview", {}).get("meta", {}).get("bbox", [0, 0, 0])[1] == 50, "edit_feature preview: %s" % (data,))
+        err, data, _ = m.call("insert_feature", {"project_id": pid, "kind": "hole", "after_line": boxf["line"],
+                                                  "params": {"d": 6, "depth": 12, "x": 0, "y": 0, "z": -1}, "preview": True})
+        check(not err and data.get("preview", {}).get("meta", {}).get("volume_cm3", 99) < 24.0, "insert_feature hole preview")
+        err, data, _ = m.call("pick_operation", {"project_id": pid, "kind": "fillet", "pick": {"type": "edge", "center": [30, 20, 0]},
+                                                  "params": {"radius": 2, "tol": 1.5}, "preview": True})
+        check(not err and data.get("preview", {}).get("token"), "pick_operation fillet preview: %s" % (data if err else "",))
+        err, data, dtext = m.call("direct_op", {"project_id": pid, "op": "boolean_cylinder",
+                                                "params": {"d": 6, "h": 20, "x": 15, "y": 15, "z": 0}, "preview": True})
+        check(not err and data.get("preview", {}).get("meta", {}).get("volume_cm3", 99) < 24.0, "direct_op boolean preview: %s" % (data.get("preview", {}).get("meta") if not err else dtext[:160]))
+        err, data, _ = m.call("list_variables", {"project_id": pid})
+        check(not err and any(v["name"] == "HEIGHT" and v["value"] == 10 for v in data.get("variables", [])), "list_variables HEIGHT=10")
+        err, data, _ = m.call("set_variable", {"project_id": pid, "name": "HEIGHT", "expr": "12", "preview": True})
+        check(not err and data.get("value") == 12 and data["preview"]["meta"]["bbox"][2] == 12, "set_variable preview HEIGHT=12")
+        err, data, _ = m.call("set_variable", {"project_id": pid, "name": "NOPE", "expr": "1"})
+        check(err, "set_variable unknown variable -> isError")
+        err, data, _ = m.call("list_configs", {"project_id": pid})
+        check(not err and isinstance(data.get("schema"), list) and data.get("configs") == [], "list_configs empty schema")
+        err, data, _ = m.call("compare_configs", {"project_id": pid})
+        check(not err and data.get("columns") == [] and "metric_rows" in data, "compare_configs empty")
+        err, data, _ = m.call("list_branches", {"project_id": pid})
+        check(not err and any(b["name"] == "main" and b["is_default"] for b in data.get("branches", [])), "list_branches main auto")
+        err, data, _ = m.call("mesh_analyze", {"project_id": pid})
+        check(not err and data.get("watertight") and data.get("triangles", 0) > 10 and isinstance(data.get("wall"), dict), "mesh_analyze watertight")
+        err, data, _ = m.call("mesh_process", {"project_id": pid, "ops": ["repair", "simplify", "orient", "bed"], "simplify_ratio": 0.5})
+        check(not err and data.get("result", {}).get("watertight") and data["result"]["triangles"] <= data["processed"]["before"]
+              and data["processed"].get("token"), "mesh_process watertight & on bed: %s" % (data.get("result", {}).get("triangles"),))
+        err, data, _ = m.call("mesh_process", {"project_id": pid, "ops": []})
+        check(err, "mesh_process empty ops -> isError")
 
         r = m.send("tools/call", {"name": "no_such_tool", "arguments": {}})
         check(r.get("error", {}).get("code") == -32602, "unknown tool -> -32602")

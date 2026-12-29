@@ -52,6 +52,28 @@ def _save_model_version(db, p, nv, code, meta, note, source="chat", concept_id=0
     return v
 
 
+def _chat_context(context: str, selected) -> str:
+    """把界面上下文/选中元素拼到用户消息末尾，帮助模型理解意图。"""
+    parts = []
+    if context and context.strip():
+        parts.append("【界面上下文】" + context.strip()[:1500])
+    lines = []
+    for s in (selected or [])[:8]:
+        if not isinstance(s, dict):
+            continue
+        try:
+            c = s.get("center") or []
+            cs = "(%.1f, %.1f, %.1f)" % (float(c[0]), float(c[1]), float(c[2])) if len(c) >= 3 else ""
+            lines.append("- %s %s %s" % (s.get("kind", ""), s.get("type", ""), cs))
+        except Exception:  # noqa: BLE001
+            continue
+    if lines:
+        parts.append("【用户当前在 3D 视图中选中的元素】\n" + "\n".join(lines))
+    if not parts:
+        return ""
+    return "\n\n" + "\n\n".join(parts) + "\n请结合以上上下文理解用户意图。"
+
+
 # ────────────────────────────── 对话 ──────────────────────────────
 @router.post("/{pid}/chat")
 def chat(pid: str, data: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -62,6 +84,8 @@ def chat(pid: str, data: ChatIn, user: User = Depends(get_current_user), db: Ses
     mode = data.mode if data.mode in ("auto", "model", "concept") else "auto"
     cat_key = p.category if p.category in CATEGORIES else DEFAULT_CATEGORY
     cat = CATEGORIES[cat_key]
+    ctx = _chat_context(data.context, data.selected)
+    gen_msg = msg + ctx
 
     um = _add_message(db, p.id, "user", msg)
     user_msg = message_payload(um)
@@ -72,13 +96,13 @@ def chat(pid: str, data: ChatIn, user: User = Depends(get_current_user), db: Ses
             am = _add_message(db, p.id, "assistant", text, "text")
             return {"kind": "nochange", "reply": text, "changed": False, "version": None,
                     "user_message": user_msg, "assistant_message": message_payload(am), "concept": None}
-        return _chat_concept(db, p, msg, user_msg)
+        return _chat_concept(db, p, gen_msg if ctx else msg, user_msg)
 
     # ── 直接生成/修改 3D 模型 ──
     nv = next_version(db, p)
     out = _fresh_version_dir(db, p, nv)
     try:
-        res = generate_model(msg, p.code, category=cat_key, out_dir=out,
+        res = generate_model(gen_msg, p.code, category=cat_key, out_dir=out,
                              template_id=p.template_id or "", template_params=p.template_params or "{}")
     except Exception as e:  # noqa: BLE001
         res = {"kind": "error", "reply": "生成失败：%s" % short_error(str(e)), "error": str(e)}

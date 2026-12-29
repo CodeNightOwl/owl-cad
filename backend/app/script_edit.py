@@ -1,0 +1,816 @@
+# -*- coding: utf-8 -*-
+"""源码级特征编辑：解析顶层语句、改数值/参数、抑制/启用、回滚、插入特征、重排序与依赖分析。
+
+全部操作基于 Python AST，不执行用户脚本；是否几何有效由调用方用沙箱验证。
+"""
+from __future__ import annotations
+
+import ast
+import math
+import re
+
+_BUILTINS = set(dir(__builtins__)) if not isinstance(__builtins__, dict) else set(__builtins__.keys())
+_BUILTINS |= {"True", "False", "None"}
+_MATH_NAMES = {"math", "pi", "sin", "cos", "tan", "sqrt", "radians", "degrees", "ceil", "floor", "fabs", "pow"}
+
+
+def _fmt(v) -> str:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if not math.isfinite(f):
+        raise ValueError("数值必须是有限数")
+    is_int = isinstance(v, int) or (isinstance(v, str) and re.match(r"^-?\d+$", v.strip()) is not None)
+    if abs(f - round(f)) < 1e-9:
+        return "%d" % int(round(f)) if is_int else "%.1f" % f
+    return ("%.6f" % f).rstrip("0").rstrip(".")
+
+
+def _line_offsets(src: str):
+    offs = [0]
+    for ln in src.splitlines(keepends=True):
+        offs.append(offs[-1] + len(ln))
+    return offs
+
+
+def _char_col(line_text: str, byte_col: int) -> int:
+    return len(line_text.encode("utf-8")[:byte_col].decode("utf-8", "ignore"))
+
+
+def _node_span(src: str, node) -> tuple[int, int]:
+    lines = src.splitlines(keepends=True)
+    offs = _line_offsets(src)
+    l1, c1 = node.lineno - 1, _char_col(lines[node.lineno - 1], node.col_offset)
+    l2, c2 = node.end_lineno - 1, _char_col(lines[node.end_lineno - 1], node.end_col_offset)
+    return offs[l1] + c1, offs[l2] + c2
+
+
+def _stmt_span(src: str, stmt) -> tuple[int, int]:
+    """语句完整文本范围（含前导缩进到行首、结尾换行前）。"""
+    lines = src.splitlines(keepends=True)
+    offs = _line_offsets(src)
+    start = offs[stmt.lineno - 1]
+    last = lines[stmt.end_lineno - 1]
+    body = last.rstrip("\r\n")
+    end = offs[stmt.end_lineno - 1] + len(body)
+    return start, end
+
+
+def _is_suppressed_block(stmt) -> bool:
+    if not isinstance(stmt, ast.If):
+        return False
+    t = stmt.test
+    if not (isinstance(t, ast.Constant) and t.value is False):
+        return False
+    try:
+        seg = ast.get_source_segment(_CUR_SRC, stmt) or ""
+    except Exception:  # noqa: BLE001
+        seg = ""
+    return "owl-suppressed" in seg.splitlines()[0] if seg else False
+
+
+_CUR_SRC = ""
+
+
+def _names_used(stmt) -> set[str]:
+    out = set()
+    for n in ast.walk(stmt):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            out.add(n.id)
+    return out - _BUILTINS
+
+
+def _names_store(stmt) -> set[str]:
+    out = set()
+    for n in ast.walk(stmt):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Param)):
+            out.add(n.id)
+    for n in ast.walk(stmt):
+        if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                out.add((a.asname or a.name).split(".")[0])
+        if isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                if a.name != "*":
+                    out.add(a.asname or a.name)
+    return out
+
+
+def _call_name(node) -> str:
+    fn = node.func if isinstance(node, ast.Call) else None
+    if fn is None:
+        return ""
+    if isinstance(fn, ast.Name):
+        return fn.id
+    if isinstance(fn, ast.Attribute):
+        base = fn.value
+        if isinstance(base, ast.Name):
+            return "%s.%s" % (base.id, fn.attr)
+        return fn.attr
+    return ""
+
+
+def _first_call(stmt) -> str:
+    if isinstance(stmt, (ast.With, ast.For, ast.If)):
+        inner = getattr(stmt, "body", [])
+        for s in inner:
+            if not isinstance(s, (ast.Pass,)):
+                c = _first_call(s)
+                if c:
+                    return c
+        return ""
+    if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr)):
+        return ""
+    val = getattr(stmt, "value", None)
+    if isinstance(val, ast.Call):
+        return _call_name(val)
+    # x = result + corner_bosses(...) → 找最外层出现的首个已知函数调用
+    for n in ast.walk(stmt):
+        if isinstance(n, ast.Call):
+            nm = _call_name(n)
+            if nm and nm not in ("range", "float", "int", "str", "print"):
+                return nm
+    return ""
+
+
+class _LiteralCollector(ast.NodeVisitor):
+    """收集语句内可编辑的数值字面量，并尽量给出可读标签。"""
+
+    def __init__(self):
+        self.items: list[dict] = []
+        self.parents: dict[int, ast.AST] = {}
+
+    def collect(self, stmt):
+        self._map(stmt, None)
+        self._walk(stmt)
+        return self.items
+
+    def _map(self, node, parent):
+        self.parents[id(node)] = parent
+        for ch in ast.iter_child_nodes(node):
+            self._map(ch, node)
+
+    def _label(self, node):
+        p = self.parents.get(id(node))
+        if isinstance(p, ast.UnaryOp) and isinstance(p.op, ast.USub):
+            node = p
+            p = self.parents.get(id(p))
+        # 找到最近的 Call
+        cur = p
+        depth = 0
+        while cur is not None and not isinstance(cur, ast.Call) and depth < 2:
+            cur = self.parents.get(id(cur))
+            depth += 1
+        if isinstance(cur, ast.Call):
+            nm = _call_name(cur)
+            for kw in cur.keywords:
+                if kw.arg and self._contains(kw.value, node):
+                    return "%s(%s=)" % (nm, kw.arg)
+            for i, a in enumerate(cur.args):
+                if self._contains(a, node):
+                    return "%s(参数%d)" % (nm, i + 1)
+            return nm or "数值"
+        if isinstance(p, ast.keyword) and p.arg:
+            return p.arg
+        if isinstance(p, ast.Assign):
+            for t in p.targets:
+                if isinstance(t, ast.Name):
+                    return t.id
+        if isinstance(p, ast.Subscript) or isinstance(self.parents.get(id(p)), ast.Subscript):
+            return "下标/坐标"
+        return "数值"
+
+    @staticmethod
+    def _contains(container, target) -> bool:
+        if container is target:
+            return True
+        for n in ast.walk(container):
+            if n is target:
+                return True
+        return False
+
+    def _walk(self, node):
+        if isinstance(node, ast.Constant) and _is_number(node.value) and not isinstance(node.value, bool):
+            self.items.append({"node": node, "label": self._label(node), "value": node.value})
+            return
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant) \
+                and _is_number(node.operand.value) and not isinstance(node.operand.value, bool):
+            self.items.append({"node": node, "label": self._label(node), "value": -node.operand.value})
+            return
+        for ch in ast.iter_child_nodes(node):
+            if isinstance(node, ast.JoinedStr):
+                continue
+            self._walk(ch)
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def parse_features(code: str) -> list[dict]:
+    """返回顶层可编辑特征（排除 import / 简单数值常量赋值）。"""
+    global _CUR_SRC
+    _CUR_SRC = code or ""
+    src = code or ""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        return [{"index": 0, "line": e.lineno or 1, "end_line": e.lineno or 1, "error": "语法错误：%s" % e.msg,
+                 "is_feature": False, "text": "", "numeric": [], "variables": [], "suppressed": False, "call": ""}]
+    feats: list[dict] = []
+    var_table: dict[str, float | None] = {}
+    defined: set[str] = set()
+    idx = 0
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            defined |= _names_store(stmt)
+            continue
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined |= _names_store(stmt)
+            continue
+        sup = False
+        inner = [stmt]
+        if _is_suppressed_block(stmt):
+            sup = True
+            inner = stmt.body
+        num_items = []
+        calls = []
+        uses = set()
+        stores = set()
+        for s in inner:
+            uses |= _names_used(s)
+            stores |= _names_store(s)
+            calls.append(_first_call(s))
+        # 收集数值字面量（用第一层语句）
+        coll = _LiteralCollector()
+        for s in inner:
+            for it in coll.collect(s):
+                num_items.append(it)
+        # 简单数值常量赋值不当作特征（顶部参数由参数面板管理）
+        is_const = False
+        if len(inner) == 1 and isinstance(inner[0], (ast.Assign, ast.AnnAssign)):
+            val = inner[0].value
+            if val is not None and not any(isinstance(n, ast.Call) for n in ast.walk(val)):
+                targets = inner[0].targets if isinstance(inner[0], ast.Assign) else [inner[0].target]
+                if all(isinstance(t, ast.Name) for t in targets):
+                    is_const = True
+                    try:
+                        v = _safe_eval(val, var_table)
+                    except Exception:  # noqa: BLE001
+                        v = None
+                    for t in targets:
+                        var_table[t.id] = v
+                    defined |= {t.id for t in targets}
+        # 依赖：使用但未在本语句赋值、且此前已定义的变量
+        deps = sorted(n for n in uses if n in defined and n not in stores)
+        # 数值字段
+        nums = []
+        for ni, it in enumerate(num_items):
+            node = it["node"]
+            a, b = _node_span(src, node)
+            nums.append({"id": "n%d" % ni, "label": it["label"], "value": it["value"],
+                         "line": node.lineno, "span": [a, b]})
+        start, end = stmt.lineno, stmt.end_lineno
+        text = src.splitlines()[start - 1:end]
+        raw = "\n".join(text)
+        if len(raw) > 400:
+            raw = raw[:400] + "…"
+        fn = next((c for c in calls if c), "")
+        is_feat = not is_const and (fn != "" or bool(stores))
+        if not is_const:
+            defined |= stores
+            feats.append({
+                "index": idx, "line": start, "end_line": end, "call": fn, "target": ",".join(sorted(stores)),
+                "text": raw, "numeric": nums, "is_feature": is_feat, "suppressed": sup,
+                "deps": deps, "uses": sorted(uses), "stores": sorted(stores),
+            })
+            idx += 1
+    return feats
+
+
+def feature_list(code: str) -> list[dict]:
+    """前端用：去掉内部 span 字段。"""
+    out = []
+    for f in parse_features(code):
+        g = dict(f)
+        g["numeric"] = [{k: v for k, v in n.items() if k != "span"} for n in f.get("numeric") or []]
+        out.append(g)
+    return out
+
+
+def _top_stmt_at(tree, line: int):
+    best = None
+    for stmt in tree.body:
+        if stmt.lineno <= line <= stmt.end_lineno:
+            best = stmt
+            break
+        if stmt.lineno <= line:
+            best = stmt
+    return best
+
+
+def _top_stmt_containing_exact(tree, line: int):
+    for stmt in tree.body:
+        if stmt.lineno == line:
+            return stmt
+    return _top_stmt_at(tree, line)
+
+
+def feature_numeric(code: str, line: int) -> dict:
+    """按语句起始行号读取该语句的可编辑数值列表。"""
+    for f in parse_features(code):
+        if f["line"] == line:
+            return f
+    return {}
+
+
+def edit_feature(code: str, line: int, values: dict | None = None, suppress: bool | None = None) -> str:
+    """修改指定特征行（起始行）的数值参数；suppress=True 抑制 / False 恢复。"""
+    global _CUR_SRC
+    src = code or ""
+    _CUR_SRC = src
+    tree = ast.parse(src)
+    target = None
+    for stmt in tree.body:
+        if stmt.lineno == line:
+            target = stmt
+            break
+    if target is None:
+        # 允许传入语句内部的行号
+        target = _top_stmt_at(tree, line)
+    if target is None:
+        raise ValueError("未找到第 %s 行的特征" % line)
+    actual_line = target.lineno
+    # 若目标是抑制块，取其内部原始语句来改参数
+    is_sup = _is_suppressed_block(target)
+    work = target.body[0] if is_sup and len(target.body) == 1 else target
+    edits: list[tuple[int, int, str]] = []
+    if values:
+        coll = _LiteralCollector()
+        items = coll.collect(work)
+        by_id = {"n%d" % i: it for i, it in enumerate(items)}
+        for k, raw in (values or {}).items():
+            it = by_id.get(str(k))
+            if it is None:
+                continue
+            try:
+                fv = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(fv):
+                continue
+            a, b = _node_span(src, it["node"])
+            edits.append((a, b, _fmt(fv)))
+    out = src
+    if edits:
+        # 去重并按偏移倒序替换
+        seen = set()
+        for a, b, rep in sorted(edits, key=lambda x: -x[0]):
+            if (a, b) in seen:
+                continue
+            seen.add((a, b))
+            out = out[:a] + rep + out[b:]
+    if suppress is not None:
+        # 重新解析（偏移可能已变）
+        tree2 = ast.parse(out)
+        t2 = None
+        for stmt in tree2.body:
+            if stmt.lineno == actual_line:
+                t2 = stmt
+                break
+        if t2 is None:
+            raise ValueError("未找到特征")
+        a, b = _stmt_span(out, t2)
+        seg = out[a:b]
+        cur_sup = _is_suppressed_block(t2)
+        if suppress and not cur_sup:
+            body = seg
+            indented = "\n".join("    " + ln for ln in body.splitlines())
+            new_seg = "if False:  # owl-suppressed\n" + indented
+            out = out[:a] + new_seg + out[b:]
+        elif not suppress and cur_sup:
+            # 取 If 体内语句并去掉 4 空格缩进
+            inner = t2.body
+            ia = _line_offsets(out)[inner[0].lineno - 1]
+            ib = _line_offsets(out)[inner[-1].end_lineno - 1] + len(out.splitlines(keepends=True)[inner[-1].end_lineno - 1].rstrip("\r\n"))
+            body_txt = out[ia:ib]
+            ded = "\n".join(ln[4:] if ln.startswith("    ") else ln for ln in body_txt.splitlines())
+            out = out[:a] + ded + out[b:]
+    return out
+
+
+def prefix_until(code: str, line: int) -> str:
+    """只保留到指定特征（含）的顶层语句，用于回滚预览。"""
+    src = code or ""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        raise ValueError("脚本语法错误：%s" % e.msg)
+    kept = []
+    lines = src.splitlines(keepends=True)
+    for stmt in tree.body:
+        if stmt.lineno <= line:
+            kept.append((stmt.lineno, stmt.end_lineno))
+        else:
+            break
+    if not kept:
+        raise ValueError("该位置之前没有可执行语句")
+    # 保留语句区间，并把跳过的区域裁掉（保留 import 等自然包含在开头）
+    out_lines: list[str] = []
+    cur = 1
+    for a, b in kept:
+        if a > cur:
+            out_lines.extend(lines[cur - 1:a - 1])
+        out_lines.extend(lines[a - 1:b])
+        cur = b + 1
+    # 若末尾截断在赋值表达式中间，检查 result 是否存在
+    text = "".join(out_lines)
+    if not re.search(r"^\s*result\s*=", text, re.M):
+        # 可能 result 由更早的 chain 构建，找最后一个赋值
+        pass
+    return text
+
+
+def insert_lines_after(code: str, line: int, snippet: str) -> str:
+    src = code or ""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        raise ValueError("脚本语法错误：%s" % e.msg)
+    stmt = None
+    for s in tree.body:
+        if s.lineno <= line <= s.end_lineno:
+            stmt = s
+            break
+    if stmt is None:
+        for s in tree.body:
+            if s.lineno <= line:
+                stmt = s
+    if stmt is None:
+        return src.rstrip("\n") + "\n" + snippet.rstrip("\n") + "\n"
+    lines = src.splitlines(keepends=True)
+    at = stmt.end_lineno  # 0-based index after this line
+    ins = snippet.rstrip("\n") + "\n"
+    out = "".join(lines[:at]) + ins + "".join(lines[at:])
+    return out
+
+
+def append_lines(code: str, snippet: str) -> str:
+    return (code or "").rstrip("\n") + "\n\n" + snippet.rstrip("\n") + "\n"
+
+
+def _selector_expr(selector: str, params: dict) -> str:
+    sel = (selector or "all").lower()
+    if sel == "vertical":
+        return "result.edges().filter_by(Axis.Z)"
+    if sel == "horizontal":
+        return "result.edges().filter_by(Axis.X) + result.edges().filter_by(Axis.Y)"
+    if sel == "top":
+        return "result.edges().group_by(Axis.Z)[-1]"
+    if sel == "bottom":
+        return "result.edges().group_by(Axis.Z)[0]"
+    if sel == "circle":
+        return "result.edges().filter_by(GeomType.CIRCLE)"
+    if sel == "near":
+        x, y, z = (float(params.get(k, 0) or 0) for k in ("x", "y", "z"))
+        tol = float(params.get("tol", 2.0) or 2.0)
+        return "[e for e in result.edges() if (e.center() - Vector(%s, %s, %s)).length <= %s]" % (
+            _fmt(x), _fmt(y), _fmt(z), _fmt(tol))
+    return "result.edges()"
+
+
+def op_snippet(kind: str, params: dict | None = None) -> str:
+    """生成高级特征代码片段（直接操作 result）。"""
+    p = params or {}
+    k = (kind or "").lower()
+    F = float
+    def g(key, default=0.0):
+        try:
+            return float(p.get(key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    if k == "fillet":
+        sel = _selector_expr(str(p.get("selector") or "vertical"), p)
+        return "_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒圆的边')\nresult = fillet(_edges, radius=%s)" % (sel, _fmt(g("radius", 1.0)))
+    if k == "chamfer":
+        sel = _selector_expr(str(p.get("selector") or "vertical"), p)
+        return "_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒角的边')\nresult = chamfer(_edges, length=%s)" % (sel, _fmt(g("length", 1.0)))
+    if k == "hole":
+        d, depth = g("d", 4.0), g("depth", 20.0)
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        axis = str(p.get("axis") or "z").lower()
+        rot = {"z": "", "x": "Rot(0, 90, 0) * ", "y": "Rot(-90, 0, 0) * "}.get(axis, "")
+        return ("_tool = Pos(%s, %s, %s) * %sCylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+                "result = result - _tool") % (_fmt(x), _fmt(y), _fmt(z), rot, _fmt(d / 2.0), _fmt(depth))
+    if k == "shell":
+        t = g("t", 2.0)
+        opening = str(p.get("opening") or "top").lower()
+        lines = [
+            "_bb = result.bounding_box()",
+            "_inner = offset(result, amount=-%s)" % _fmt(t),
+            "if _inner is None:\n    raise ValueError('抽壳失败：壁厚可能大于实体尺寸')",
+            "result = result - _inner",
+        ]
+        if opening in ("top", "bottom", "both"):
+            cap_h = t + 8.0
+            if opening in ("top", "both"):
+                lines += [
+                    "_cap = Pos(_bb.center().X, _bb.center().Y, _bb.max.Z - %s + %s / 2) * Box(_bb.size.X - %s, _bb.size.Y - %s, %s)" % (
+                        _fmt(t + 0.5), _fmt(cap_h), _fmt(2 * t), _fmt(2 * t), _fmt(cap_h)),
+                    "result = result - _cap",
+                ]
+            if opening in ("bottom", "both"):
+                lines += [
+                    "_cap = Pos(_bb.center().X, _bb.center().Y, _bb.min.Z + %s - %s / 2) * Box(_bb.size.X - %s, _bb.size.Y - %s, %s)" % (
+                        _fmt(t + 0.5), _fmt(cap_h), _fmt(2 * t), _fmt(2 * t), _fmt(cap_h)),
+                    "result = result - _cap",
+                ]
+        return "\n".join(lines)
+    if k == "pattern_linear":
+        dx, dy, dz = g("dx", 20.0), g("dy", 0.0), g("dz", 0.0)
+        n = max(2, min(60, int(g("count", 2))))
+        terms = " + ".join("Pos(%s, %s, %s) * _base" % (_fmt(i * dx), _fmt(i * dy), _fmt(i * dz)) for i in range(n))
+        return "_base = result\nresult = _base + %s" % terms
+    if k == "pattern_circular":
+        n = max(2, min(60, int(g("count", 6))))
+        cx, cy = g("cx", 0.0), g("cy", 0.0)
+        total = g("angle", 360.0)
+        terms = []
+        for i in range(n):
+            ang = total * i / n
+            terms.append("Pos(%s, %s, 0) * Rot(0, 0, %s) * Pos(%s, %s, 0) * _base" % (
+                _fmt(cx), _fmt(cy), _fmt(ang), _fmt(-cx), _fmt(-cy)))
+        return "_base = result\nresult = " + " + ".join(terms)
+    if k == "mirror":
+        plane = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
+        return "result = result + mirror(result, about=%s)" % plane
+    if k == "boolean_box":
+        mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
+        return ("_tool = Pos(%s, %s, %s) * Box(%s, %s, %s)\n%s") % (
+            _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("l", 20)), _fmt(g("w", 20)), _fmt(g("h", 20)), mode)
+    if k == "boolean_cylinder":
+        mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
+        return ("_tool = Pos(%s, %s, %s) * Cylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))\n%s") % (
+            _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("d", 10) / 2.0), _fmt(g("h", 20)), mode)
+    if k == "push_pull":
+        x, y, z = g("x", 0), g("y", 0), g("z", 0)
+        delta = g("delta", 2.0)
+        return (
+            "_pt = Vector(%s, %s, %s)\n"
+            "_face = min(result.faces(), key=lambda _f: (_f.center() - _pt).length)\n"
+            "_pad = extrude(_face, amount=%s)\n"
+            "_n = _face.normal_at()\n"
+            "if (_pad.bounding_box().center() - _face.center()).dot(_n) * %s < 0:\n"
+            "    _pad = extrude(_face, amount=%s)\n"
+            "result = result + _pad if %s > 0 else result - _pad"
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(abs(delta)), _fmt(delta), _fmt(delta), _fmt(delta))
+    if k == "explode":
+        dx = g("dx", 30.0)
+        return "_solids = list(result.solids())\nresult = Compound(children=[_s.translate((%s * i, 0, 0)) for i, _s in enumerate(_solids)])" % _fmt(dx)
+    if k == "merge":
+        return "_solids = list(result.solids())\nif len(_solids) > 1:\n    result = _solids[0]\n    for _s in _solids[1:]:\n        result = result + _s"
+    if k == "split":
+        plane = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
+        return "result = split(result, %s)" % plane
+    if k == "draft":
+        angle = g("angle", 2.0)
+        sel = str(p.get("selector") or "vertical")
+        faces = "result.faces().filter_by(Axis.Z)" if sel == "side" else "result.faces()"
+        return "_neutral = result.faces().sort_by(Axis.Z)[0]\nresult = draft(%s, _neutral, angle=%s)" % (faces, _fmt(angle))
+    raise ValueError("不支持的特征类型：%s" % kind)
+
+
+def insert_feature(code: str, after_line: int, kind: str, params: dict | None = None) -> str:
+    snippet = op_snippet(kind, params)
+    return insert_lines_after(code, after_line, snippet)
+
+
+def append_feature(code: str, kind: str, params: dict | None = None) -> str:
+    return append_lines(code, op_snippet(kind, params))
+
+
+def reorder_feature(code: str, line: int, direction: str) -> str:
+    """与相邻可编辑特征交换位置；交换前做变量依赖检查（使用后定义/被使用检查）。"""
+    src = code or ""
+    tree = ast.parse(src)
+    feats = [f for f in parse_features(src) if not f["suppressed"] and f["is_feature"]]
+    pos = next((i for i, f in enumerate(feats) if f["line"] == line), None)
+    if pos is None:
+        raise ValueError("未找到该特征或特征不可重排")
+    j = pos - 1 if direction == "up" else pos + 1
+    if j < 0 or j >= len(feats):
+        raise ValueError("已经到边界，无法继续移动")
+    stmts = [s for s in tree.body if s.lineno == feats[pos]["line"] or s.lineno == feats[j]["line"]]
+    if len(stmts) != 2:
+        raise ValueError("无法定位相邻语句")
+    a, b = (stmts[0], stmts[1]) if stmts[0].lineno < stmts[1].lineno else (stmts[1], stmts[0])
+    a_use, a_def = _names_used(a), _names_store(a)
+    b_use, b_def = _names_used(b), _names_store(b)
+    # 交换后 b 在 a 前：若 a 使用 b 定义的变量，或 b 使用 a 定义的变量且该变量在 a 前未定义，则冲突
+    if b_use & a_def:
+        raise ValueError("不能交换：前一个特征依赖后一个特征的输出（%s）" % "、".join(sorted(b_use & a_def)))
+    if a_use & b_def:
+        # 检查 b 定义的变量在 a 之前是否已经存在
+        before_lines = "\n".join(src.splitlines()[:a.lineno - 1])
+        try:
+            pre = ast.parse(before_lines)
+            pre_def = set()
+            for s in pre.body:
+                pre_def |= _names_store(s)
+        except SyntaxError:
+            pre_def = set()
+        if not (a_use & b_def) <= pre_def:
+            raise ValueError("不能交换：后一个特征覆盖了前一个特征依赖的变量（%s）" % "、".join(sorted((a_use & b_def) - pre_def)))
+    lines = src.splitlines(keepends=True)
+    # 确保两条语句之间只有空行/注释，否则保守拒绝
+    between = "".join(lines[a.end_lineno:b.lineno - 1]).strip()
+    if between:
+        raise ValueError("两个特征之间还有其它语句，无法直接交换")
+    seg_a = "".join(lines[a.lineno - 1:a.end_lineno])
+    seg_b = "".join(lines[b.lineno - 1:b.end_lineno])
+    mid = "".join(lines[a.end_lineno:b.lineno - 1])
+    out = "".join(lines[:a.lineno - 1]) + seg_b + mid + seg_a + "".join(lines[b.end_lineno:])
+    ast.parse(out)
+    return out
+
+
+# ─────────────────────────── 变量表 / 表达式 ───────────────────────────
+
+_ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
+_ALLOWED_FUNCS = {"sin": math.sin, "cos": math.cos, "tan": math.tan, "sqrt": math.sqrt, "radians": math.radians,
+                  "degrees": math.degrees, "ceil": math.ceil, "floor": math.floor, "fabs": math.fabs, "abs": abs,
+                  "min": min, "max": max, "round": round}
+
+
+def _safe_eval(node, names: dict):
+    if isinstance(node, ast.Expression):
+        return _safe_eval(node.body, names)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id == "pi":
+            return math.pi
+        if node.id in names and isinstance(names[node.id], (int, float)):
+            return float(names[node.id])
+        raise ValueError("未知变量：%s" % node.id)
+    if isinstance(node, ast.UnaryOp):
+        v = _safe_eval(node.operand, names)
+        if isinstance(node.op, ast.USub):
+            return -v
+        if isinstance(node.op, ast.UAdd):
+            return v
+        raise ValueError("不支持的运算符")
+    if isinstance(node, ast.BinOp):
+        a, b = _safe_eval(node.left, names), _safe_eval(node.right, names)
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        if isinstance(node.op, ast.Mult):
+            return a * b
+        if isinstance(node.op, ast.Div):
+            return a / b
+        if isinstance(node.op, ast.FloorDiv):
+            return a // b
+        if isinstance(node.op, ast.Mod):
+            return a % b
+        if isinstance(node.op, ast.Pow):
+            return a ** b
+        raise ValueError("不支持的运算符")
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ALLOWED_FUNCS:
+        args = [_safe_eval(a, names) for a in node.args]
+        return float(_ALLOWED_FUNCS[node.func.id](*args))
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "math":
+        fn = _ALLOWED_FUNCS.get(node.attr)
+        if fn:
+            # math.xxx 在 Call 分支处理
+            raise ValueError("请直接写 %s() 或 math.%s()" % (node.attr, node.attr))
+    raise ValueError("表达式只支持数字、已定义变量与 + - * / ** sqrt/sin/cos 等")
+
+
+def _safe_eval_math(node, names: dict):
+    """支持 math.xxx(...) 形式。"""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) \
+            and node.func.value.id == "math" and node.func.attr in _ALLOWED_FUNCS:
+        args = [_safe_eval_math(a, names) for a in node.args]
+        return float(_ALLOWED_FUNCS[node.func.attr](*args))
+    if isinstance(node, ast.Expression):
+        return _safe_eval_math(node.body, names)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id == "pi":
+            return math.pi
+        if node.id in names and isinstance(names[node.id], (int, float)):
+            return float(names[node.id])
+        raise ValueError("未知变量：%s" % node.id)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _safe_eval_math(node.operand, names)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp):
+        a, b = _safe_eval_math(node.left, names), _safe_eval_math(node.right, names)
+        ops = {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b, ast.Div: a / b, ast.FloorDiv: a // b,
+               ast.Mod: a % b, ast.Pow: a ** b}
+        for t, v in ops.items():
+            if isinstance(node.op, t):
+                return v
+        raise ValueError("不支持的运算符")
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ALLOWED_FUNCS:
+        args = [_safe_eval_math(a, names) for a in node.args]
+        return float(_ALLOWED_FUNCS[node.func.id](*args))
+    raise ValueError("表达式只支持数字、已定义变量与 + - * / ** sqrt/sin/cos 等")
+
+
+def variables(code: str) -> list[dict]:
+    """变量表：顶层赋值（含表达式），返回 name/expr/value/line/unit/label。"""
+    src = code or ""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return []
+    names: dict[str, float] = {}
+    lines = src.splitlines()
+    out = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if len(targets) != 1 or not isinstance(targets[0], ast.Name) or stmt.value is None:
+                continue
+            nm = targets[0].id
+            expr = ast.get_source_segment(src, stmt.value) or ""
+            line_txt = lines[stmt.lineno - 1]
+            m = re.search(r"#[ \t]*(.*)$", line_txt)
+            comment = (m.group(1).strip() if m else "")
+            try:
+                val = _safe_eval_math(ast.Expression(stmt.value), names)
+            except Exception:  # noqa: BLE001
+                val = None
+            if val is not None:
+                names[nm] = val
+            out.append({"name": nm, "expr": expr, "value": val, "line": stmt.lineno, "label": comment,
+                        "is_const": val is not None})
+    return out
+
+
+def set_variable(code: str, name: str, expr: str) -> tuple[str, float]:
+    """修改变量赋值：expr 可为表达式，按当前变量表求值并替换整行 RHS，保留注释。"""
+    src = code or ""
+    tree = ast.parse(src)
+    name = (name or "").strip()
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name):
+        raise ValueError("变量名不合法")
+    names = {v["name"]: v["value"] for v in variables(src) if v["value"] is not None}
+    try:
+        node = ast.parse(expr, mode="eval")
+        val = _safe_eval_math(node, names)
+    except SyntaxError as e:
+        raise ValueError("表达式语法错误：%s" % e.msg)
+    if not math.isfinite(val) or abs(val) > 1e7:
+        raise ValueError("表达式结果超出允许范围")
+    lines = src.splitlines(keepends=True)
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if len(targets) == 1 and isinstance(targets[0], ast.Name) and targets[0].id == name:
+                line_txt = lines[stmt.lineno - 1]
+                nl = "\r\n" if line_txt.endswith("\r\n") else ("\n" if line_txt.endswith("\n") else "")
+                body = line_txt.rstrip("\r\n")
+                m = re.search(r"#.*$", body)
+                comment = ("  " + m.group(0)) if m else ""
+                lhs = body[:body.index("=") + 1]
+                # 去掉旧的行尾注释再拼新值
+                indent = lhs[:len(lhs) - len(lhs.lstrip())]
+                new_body = "%s%s = %s%s" % (indent, name, ("%.4f" % val).rstrip("0").rstrip("."), comment)
+                lines[stmt.lineno - 1] = new_body + nl
+                return "".join(lines), val
+    raise ValueError("未找到变量：%s" % name)
+
+
+def error_line(err: str) -> int | None:
+    if not err:
+        return None
+    m = re.search(r"line (\d+)", str(err))
+    if m:
+        try:
+            return int(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def locate_error(code: str, err: str) -> dict:
+    """把运行错误定位到最近的顶层特征。"""
+    ln = error_line(err)
+    if ln is None:
+        return {"error_line": None, "feature": None}
+    feats = parse_features(code)
+    best = None
+    for f in feats:
+        if f["line"] <= ln:
+            best = f
+    return {"error_line": ln, "feature": {"line": best["line"], "call": best.get("call", ""),
+                                         "text": (best.get("text") or "")[:120]} if best else None}

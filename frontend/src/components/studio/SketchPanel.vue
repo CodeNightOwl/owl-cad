@@ -1,0 +1,462 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { api, fmtNum, type ProjectDetail, type Sketch, type SketchConstraint, type SketchEntity } from '../../api'
+import { toast } from '../../toast'
+import Icon from '../Icon.vue'
+import { useStudio, errText, clone } from './ctx'
+import SketchCanvas from './SketchCanvas.vue'
+
+const ctx = useStudio()
+
+const loading = ref(false)
+const error = ref('')
+const sketch = ref<Sketch>({ points: [], entities: [], constraints: [] })
+const busy = ref('')
+const solveInfo = ref<{ ok: boolean; max_residual?: number; iterations?: number; error?: string } | null>(null)
+const feature = ref<'extrude' | 'revolve' | 'sweep'>('extrude')
+const note = ref('')
+const height = ref('10')
+const taper = ref('0')
+const symmetric = ref(false)
+const angle = ref('360')
+const axis = ref('X')
+const path = ref('line')
+const pathLen = ref('50')
+const pitch = ref('5')
+const diameter = ref('20')
+const radius = ref('30')
+const newName = ref('')
+const newCategory = ref('mechanical')
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const r = await api.get<{ sketch: Sketch | null; default: Sketch }>(`/api/projects/${ctx.pid.value}/sketch`)
+    sketch.value = clone(r.sketch || r.default || { points: [], entities: [], constraints: [] })
+    if (!sketch.value.points) sketch.value.points = []
+    if (!sketch.value.entities) sketch.value.entities = []
+    if (!sketch.value.constraints) sketch.value.constraints = []
+    solveInfo.value = null
+  } catch (e) {
+    error.value = errText(e, '加载草图失败')
+  } finally {
+    loading.value = false
+  }
+}
+watch(ctx.pid, load)
+onMounted(load)
+
+async function loadDefault() {
+  if (!window.confirm('用示例草图替换当前草图？未保存的修改会丢失。')) return
+  try {
+    const r = await api.get<{ sketch: Sketch }>('/api/sketch/default')
+    sketch.value = clone(r.sketch)
+    solveInfo.value = null
+  } catch (e) {
+    toast(errText(e, '加载示例失败'), 'error')
+  }
+}
+
+const pts = computed(() => sketch.value.points || [])
+const ents = computed(() => sketch.value.entities || [])
+const lineEnts = computed(() => ents.value.filter((e) => e.type === 'line'))
+const roundEnts = computed(() => ents.value.filter((e) => e.type === 'circle' || e.type === 'arc'))
+
+const CTYPES: Array<{ value: string; label: string }> = [
+  { value: 'horizontal', label: '水平（直线）' },
+  { value: 'vertical', label: '竖直（直线）' },
+  { value: 'coincident', label: '两点重合' },
+  { value: 'fix_point', label: '固定点' },
+  { value: 'fix_entity', label: '固定直线' },
+  { value: 'parallel', label: '平行（两直线）' },
+  { value: 'perpendicular', label: '垂直（两直线）' },
+  { value: 'equal', label: '等长 / 等半径' },
+  { value: 'concentric', label: '同心' },
+  { value: 'tangent', label: '相切' },
+  { value: 'distance_line', label: '直线长度 = 值' },
+  { value: 'distance_pts', label: '两点距离 = 值' },
+  { value: 'radius', label: '半径 = 值' },
+  { value: 'angle', label: '两直线夹角 = 值（度）' },
+]
+
+const cf = reactive({ type: 'horizontal', e: '', e1: '', e2: '', p1: '', p2: '', p: '', value: '' })
+
+function needLines(type: string) {
+  return ['distance_line', 'parallel', 'perpendicular', 'angle'].includes(type)
+}
+function needAny(type: string) {
+  return ['equal', 'concentric', 'tangent'].includes(type)
+}
+
+function cLabel(c: SketchConstraint): string {
+  const t = c.type
+  const names: Record<string, string> = {
+    fix: '固定', horizontal: '水平', vertical: '竖直', coincident: '重合', parallel: '平行',
+    perpendicular: '垂直', equal: '相等', concentric: '同心', tangent: '相切',
+    distance: '距离', radius: '半径', angle: '角度',
+  }
+  const head = names[t] || t
+  if (t === 'fix') return c.p ? `${head}点 ${c.p} (${fmtNum(c.x, 2)}, ${fmtNum(c.y, 2)})` : `${head}图元 ${c.e}`
+  if (t === 'horizontal' || t === 'vertical') return `${head}：${c.e}`
+  if (t === 'coincident') return `${head}：${c.p1} ↔ ${c.p2}`
+  if (t === 'distance') return c.p1 && c.p2 ? `${c.p1}–${c.p2} 距离 = ${c.value}` : `${c.e} 长度 = ${c.value}`
+  if (t === 'radius') return `${c.e} 半径 = ${c.value}`
+  if (t === 'angle') return `${head}：${c.e1} / ${c.e2} = ${c.value}°`
+  return `${head}：${c.e1 || ''} / ${c.e2 || ''}`
+}
+
+function addConstraint() {
+  const c: SketchConstraint = { type: '' }
+  const t = cf.type
+  const val = Number(cf.value)
+  if (t === 'horizontal' || t === 'vertical') {
+    if (!cf.e) { toast('请选择直线', 'info'); return }
+    c.type = t; c.e = cf.e
+  } else if (t === 'coincident') {
+    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast('请选择两个不同的点', 'info'); return }
+    c.type = t; c.p1 = cf.p1; c.p2 = cf.p2
+  } else if (t === 'fix_point') {
+    const p = pts.value.find((x) => x.id === cf.p)
+    if (!p) { toast('请选择要固定的点', 'info'); return }
+    c.type = 'fix'; c.p = p.id; c.x = p.x; c.y = p.y
+  } else if (t === 'fix_entity') {
+    if (!cf.e) { toast('请选择直线', 'info'); return }
+    c.type = 'fix'; c.e = cf.e
+  } else if (t === 'parallel' || t === 'perpendicular' || t === 'angle') {
+    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast('请选择两条不同的直线', 'info'); return }
+    c.type = t; c.e1 = cf.e1; c.e2 = cf.e2
+    if (t === 'angle') {
+      const v = cf.value === '' ? 90 : val
+      if (!Number.isFinite(v)) { toast('角度无效', 'info'); return }
+      c.value = v
+    }
+  } else if (t === 'equal' || t === 'concentric' || t === 'tangent') {
+    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast('请选择两个不同的图元', 'info'); return }
+    c.type = t; c.e1 = cf.e1; c.e2 = cf.e2
+  } else if (t === 'distance_line') {
+    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast('请选择直线并填写长度', 'info'); return }
+    c.type = 'distance'; c.e = cf.e; c.value = val
+  } else if (t === 'distance_pts') {
+    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast('请选择两个不同的点', 'info'); return }
+    let v = val
+    if (cf.value === '') {
+      const a = pts.value.find((x) => x.id === cf.p1), b = pts.value.find((x) => x.id === cf.p2)
+      v = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : NaN
+    }
+    if (!Number.isFinite(v)) { toast('距离无效', 'info'); return }
+    c.type = 'distance'; c.p1 = cf.p1; c.p2 = cf.p2; c.value = Number(v.toFixed(3))
+  } else if (t === 'radius') {
+    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast('请选择圆/圆弧并填写半径', 'info'); return }
+    c.type = 'radius'; c.e = cf.e; c.value = val
+  }
+  sketch.value.constraints.push(c)
+  cf.value = ''
+  toast('已添加约束，记得点击「求解」', 'ok')
+}
+
+function removeConstraint(i: number) {
+  sketch.value.constraints.splice(i, 1)
+  solveInfo.value = null
+}
+
+async function solve() {
+  busy.value = 'solve'
+  try {
+    const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
+    if (r.sketch) sketch.value = clone(r.sketch)
+    solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
+    if (!r.ok) toast(r.error || '草图约束未收敛', 'error', 5000)
+  } catch (e) {
+    toast(errText(e, '求解失败'), 'error', 5000)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function saveSketch() {
+  busy.value = 'save'
+  try {
+    await api.put(`/api/projects/${ctx.pid.value}/sketch`, { sketch: sketch.value })
+    toast('草图已保存', 'ok')
+  } catch (e) {
+    toast(errText(e, '保存失败'), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+const FEATURES = [
+  { value: 'extrude', label: '拉伸 Extrude' },
+  { value: 'revolve', label: '旋转 Revolve' },
+  { value: 'sweep', label: '扫掠 Sweep' },
+]
+const featLabel = computed(() => FEATURES.find((f) => f.value === feature.value)?.label || feature.value)
+
+function buildParams(): Record<string, unknown> {
+  const p: Record<string, unknown> = {}
+  const n = (s: string, d: number) => {
+    const v = Number(s)
+    return Number.isFinite(v) ? v : d
+  }
+  if (feature.value === 'extrude') {
+    p.height = n(height.value, 10)
+    const tp = n(taper.value, 0)
+    if (tp) p.taper = tp
+    if (symmetric.value) p.symmetric = true
+  } else if (feature.value === 'revolve') {
+    p.angle = n(angle.value, 360)
+    p.axis = axis.value
+  } else {
+    p.path = path.value
+    p.path_len = n(pathLen.value, 50)
+    if (path.value === 'helix') {
+      p.pitch = n(pitch.value, 5)
+      p.diameter = n(diameter.value, 20)
+    } else if (path.value === 'circle') {
+      p.radius = n(radius.value, 30)
+    }
+  }
+  return p
+}
+
+async function build(preview: boolean) {
+  busy.value = preview ? 'pv' : 'ap'
+  try {
+    const r = await api.post<any>(`/api/projects/${ctx.pid.value}/sketch/build`, {
+      sketch: sketch.value, feature: feature.value, params: buildParams(), preview, note: note.value.trim(), save: true,
+    })
+    if (r.sketch) sketch.value = clone(r.sketch)
+    if (preview) {
+      ctx.preview({
+        preview: r.preview, code: r.code, source: 'sketch', title: `草图${featLabel.value}预览`,
+        note: note.value.trim() || `草图建模：${feature.value}`,
+      })
+    } else {
+      toast(r.reply || '已生成模型', 'ok')
+      ctx.applied(r)
+    }
+  } catch (e) {
+    toast(errText(e, '生成失败'), 'error', 6000)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function saveAsProject() {
+  if (!newName.value.trim()) {
+    toast('请填写新项目名称', 'info')
+    return
+  }
+  busy.value = 'new'
+  try {
+    const r = await api.post<ProjectDetail>('/api/sketch/project', {
+      name: newName.value.trim(), sketch: sketch.value, feature: feature.value, params: buildParams(), category: newCategory.value,
+    })
+    toast(`已创建新项目「${r.name}」`, 'ok')
+    ctx.applied({ created: true, detail: r })
+  } catch (e) {
+    toast(errText(e, '创建失败'), 'error', 6000)
+  } finally {
+    busy.value = ''
+  }
+}
+</script>
+
+<template>
+  <div class="sp">
+    <div v-if="error" class="st-err">{{ error }}</div>
+    <div class="st-sec">
+      <h4>
+        <Icon name="ruler" :size="15" />2D 约束草图
+        <span class="grow"></span>
+        <button class="btn btn-sm" title="载入示例草图（60×40 带孔板）" @click="loadDefault"><Icon name="template" :size="13" />示例</button>
+        <button class="btn btn-sm" :disabled="!!busy" title="保存草图到项目" @click="saveSketch"><Icon :name="busy === 'save' ? 'refresh' : 'save'" :size="13" :class="{ spin: busy === 'save' }" />保存草图</button>
+        <button class="btn btn-sm btn-primary" :disabled="!!busy" title="按约束求解所有点的位置" @click="solve"><Icon :name="busy === 'solve' ? 'refresh' : 'target'" :size="13" :class="{ spin: busy === 'solve' }" />求解约束</button>
+      </h4>
+      <div v-if="loading" class="st-empty"><span class="dots">正在读取草图…</span></div>
+      <SketchCanvas v-else :sketch="sketch" @change="solveInfo = null" />
+      <div v-if="solveInfo" :class="solveInfo.ok ? 'st-ok' : 'st-err'">
+        <template v-if="solveInfo.ok">约束已收敛：最大残差 {{ fmtNum(solveInfo.max_residual, 6) }}，迭代 {{ solveInfo.iterations }} 次</template>
+        <template v-else>约束未收敛：{{ solveInfo.error || '请检查约束是否冲突或过约束' }}（残差 {{ fmtNum(solveInfo.max_residual, 4) }}）</template>
+      </div>
+    </div>
+
+    <div class="st-sec">
+      <h4><Icon name="lock" :size="15" />约束 <span class="st-pill">{{ sketch.constraints.length }} 条</span></h4>
+      <div v-if="!sketch.constraints.length" class="st-empty">还没有约束。自由拖动点后，用下面的约束固定尺寸与关系。</div>
+      <div v-else class="sp-cons">
+        <div v-for="(c, i) in sketch.constraints" :key="i" class="sp-con">
+          <span class="st-pill">{{ c.type }}</span>
+          <span class="mono ellipsis">{{ cLabel(c) }}</span>
+          <span class="grow"></span>
+          <button class="btn btn-sm btn-icon btn-ghost" title="删除约束" @click="removeConstraint(i)"><Icon name="close" :size="12" /></button>
+        </div>
+      </div>
+      <div class="st-card sp-add">
+        <div class="st-form">
+          <div class="st-field">
+            <label>约束类型</label>
+            <select v-model="cf.type" class="select">
+              <option v-for="t in CTYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
+            </select>
+          </div>
+          <div v-if="['horizontal', 'vertical', 'fix_entity', 'distance_line'].includes(cf.type)" class="st-field">
+            <label>直线</label>
+            <select v-model="cf.e" class="select">
+              <option value="">选择直线…</option>
+              <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
+            </select>
+          </div>
+          <div v-if="['parallel', 'perpendicular', 'angle'].includes(cf.type)" class="st-field">
+            <label>直线 1</label>
+            <select v-model="cf.e1" class="select">
+              <option value="">选择…</option>
+              <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
+            </select>
+          </div>
+          <div v-if="['parallel', 'perpendicular', 'angle'].includes(cf.type)" class="st-field">
+            <label>直线 2</label>
+            <select v-model="cf.e2" class="select">
+              <option value="">选择…</option>
+              <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
+            </select>
+          </div>
+          <div v-if="needAny(cf.type)" class="st-field">
+            <label>图元 1</label>
+            <select v-model="cf.e1" class="select">
+              <option value="">选择…</option>
+              <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
+            </select>
+          </div>
+          <div v-if="needAny(cf.type)" class="st-field">
+            <label>图元 2</label>
+            <select v-model="cf.e2" class="select">
+              <option value="">选择…</option>
+              <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
+            </select>
+          </div>
+          <div v-if="cf.type === 'radius'" class="st-field">
+            <label>圆 / 圆弧</label>
+            <select v-model="cf.e" class="select">
+              <option value="">选择…</option>
+              <option v-for="e in roundEnts" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
+            </select>
+          </div>
+          <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
+            <label>点 1</label>
+            <select v-model="cf.p1" class="select">
+              <option value="">选择…</option>
+              <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
+            </select>
+          </div>
+          <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
+            <label>点 2</label>
+            <select v-model="cf.p2" class="select">
+              <option value="">选择…</option>
+              <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
+            </select>
+          </div>
+          <div v-if="cf.type === 'fix_point'" class="st-field">
+            <label>固定点</label>
+            <select v-model="cf.p" class="select">
+              <option value="">选择…</option>
+              <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
+            </select>
+          </div>
+          <div v-if="['distance_line', 'distance_pts', 'radius', 'angle'].includes(cf.type)" class="st-field">
+            <label>{{ cf.type === 'angle' ? '角度（度）' : '数值 mm' }}</label>
+            <input v-model="cf.value" class="input" type="number" step="any" :placeholder="cf.type === 'angle' ? '90' : '留空取当前值'" />
+          </div>
+        </div>
+        <div class="st-actions">
+          <button class="btn btn-primary btn-sm" @click="addConstraint"><Icon name="plus" :size="13" />添加约束</button>
+          <span class="st-note" style="margin: 0">水平/竖直只用于直线；固定点会锁定当前坐标。</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="st-sec">
+      <h4><Icon name="cube" :size="15" />生成 3D 实体</h4>
+      <div class="st-form">
+        <div class="st-field">
+          <label>造型方式</label>
+          <select v-model="feature" class="select">
+            <option v-for="f in FEATURES" :key="f.value" :value="f.value">{{ f.label }}</option>
+          </select>
+        </div>
+        <template v-if="feature === 'extrude'">
+          <div class="st-field"><label>拉伸高度 mm</label><input v-model="height" class="input" type="number" step="any" /></div>
+          <div class="st-field"><label>拔模斜度 °（0 为无）</label><input v-model="taper" class="input" type="number" step="any" /></div>
+          <div class="st-field">
+            <label>方向</label>
+            <label class="sp-check"><input v-model="symmetric" type="checkbox" />两侧对称拉伸</label>
+          </div>
+        </template>
+        <template v-else-if="feature === 'revolve'">
+          <div class="st-field"><label>旋转角度 °</label><input v-model="angle" class="input" type="number" step="any" /></div>
+          <div class="st-field">
+            <label>旋转轴</label>
+            <select v-model="axis" class="select"><option value="X">X 轴</option><option value="Y">Y 轴</option></select>
+          </div>
+        </template>
+        <template v-else>
+          <div class="st-field">
+            <label>扫掠路径</label>
+            <select v-model="path" class="select">
+              <option value="line">直线（沿 Z 轴）</option>
+              <option value="helix">螺旋线（弹簧）</option>
+              <option value="circle">圆环</option>
+            </select>
+          </div>
+          <div class="st-field"><label>路径长度 mm</label><input v-model="pathLen" class="input" type="number" step="any" /></div>
+          <template v-if="path === 'helix'">
+            <div class="st-field"><label>螺距 mm</label><input v-model="pitch" class="input" type="number" step="any" /></div>
+            <div class="st-field"><label>螺旋直径 mm</label><input v-model="diameter" class="input" type="number" step="any" /></div>
+          </template>
+          <div v-if="path === 'circle'" class="st-field"><label>路径圆半径 mm</label><input v-model="radius" class="input" type="number" step="any" /></div>
+        </template>
+        <div class="st-field wide"><label>版本说明（可选）</label><input v-model="note" class="input" placeholder="例如：草图拉伸外壳" /></div>
+      </div>
+      <div class="st-actions">
+        <button class="btn btn-primary" :disabled="!!busy" @click="build(true)">
+          <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />预览
+        </button>
+        <button class="btn" :disabled="!!busy" @click="build(false)">
+          <Icon :name="busy === 'ap' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'ap' }" />生成到当前项目
+        </button>
+      </div>
+      <p class="st-note">生成前会自动先求解约束；若约束冲突或未收敛，后端会返回具体原因。</p>
+    </div>
+
+    <div class="st-sec">
+      <h4><Icon name="plus" :size="15" />用草图另存为新项目</h4>
+      <div class="st-form">
+        <div class="st-field"><label>新项目名称</label><input v-model="newName" class="input" placeholder="例如：草图支架" /></div>
+        <div class="st-field">
+          <label>分类</label>
+          <select v-model="newCategory" class="select">
+            <option value="mechanical">机械零件</option>
+            <option value="plastic">塑胶外壳</option>
+            <option value="sheet">钣金</option>
+            <option value="pcb">电子 / PCB</option>
+            <option value="general">通用</option>
+          </select>
+        </div>
+      </div>
+      <div class="st-actions">
+        <button class="btn" :disabled="!!busy" @click="saveAsProject">
+          <Icon :name="busy === 'new' ? 'refresh' : 'plus'" :size="14" :class="{ spin: busy === 'new' }" />创建新项目
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.sp-cons { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.sp-con { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: rgba(148, 163, 184, 0.04); font-size: 12.5px; }
+.sp-con .grow { flex: 1; }
+.sp-add { padding: 10px 12px; }
+.sp-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); height: 34px; cursor: pointer; }
+</style>

@@ -3,7 +3,8 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api, ApiError, downloadFile, downloadWithName, fmtNum,
-  type ChatResp, type Concept, type ConfirmResp, type HighlightSpec, type Message, type ParamApplyResp, type ProjectDetail, type SvgDownload, type TreePick, type VersionInfo,
+  type Appearance, type AppearanceResp, type ChatResp, type Concept, type ConfirmResp, type HighlightSpec, type Message, type ParamApplyResp,
+  type PickInfo, type ProjectDetail, type ProjectResult, type SvgDownload, type TreePick, type VersionInfo,
 } from '../api'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
@@ -17,6 +18,7 @@ import FeatureTreePanel from '../components/FeatureTreePanel.vue'
 import AnalysisPanel from '../components/AnalysisPanel.vue'
 import ShareModal from '../components/ShareModal.vue'
 import CompareModal from '../components/CompareModal.vue'
+import EditStudioModal from '../components/studio/EditStudioModal.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -55,16 +57,84 @@ const treeCollapsed = ref(typeof window !== 'undefined' && window.innerWidth <= 
 const treeSel = ref<TreePick | null>(null)
 const viewerRef = ref<InstanceType<typeof StlViewer> | null>(null)
 const treeRef = ref<InstanceType<typeof FeatureTreePanel> | null>(null)
+// 3D 视区当前拾取的面/边元素（用于 ChatPanel 上下文与拾取驱动编辑）
+const viewerPick = ref<PickInfo | null>(null)
 function onTreeSelect(p: TreePick | null) {
   treeSel.value = p
   // 特征树高亮与 3D 元素点选高亮互斥：选中特征树节点时先清掉面/边点选高亮
-  if (p) viewerRef.value?.clearSel()
+  if (p) {
+    viewerRef.value?.clearSel()
+    viewerPick.value = null
+  }
 }
 // 3D 视区点到面/边元素时，先清掉特征树高亮
-function onViewerPick(p: { kind: 'face' | 'edge'; type: string } | null) {
+function onViewerPick(p: PickInfo | null) {
+  viewerPick.value = p
   if (!p) return
   if (treeSel.value) treeSel.value = null
   treeRef.value?.clearSelection()
+}
+const pickLabel = computed(() => {
+  const p = viewerPick.value
+  if (!p) return ''
+  return `${p.kind === 'edge' ? '边' : '面'} · ${p.type}`
+})
+function pickCoord(p: PickInfo): string {
+  const c = Array.isArray(p.center) ? p.center : []
+  return `(${fmtNum(Number(c[0]) || 0)}, ${fmtNum(Number(c[1]) || 0)}, ${fmtNum(Number(c[2]) || 0)})`
+}
+function usePickInChat() {
+  mPane.value = 'panel'
+  setTab('chat')
+  toast('已将拾取元素带入 AI 对话上下文', 'info')
+}
+// v1.3 高级编辑工作室 / 外观覆盖
+const studioOpen = ref(false)
+const studioTab = ref('features')
+const studioOp = ref('')
+const appearance = ref<Partial<Appearance> | null>(null)
+function openStudio(tabKey = 'features', op = '') {
+  if (!proj.value) return
+  if (previewMode.value) {
+    toast('请先返回当前模型，再进行编辑', 'info')
+    return
+  }
+  studioTab.value = tabKey
+  studioOp.value = op
+  studioOpen.value = true
+}
+function closeStudio() {
+  studioOpen.value = false
+  studioOp.value = ''
+  loadAppearance()
+}
+async function loadAppearance() {
+  const id = pid.value
+  if (!id) return
+  try {
+    const r = await api.get<AppearanceResp>(`/api/projects/${id}/appearance`)
+    if (pid.value === id) appearance.value = r.appearance ? { ...r.appearance } : null
+  } catch {
+    /* 外观读取失败不影响主流程 */
+  }
+}
+function onStudioAppearance(ap: Partial<Appearance> | null) {
+  appearance.value = ap ? { ...ap } : null
+}
+function onStudioApplied(r: ProjectResult | null) {
+  if (!r) return
+  if (r.created && r.detail?.id) {
+    studioOpen.value = false
+    toast(`已创建新项目「${r.detail.name || ''}」`, 'ok')
+    router.push('/p/' + r.detail.id)
+    return
+  }
+  if (r.detail) {
+    proj.value = r.detail
+    setViewerToCurrent(!!r.changed || r.changed === undefined)
+  } else {
+    loadProject(true).catch(() => { /* ignore */ })
+  }
 }
 const hlOverlay = computed<HighlightSpec | null>(() => {
   const s = treeSel.value
@@ -187,6 +257,7 @@ const drawingDownloads = computed<SvgDownload[]>(() => {
 function setViewerToCurrent(bust = false) {
   previewMode.value = null
   treeSel.value = null
+  viewerPick.value = null
   treeRef.value?.clearSelection()
   const v = curVersion.value
   if (v && v.files?.stl && v.stl_url && proj.value?.has_stl) {
@@ -200,6 +271,7 @@ async function loadProject(bustViewer = false) {
   const d = await api.get<ProjectDetail>(`/api/projects/${pid.value}`)
   proj.value = d
   setViewerToCurrent(bustViewer)
+  loadAppearance()
 }
 
 async function initialLoad() {
@@ -213,6 +285,10 @@ async function initialLoad() {
   visited.params = false
   visited.analysis = false
   treeSel.value = null
+  viewerPick.value = null
+  studioOpen.value = false
+  studioOp.value = ''
+  appearance.value = null
   treeCollapsed.value = typeof window !== 'undefined' && window.innerWidth <= 720
   shareOpen.value = false
   cmpOpen.value = false
@@ -254,13 +330,23 @@ function upsertConcept(c: Concept) {
   }
 }
 
-async function onSend(text: string, mode: 'model' | 'concept') {
+interface ChatSendCtx {
+  context?: string
+  selected?: Array<{ kind: 'face' | 'edge'; type: string; center: number[] }>
+}
+
+async function onSend(text: string, mode: 'model' | 'concept', ctx?: ChatSendCtx) {
   if (!proj.value || busy.value) return
   busyKind.value = 'chat'
   busyLabel.value = mode === 'concept' ? 'AI 正在设计外观方案' : 'AI 正在编写并验证模型'
   tab.value = 'chat'
   try {
-    const r = await api.post<ChatResp>(`/api/projects/${pid.value}/chat`, { message: text, mode })
+    const r = await api.post<ChatResp>(`/api/projects/${pid.value}/chat`, {
+      message: text,
+      mode,
+      context: ctx?.context || '',
+      selected: ctx?.selected || [],
+    })
     if (r.changed) {
       await loadProject(true)
       toast(`已生成新版本 v${r.version?.version}`, 'ok')
@@ -312,6 +398,7 @@ function onPreview(c: Concept) {
   }
   previewingId.value = c.id
   treeSel.value = null
+  viewerPick.value = null
   previewMode.value = { conceptId: c.id, label: `外观方案 · ${c.spec?.product || '#' + c.id}` }
   viewerUrl.value = c.stl_url + '?t=' + (++urlSeq)
   mPane.value = 'model' // 移动端切到 3D 视图查看预览
@@ -575,6 +662,9 @@ onMounted(initialLoad)
         <div class="grow"></div>
 
         <div class="hactions">
+          <button class="btn btn-sm btn-studio" title="高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观" @click="openStudio()">
+            <Icon name="wrench" :size="15" /><span>编辑</span>
+          </button>
           <button class="btn btn-sm" :disabled="!curVersion?.drawing_url" title="查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）" @click="modal = 'drawing'">
             <Icon name="ruler" :size="15" /><span>2D 工程图</span>
           </button>
@@ -621,7 +711,7 @@ onMounted(initialLoad)
       <div class="ws-body">
         <section class="stage" :class="{ 'm-hide': mPane !== 'model' }">
           <div class="viewer-card card">
-            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" />
+            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" :appearance="appearance" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" />
             <!-- 浮动模型树（UG / Pro/E 风格，停靠 3D 视区左侧） -->
             <div v-if="!previewMode" class="tree-dock" :class="{ collapsed: treeCollapsed }">
               <div v-show="!treeCollapsed" class="tree-dock-panel">
@@ -631,6 +721,21 @@ onMounted(initialLoad)
                 <Icon name="layers" :size="15" /><span>特征树</span>
                 <i v-if="treeSel" class="tree-dock-dot" :style="{ background: treeSel.color }"></i>
               </button>
+            </div>
+            <!-- 拾取动作条：点选 3D 模型的面/边后出现在右上角 -->
+            <div v-if="viewerPick && !previewMode" class="pick-bar">
+              <span class="pick-info" :title="viewerPick.tags && viewerPick.tags.length ? '标签：' + viewerPick.tags.join('、') : undefined">
+                <Icon name="target" :size="13" />
+                <b>{{ pickLabel }}</b>
+                <em v-if="viewerPick.tags && viewerPick.tags.length">{{ viewerPick.tags.join('、') }}</em>
+                <span class="mono dim">{{ pickCoord(viewerPick) }}</span>
+              </span>
+              <button class="btn btn-sm" title="对该边/面做倒圆角（可先在工作室里改半径）" @click="openStudio('direct', 'fillet')"><Icon name="ruler" :size="14" /><span>倒圆</span></button>
+              <button class="btn btn-sm" title="对该边/面做倒角" @click="openStudio('direct', 'chamfer')"><Icon name="ruler" :size="14" /><span>倒角</span></button>
+              <button class="btn btn-sm" title="在拾取的面上打孔" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
+              <button class="btn btn-sm" title="打开直接编辑（拾取驱动）" @click="openStudio('direct', '')"><Icon name="wrench" :size="14" /><span>直接编辑</span></button>
+              <button class="btn btn-sm" title="把拾取元素带入 AI 对话上下文，让 AI 针对该元素修改" @click="usePickInChat"><Icon name="chat" :size="14" /><span>问 AI</span></button>
+              <button class="btn btn-sm btn-icon btn-ghost" title="取消拾取" @click="viewerRef?.clearSel()"><Icon name="close" :size="14" /></button>
             </div>
             <div v-if="previewMode" class="preview-bar">
               <span class="badge badge-brand"><Icon name="eye" :size="13" />正在预览 {{ previewMode.label }}（非当前结构模型）</span>
@@ -680,6 +785,8 @@ onMounted(initialLoad)
               :busy-label="busyLabel"
               :confirming-id="confirmingId"
               :previewing-id="previewingId"
+              :pick="previewMode ? null : viewerPick"
+              :version="proj.current_version"
               @send="onSend"
               @confirm="onConfirm"
               @preview="onPreview"
@@ -816,6 +923,21 @@ onMounted(initialLoad)
         @done="onCodeDone"
       />
 
+      <!-- 高级编辑工作室（v1.3） -->
+      <EditStudioModal
+        v-if="studioOpen"
+        :pid="proj.id"
+        :version="proj.current_version"
+        :versions="proj.versions"
+        :pick="viewerPick"
+        :initial-tab="studioTab"
+        :initial-op="studioOp"
+        :appearance="appearance"
+        @close="closeStudio"
+        @applied="onStudioApplied"
+        @appearance="onStudioAppearance"
+      />
+
       <!-- 分享 -->
       <ShareModal
         v-if="shareOpen"
@@ -906,6 +1028,20 @@ onMounted(initialLoad)
 .vsep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
 .btn-dxf { background: rgba(99, 102, 241, 0.18); border-color: rgba(129, 140, 248, 0.55); color: #c7d2fe; }
 .btn-dxf:hover:not(:disabled) { background: rgba(99, 102, 241, 0.32); border-color: rgba(129, 140, 248, 0.8); color: #fff; }
+.btn-studio { background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(129, 140, 248, 0.24)); border-color: rgba(125, 211, 252, 0.5); color: #dbeafe; font-weight: 600; }
+.btn-studio:hover:not(:disabled) { background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(129, 140, 248, 0.4)); border-color: rgba(125, 211, 252, 0.85); color: #fff; }
+.btn-studio :deep(svg) { color: #7dd3fc; }
+
+/* 拾取动作条（3D 视区右上角） */
+.pick-bar { position: absolute; right: 12px; top: 12px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; max-width: calc(100% - 300px); padding: 5px 6px; border-radius: 12px; background: rgba(10, 15, 29, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(251, 191, 36, 0.4); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); }
+.pick-info { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 12px; color: var(--text); padding: 0 4px; min-width: 0; }
+.pick-info :deep(svg) { color: #fbbf24; flex-shrink: 0; }
+.pick-info b { font-weight: 650; white-space: nowrap; }
+.pick-info em { font-style: normal; font-size: 11px; color: #c7d2fe; background: rgba(99, 102, 241, 0.25); border: 1px solid rgba(129, 140, 248, 0.45); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+.pick-info .mono { font-size: 11px; white-space: nowrap; }
+.pick-bar .btn { height: 28px; padding: 0 8px; font-size: 12px; background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.22); color: var(--text); }
+.pick-bar .btn:hover { background: rgba(148, 163, 184, 0.26); border-color: rgba(148, 163, 184, 0.4); color: #fff; }
+.pick-bar .btn-icon { width: 28px; padding: 0; }
 
 .ws-body { flex: 1; min-height: 0; display: flex; gap: 10px; padding: 10px; }
 .stage { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
@@ -1048,6 +1184,8 @@ onMounted(initialLoad)
   .side { width: 100%; height: auto; flex: 1 1 0; min-height: 0; }
   .side .tabs { display: none; }
   .preview-bar { left: 8px; right: 8px; top: 8px; flex-wrap: wrap; }
+  .pick-bar { left: 8px; right: 8px; top: 46px; max-width: none; justify-content: flex-start; }
+  .pick-info .mono { display: none; }
   .tree-dock { left: 8px; top: 8px; bottom: 88px; width: min(232px, 52vw); }
   .tree-dock-open { height: 30px; padding: 0 9px; font-size: 12px; }
 

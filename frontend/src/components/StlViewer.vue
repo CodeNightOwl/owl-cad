@@ -6,14 +6,21 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
-import { fetchBlob, type HighlightSpec } from '../api'
+import { fetchBlob, type Appearance, type HighlightSpec, type PickInfo as PickPayload } from '../api'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ url: string | null; loading?: boolean; highlight?: HighlightSpec | null; pickUrl?: string | null }>()
+const props = defineProps<{
+  url: string | null
+  loading?: boolean
+  highlight?: HighlightSpec | null
+  pickUrl?: string | null
+  /** 外观覆盖（材质颜色/金属度/粗糙度/透明度），为空时使用默认外观 */
+  appearance?: Partial<Appearance> | null
+}>()
 const emit = defineEmits<{
   (e: 'loaded', info: { triangles: number; dims: [number, number, number] }): void
   (e: 'error', msg: string): void
-  (e: 'pick', info: { kind: 'face' | 'edge'; type: string } | null): void
+  (e: 'pick', info: PickPayload | null): void
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
@@ -58,7 +65,7 @@ let hlSeq = 0
 interface PickFaceMeta { t: string; a: number; s: number; n: number; nrm?: number[]; r?: number; l?: number; ax?: number[]; p?: number }
 interface PickEdgeMeta { t: string; l: number; s: number; n: number; r?: number; closed?: boolean }
 interface PickData { faces: PickFaceMeta[]; edges: PickEdgeMeta[]; parts: string[]; nTri: number; pos: Float32Array; triFace: Uint32Array; edgePts: Float32Array }
-interface PickHit { kind: 'face' | 'edge'; idx: number }
+interface PickHit { kind: 'face' | 'edge'; idx: number; point?: { x: number; y: number; z: number }; nearEdge?: number }
 interface PickInfo { kind: 'face' | 'edge'; type: string; tags: string[] }
 const FACE_NAMES: Record<string, string> = {
   plane: '平面', cylinder: '圆柱面', cone: '圆锥面', sphere: '球面', torus: '圆环面',
@@ -691,12 +698,77 @@ function setHover(hit: PickHit | null) {
   }
 }
 
+/** 边的采样点质心（模型坐标） */
+function edgeCentroid(e: PickEdgeMeta): [number, number, number] {
+  const d = pickData
+  if (!d) return [modelCenter.x, modelCenter.y, modelCenter.z]
+  const s = e.s || 0
+  const n = Math.max(1, e.n || 0)
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let i = 0; i < n; i++) {
+    const o = (s + i) * 3
+    x += d.edgePts[o]
+    y += d.edgePts[o + 1]
+    z += d.edgePts[o + 2]
+  }
+  return [x / n, y / n, z / n]
+}
+
+/** 边拾取的推荐搜索半径（mm）：倒圆/倒角时用于 near 选择器 */
+function edgeTol(e: PickEdgeMeta): number {
+  if (e.t === 'line') return Math.max(1.5, (e.l || 0) * 0.25)
+  return Math.max(1.5, (e.r || (e.l || 6) / 6) * 1.05 + 1)
+}
+
+function pickPayload(hit: PickHit | null): PickPayload | null {
+  if (!hit) return null
+  const info = describePick(hit)
+  const d = pickData
+  if (!d || !info) return null
+  const cx = modelCenter.x
+  const cy = modelCenter.y
+  const cz = modelCenter.z
+  const meta: Record<string, any> = {}
+  let center: [number, number, number] = [cx, cy, cz]
+  if (hit.kind === 'face') {
+    const f = d.faces[hit.idx]
+    if (f) {
+      meta.t = f.t
+      if (f.nrm) meta.nrm = f.nrm
+      if (typeof f.r === 'number') meta.r = f.r
+      if (typeof f.l === 'number') meta.l = f.l
+      if (f.ax) meta.ax = f.ax
+    }
+    if (hit.point) center = [hit.point.x + cx, hit.point.y + cy, hit.point.z + cz]
+    if (hit.nearEdge != null && d.edges[hit.nearEdge]) {
+      const e = d.edges[hit.nearEdge]
+      meta.edge_t = e.t
+      meta.edge_center = edgeCentroid(e)
+      meta.edge_tol = edgeTol(e)
+    }
+  } else {
+    const e = d.edges[hit.idx]
+    if (e) {
+      meta.t = e.t
+      if (typeof e.r === 'number') meta.r = e.r
+      if (typeof e.l === 'number') meta.l = e.l
+      if (e.closed != null) meta.closed = !!e.closed
+      center = edgeCentroid(e)
+      meta.edge_center = center
+      meta.edge_tol = edgeTol(e)
+    }
+  }
+  return { kind: hit.kind, type: info.type, tags: info.tags, center, meta }
+}
+
 function setSelected(hit: PickHit | null) {
   clearSelOverlay()
   selHit = hit
   pickInfo.value = hit ? describePick(hit) : null
-  // 通知父组件：3D 视区点选了元素（用于清除特征树高亮），取消选择时通知 null
-  emit('pick', hit && pickInfo.value ? { kind: hit.kind, type: pickInfo.value.type } : null)
+  // 通知父组件：3D 视区点选了元素（含拾取中心/类型元数据，用于拾取驱动编辑），取消选择时通知 null
+  emit('pick', pickPayload(hit))
   if (!hit || !pickData || !scene) return
   if (hit.kind === 'face') {
     const f = pickData.faces[hit.idx]
@@ -837,12 +909,16 @@ function pickAt(clientX: number, clientY: number, touch: boolean): PickHit | nul
   const hits = raycaster.intersectObject(pickMesh, false)
   let faceT = Infinity
   let faceIdx = -1
+  let facePoint: { x: number; y: number; z: number } | undefined
   for (const h of hits) {
     if (h.distance > 1e-6 && h.distance < faceT) {
       faceT = h.distance
       const fi = h.faceIndex
       faceIdx = typeof fi === 'number' && fi >= 0 && fi < d.triFace.length ? d.triFace[fi] : -1
-      if (faceIdx >= 0) break
+      if (faceIdx >= 0) {
+        facePoint = { x: h.point.x, y: h.point.y, z: h.point.z }
+        break
+      }
     }
   }
 
@@ -896,7 +972,39 @@ function pickAt(clientX: number, clientY: number, touch: boolean): PickHit | nul
     }
   }
   if (bestEdge >= 0) return { kind: 'edge', idx: bestEdge }
-  if (faceIdx >= 0) return { kind: 'face', idx: faceIdx }
+  if (faceIdx >= 0) {
+    // 面拾取时附带最近的边（用于「点面即可倒圆/倒角」）
+    let nearEdge: number | undefined
+    if (facePoint) {
+      let bestD = Infinity
+      for (let i = 0; i < nSeg; i++) {
+        const o = i * 3
+        const ax = segA[o]
+        const ay = segA[o + 1]
+        const az = segA[o + 2]
+        const ux = segB[o] - ax
+        const uy = segB[o + 1] - ay
+        const uz = segB[o + 2] - az
+        const c2 = ux * ux + uy * uy + uz * uz
+        if (c2 < 1e-12) continue
+        const wx = facePoint.x - ax
+        const wy = facePoint.y - ay
+        const wz = facePoint.z - az
+        let t = (wx * ux + wy * uy + wz * uz) / c2
+        if (t < 0) t = 0
+        else if (t > 1) t = 1
+        const qx = wx - t * ux
+        const qy = wy - t * uy
+        const qz = wz - t * uz
+        const dd2 = qx * qx + qy * qy + qz * qz
+        if (dd2 < bestD) {
+          bestD = dd2
+          nearEdge = segEdge[i]
+        }
+      }
+    }
+    return { kind: 'face', idx: faceIdx, point: facePoint, nearEdge }
+  }
   return null
 }
 
@@ -993,9 +1101,35 @@ function disposeMesh() {
   sizeVec.set(0, 0, 0)
 }
 
+function hexColor(s: unknown, fallback: number): THREE.Color {
+  if (typeof s === 'string' && /^#[0-9a-fA-F]{6}$/.test(s)) return new THREE.Color(s)
+  return new THREE.Color(fallback)
+}
+
+function applyAppearanceToMaterial(m: THREE.MeshPhysicalMaterial) {
+  const ap = props.appearance
+  if (!ap || typeof ap !== 'object') {
+    m.color.setHex(0x9fc3f0)
+    m.metalness = 0.35
+    m.roughness = 0.4
+    m.opacity = 1
+    m.transparent = false
+    m.depthWrite = true
+  } else {
+    m.color.copy(hexColor(ap.color, 0x9fc3f0))
+    if (typeof ap.metalness === 'number' && Number.isFinite(ap.metalness)) m.metalness = Math.min(1, Math.max(0, ap.metalness))
+    if (typeof ap.roughness === 'number' && Number.isFinite(ap.roughness)) m.roughness = Math.min(1, Math.max(0.02, ap.roughness))
+    const op = typeof ap.opacity === 'number' && Number.isFinite(ap.opacity) ? Math.min(1, Math.max(0.15, ap.opacity)) : 1
+    m.opacity = op
+    m.transparent = op < 0.999
+    m.depthWrite = op >= 0.999
+  }
+  m.needsUpdate = true
+}
+
 function makeMaterial() {
   // MeshPhysicalMaterial 的 sheen 近似菲涅尔边缘高光
-  return new THREE.MeshPhysicalMaterial({
+  const m = new THREE.MeshPhysicalMaterial({
     color: 0x9fc3f0,
     metalness: 0.35,
     roughness: 0.4,
@@ -1010,6 +1144,8 @@ function makeMaterial() {
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   })
+  applyAppearanceToMaterial(m)
+  return m
 }
 
 function buildEdges(geo: THREE.BufferGeometry) {
@@ -1249,6 +1385,9 @@ defineExpose({ resetView, snapshot, clearSel })
 watch(() => props.url, (u) => { load(u) })
 watch(() => props.highlight, (h) => { void applyHighlight(h) })
 watch(() => props.pickUrl, (u) => { if (hasModel.value) void loadPick(u || null) })
+watch(() => props.appearance, () => {
+  if (mesh && mesh.material instanceof THREE.MeshPhysicalMaterial) applyAppearanceToMaterial(mesh.material)
+}, { deep: true })
 watch(edgesOn, (v) => { if (edgeLines) edgeLines.visible = v })
 
 onMounted(() => {

@@ -42,6 +42,7 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
   - [24. Importing external models (STEP/STL)](#24-importing-external-models-stepstl)
   - [25. Webhook notifications](#25-webhook-notifications)
   - [26. MCP Server integration](#26-mcp-server-integration)
+  - [27. Advanced editing studio (v1.3)](#27-advanced-editing-studio-v13)
 - [Interface tour](#interface-tour)
 - [Quick start](#quick-start)
 - [Configuration and environment variables](#configuration-and-environment-variables)
@@ -68,6 +69,7 @@ Tech stack: **Python + FastAPI + build123d (OpenCASCADE)** on the backend, **Vue
 | Quotation export | Quotation PDF and CSV generated for the selected material / process / infill / batch size, also packed into the complete ZIP. |
 | External model import | Import STEP / STL models as new projects for 3D viewing, analysis, drawings and export. |
 | Automation | Activity events pushed to Webhooks (HMAC-signed); a stdio MCP Server exposes the whole API to AI clients. |
+| Advanced editing studio | Click **Edit** in the workspace to open a 12-tab editing suite: direct feature parameter edits, dimension variables, direct face/edge editing, configuration tables, constrained sketches, assembly and mates, sheet-metal bend tables, mesh repair, collaboration branches and comments, drawing annotations, AI change previews, and live appearance tuning. |
 | Feature tree visualization | A UG/ProE-style floating feature tree lists add, cut, modify, base and assembly parts; click a node to highlight the feature in 3D. |
 | Face / edge picking | Click any planar face, cylindrical face or edge in the 3D viewport to see its type, area, normal, diameter, height or length. |
 | Drawings and flat patterns | Automatic 2D drawings with front/top/right/isometric views (SVG, DXF R2010, PDF); sheet-metal parts unfold into DXF/SVG flat patterns. |
@@ -477,6 +479,33 @@ Self-test: `python mcp_server.py --selftest` (lists tools and calls `list_projec
 
 ---
 
+### 27. Advanced editing studio (v1.3)
+
+The **Edit** button in the workspace top bar opens the full-screen **Advanced Editing Studio** (Esc to close). All twelve tabs share one "preview first, apply later" workflow: the right-hand preview pane shows the result immediately (switchable between STL and wireframe), and nothing changes until you press **Apply**, which creates a new version. Closing the modal discards unapplied previews.
+
+| Tab | Capability | Main endpoints |
+|---|---|---|
+| Features | Edit feature parameters directly, suppress / unsuppress, reorder, roll back to any feature, insert a new feature at any position | `GET /features`, `POST /features/edit\|insert\|reorder\|rollback` |
+| Variables | Edit top-level dimension variables of the script (e.g. `L = 120`) and rebuild with every reference updated | `GET/POST /variables` |
+| Direct edit | Fillet, chamfer, hole, shell, push/pull, delete face, boolean add/subtract/intersect on the face or edge picked in 3D, or enter geometric parameters manually | `POST /pick-op`, `POST /direct-op` |
+| Configurations | Store multiple variable configurations, apply one to build, compare two configurations, rebuild all in batch, export CSV | `GET/POST/PATCH/DELETE /configs`, `/configs/{cid}/apply\|compare`, `/configs/rebuild-all`, `/configs/export.csv` |
+| Sketch | In-browser constrained sketching: line / rectangle / circle / arc / point with horizontal, vertical, coincident, parallel, perpendicular, tangent, equal-length and symmetric constraints; solve, then extrude / revolve / sweep into a 3D solid | `GET/PUT /sketch`, `POST /sketch/solve\|build`, `POST /sketch/project` (project an existing face into a sketch) |
+| Assembly | Combine parts from multiple projects, define coaxial / coincident / distance / angle mates, run silent interference checks, preview the assembly STL and exploded views | `GET/PUT /assembly`, `/assembly/mates/apply\|explode\|preview`, `preview.stl` |
+| Sheet metal | Edit the bend table and compute the flat pattern: bend angle, inside radius and K-factor → bend allowance BA / bend deduction BD, flat length, minimum hole-to-bend distance check, CSV export | `GET/PUT /sheet`, `POST /sheet/calc`, `GET /sheet/export.csv` |
+| Mesh | Mesh health analysis (manifold / boundary edges / non-manifold edges / shell count / bounding box / volume / area), wall-thickness estimate, overhang detection, plus offline repair (fill holes / dedupe), decimation and normal unification; download the processed STL | `GET /mesh/analyze`, `POST /mesh/process`, `GET /mesh/file/{token}.stl` |
+| Collaboration | Lightweight version collaboration: create branches, commit on a branch, check out, merge (with conflict reporting) and delete; line- or scope-based comments; project snapshots and restore | `GET/POST /branches`, `/branches/{bid}/commit\|checkout\|merge`, `GET/POST /comments`, `GET/POST /snapshots` |
+| Drawing | Hand-edit the auto-generated 2D drawing: title block, technical notes, scale, material and dimension labels (add / remove / move / retype), then re-export SVG / DXF / PDF | `GET/PUT /drawing` |
+| AI preview | Ask AI to rewrite the script from natural language, dry-run it in the sandbox and preview the resulting model; apply as a new version only when satisfied; failures are fed back to the AI for self-correction | `POST /ai/preview`, `POST /code/preview\|apply`, `GET /previews/{token}/model.stl\|step` |
+| Appearance | Live-tune material, colour, metalness, roughness, opacity and process with immediate 3D preview; save to the project so it is restored on reopen (PBR-inspired shader) | `GET/PUT /appearance` |
+
+Notes:
+
+- Preview models (`/previews/{token}/…`) and mesh processing outputs (`/mesh/file/{token}.stl`) use one-time tokens validated against project ownership, so paths cannot be guessed.
+- After picking a face or edge in 3D, a quick-action bar appears in the top-right of the viewport: fillet / chamfer / hole / direct edit / Ask AI. "Ask AI" attaches the picked element's type, labels and centre coordinates to the chat request as context (the `context` and `selected` fields of `/chat`).
+- Every script-producing action (AI preview, sketch extrude, assembly, direct edit, …) still runs through the same restricted worker sandbox: no writes outside the working directory, no network access, no child processes.
+
+---
+
 ## Interface tour
 
 | Area | Contents |
@@ -485,8 +514,8 @@ Self-test: `python mcp_server.py --selftest` (lists tools and calls `list_projec
 | Dashboard | My projects, search, import backup, import model (STEP/STL), Webhooks, activity log, API tokens, create from template, new project |
 | Template library | Category filter + "My templates" + export/import template pack (`.owlpack`) + new code template; template cards show parameter count and description |
 | Calc page | 6 engineering calculators: group filter, dynamic form, verdict / results / steps / notes, reset defaults |
-| Workspace · top | Project name, 2D drawing, DXF, flat pattern, STL, STEP, Script, Share, Compare, More, version switcher |
-| Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom |
+| Workspace · top | Project name, Edit (advanced editing studio), 2D drawing, DXF, flat pattern, STL, STEP, Script, Share, Compare, More, version switcher |
+| Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom; picking a face/edge shows the quick-action bar (fillet / chamfer / hole / direct edit / Ask AI) in the top-right |
 | Workspace · left | Floating feature tree (expand / collapse / collapse all / clear highlight / re-parse); legend: add / cut / modify / base·part |
 | Workspace · right | Chat / Versions / Parameters / Analysis / Specs tabs |
 
@@ -619,8 +648,13 @@ cadforge/
 │       ├── drawing_dxf.py         # 2D drawing DXF (ezdxf, R2010)
 │       ├── exports.py threemf.py  # 3MF, PDF, BOM, quotation (CSV/PDF), ZIP exports
 │       ├── tracer.py              # feature tree tracing and highlight rendering
+│       ├── script_edit.py         # v1.3: feature locate / parameter rewrite / reorder / insert / rollback
+│       ├── sketch_solver.py       # v1.3: constrained sketch solver and extrude / revolve / sweep
+│       ├── assembly.py            # v1.3: project part assembly, mates and interference checks
+│       ├── sheet_adv.py           # v1.3: sheet-metal bend table and flat-pattern calculation
+│       ├── mesh_adv.py            # v1.3: mesh analysis, wall-thickness / overhang checks, repair and decimation
 │       ├── vendor/segno/          # bundled QR code library (BSD-3-Clause)
-│       └── routers/               # auth projects generate files templates extra calc
+│       └── routers/               # auth projects generate files templates extra calc advanced
 ├── frontend/                      # Vue 3 + TypeScript frontend
 │   ├── index.html package.json package-lock.json vite.config.ts tsconfig.json
 │   ├── public/                    # manifest.webmanifest, sw.js, icons/
@@ -631,9 +665,10 @@ cadforge/
 │   │   └── components/            # StlViewer ChatPanel ConceptCard VersionPanel
 │   │                              # FeatureTreePanel ParamPanel AnalysisPanel
 │   │                              # CompareModal ShareModal CommandPalette TopBar ...
+│   │       └── studio/            # v1.3 editing studio: EditStudioModal + 12 panels + SketchCanvas
 │   └── dist/                      # npm run build output (not committed)
 ├── mcp_server.py                  # MCP stdio server (14 tools, standard library only)
-├── tests/                         # automated tests: smoke / remote_check / v11_check / v12_check / mcp_check / ui_check / v11_ui_check / mobile_check
+├── tests/                         # automated tests: smoke / remote_check / v11_check / v12_check / v13_check / mcp_check / ui_check / v11_ui_check / mobile_check
 ├── examples/                      # example model scripts
 │   ├── remote/                    # handheld remote control: back shell / front / keypad / battery door + assembly
 │   ├── camera/                    # bullet camera: body / front cover / sunshield / wall bracket + assembly
@@ -688,6 +723,20 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | Integration | `GET/POST /api/tokens` `DELETE /api/tokens/{tid}` | API token management |
 | | `GET /api/activity?limit=&kind=&project_id=` | Activity log |
 | | `GET/POST /api/webhooks` `DELETE /api/webhooks/{wid}` `POST /api/webhooks/{wid}/test` | Webhook management, deletion and test delivery |
+| Advanced edit | `GET /api/projects/{pid}/features` `POST …/features/edit\|insert\|reorder\|rollback` | Direct feature parameter edits, suppress/unsuppress, reorder, rollback, insert |
+| | `GET/POST /api/projects/{pid}/variables` | Dimension variable read / update |
+| | `POST /api/projects/{pid}/pick-op` `POST …/direct-op` | Face/edge pick operations (fillet / chamfer / hole / shell / push-pull / boolean) |
+| | `GET/POST/PATCH/DELETE /api/projects/{pid}/configs…` `POST …/configs/compare` `…/rebuild-all` `GET …/configs/export.csv` | Configuration table management and batch rebuild |
+| | `GET/PUT /api/projects/{pid}/sketch` `POST …/sketch/solve\|build` `GET /api/sketch/default` `POST /api/sketch/project` | Constrained sketch save, solve, solid generation and face projection |
+| | `GET/PUT /api/projects/{pid}/assembly` `POST …/assembly/mates/apply\|explode\|preview` `GET …/assembly/preview.stl` | Assembly, mates, interference, explode and preview |
+| | `GET/PUT /api/projects/{pid}/sheet` `POST …/sheet/calc` `GET …/sheet/export.csv` | Sheet-metal bend table, flat-pattern calculation and export |
+| | `GET /api/projects/{pid}/mesh/analyze` `POST …/mesh/process` `GET …/mesh/file/{token}.stl` | Mesh analysis, repair/decimation and download |
+| | `GET/POST /api/projects/{pid}/branches` `POST …/branches/{bid}/commit\|checkout\|merge` `DELETE …/branches/{bid}` | Branch create, commit, check out, merge, delete |
+| | `GET/POST /api/projects/{pid}/comments` `PATCH/DELETE /api/comments/{cid}` | Review comments |
+| | `GET/POST /api/projects/{pid}/snapshots` `POST …/snapshots/{sid}/restore` `DELETE …/snapshots/{sid}` | Snapshot save, restore and delete |
+| | `GET/PUT /api/projects/{pid}/drawing` | 2D drawing title block, annotations and technical notes editing |
+| | `POST /api/projects/{pid}/ai/preview` `POST …/code/preview\|apply` `GET …/previews/{token}/model.stl\|step` | AI change preview, script preview and apply |
+| | `GET/PUT /api/projects/{pid}/appearance` | Material appearance read / save |
 
 ---
 
@@ -792,6 +841,7 @@ python tests/smoke.py                      # API smoke tests (fake LLM + temp da
 python tests/remote_check.py               # post-deploy self-check (no LLM calls)
 python tests/v11_check.py                  # v1.1 API regression (shares, tokens, backup, analysis, …)
 python tests/v12_check.py                  # v1.2 API regression (calculators, quotation, template packs, model import, webhooks, 40 templates)
+python tests/v13_check.py                  # v1.3 advanced editing API regression (features, variables, direct edit, configs, sketch, assembly, sheet, mesh, branches, comments, snapshots, drawing, AI preview, appearance)
 python tests/mcp_check.py                  # MCP Server end-to-end test (temp server + stdio driving all 14 tools)
 python tests/ui_check.py http://127.0.0.1:8000            # Playwright end-to-end UI check (desktop 1600×1000)
 python tests/ui_check.py http://127.0.0.1:8000 --chat     # same, plus a real AI chat call

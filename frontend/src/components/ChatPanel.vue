@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Category, Concept, Message } from '../api'
-import { shortTime } from '../api'
+import type { Category, Concept, Message, PickInfo } from '../api'
+import { fmtNum, shortTime } from '../api'
 import Icon from './Icon.vue'
 import ConceptCard from './ConceptCard.vue'
 
@@ -13,15 +13,23 @@ const props = defineProps<{
   busyLabel: string
   confirmingId: number | null
   previewingId: number | null
+  pick?: PickInfo | null
+  version?: number
 }>()
+interface ChatContext {
+  context: string
+  selected: Array<{ kind: 'face' | 'edge'; type: string; center: number[] }>
+}
 const emit = defineEmits<{
-  (e: 'send', text: string, mode: 'model' | 'concept'): void
+  (e: 'send', text: string, mode: 'model' | 'concept', ctx: ChatContext): void
   (e: 'confirm', c: Concept): void
   (e: 'preview', c: Concept): void
 }>()
 
 const text = ref('')
 const mode = ref<'model' | 'concept'>('model')
+const useContext = ref(true)
+watch(() => props.pick, (p) => { if (p) useContext.value = true })
 const scroller = ref<HTMLDivElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 
@@ -46,11 +54,31 @@ function autoGrow() {
   el.style.height = Math.min(el.scrollHeight, 150) + 'px'
 }
 
+const pickActive = computed<PickInfo | null>(() => (useContext.value && props.pick ? props.pick : null))
+
+const pickLabel = computed(() => {
+  const p = pickActive.value
+  if (!p) return ''
+  const c = (p.center || []).map((x) => fmtNum(Number(x), 2)).join(', ')
+  return `${p.kind === 'edge' ? '边' : '面'} ${p.type || ''} @(${c})`
+})
+
+function buildContext(): ChatContext {
+  const parts: string[] = []
+  if (props.version) parts.push(`当前版本 v${props.version}`)
+  const p = pickActive.value
+  if (p) parts.push(`主视图拾取：${pickLabel.value}${p.tags ? ' [' + p.tags + ']' : ''}`)
+  return {
+    context: parts.join('；').slice(0, 2000),
+    selected: p ? [{ kind: p.kind, type: p.type || '', center: p.center }] : [],
+  }
+}
+
 function submit() {
   const t = text.value.trim()
   if (!t || props.busy) return
   const m = props.cat.supports_concept ? mode.value : 'model'
-  emit('send', t, m)
+  emit('send', t, m, buildContext())
   text.value = ''
   nextTick(autoGrow)
 }
@@ -66,7 +94,7 @@ function useChip(c: string) {
   if (props.busy) return
   // “出外观方案”类快捷词直接按外观方案模式发送
   if (props.cat.supports_concept && /外观方案|效果图|外观设计/.test(c) && !/不要外观/.test(c)) {
-    emit('send', c, 'concept')
+    emit('send', c, 'concept', buildContext())
     return
   }
   if (props.cat.supports_concept && c === '加一个顶盖') {
@@ -75,7 +103,7 @@ function useChip(c: string) {
     nextTick(autoGrow)
     return
   }
-  emit('send', c, 'model')
+  emit('send', c, 'model', buildContext())
 }
 
 function setMode(m: 'model' | 'concept') {
@@ -151,6 +179,12 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
       <div v-if="cat.chips?.length" class="chips">
         <button v-for="c in cat.chips" :key="c" class="qchip" :disabled="busy" @click="useChip(c)">{{ c }}</button>
       </div>
+      <div v-if="version || pickLabel" class="ctx-bar">
+        <span class="ctx-chip" title="AI 会参考当前版本"><Icon name="history" :size="12" />v{{ version }}</span>
+        <button v-if="pickLabel" class="ctx-chip pick" :class="{ off: !useContext }" :title="useContext ? '点击不再引用拾取位置' : '点击引用当前拾取位置'" @click="useContext = !useContext">
+          <Icon :name="useContext ? 'target' : 'plus'" :size="12" />{{ pickLabel }}
+        </button>
+      </div>
       <div class="inputbox" :class="{ focus: false }">
         <div v-if="cat.supports_concept" class="modes">
           <button class="mbtn" :class="{ on: mode === 'model' }" :disabled="busy" @click="setMode('model')"><Icon name="cube" :size="14" />直接建模 / 修改</button>
@@ -223,6 +257,10 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
 .qchip { height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border-strong); background: rgba(148, 163, 184, 0.07); color: var(--text-2); font-size: 12.5px; cursor: pointer; transition: all 0.14s; }
 .qchip:hover:not(:disabled) { border-color: var(--brand-line); background: rgba(99, 102, 241, 0.18); color: #c7d0ff; }
 .qchip:disabled { opacity: 0.5; cursor: not-allowed; }
+.ctx-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.ctx-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.08); color: var(--text-2); font-size: 11.5px; cursor: default; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ctx-chip.pick { cursor: pointer; border-color: var(--brand-line); background: rgba(99, 102, 241, 0.16); color: #c7d2fe; }
+.ctx-chip.pick.off { border-color: var(--border); background: rgba(148, 163, 184, 0.06); color: var(--text-3); }
 .inputbox { border: 1px solid var(--border-strong); border-radius: 14px; padding: 8px 8px 6px 10px; background: rgba(6, 10, 20, 0.6); transition: border-color 0.15s, box-shadow 0.15s; }
 .inputbox:focus-within { border-color: var(--brand-line); box-shadow: 0 0 0 3px rgba(109, 124, 255, 0.2); }
 .modes { display: inline-flex; background: rgba(148, 163, 184, 0.08); border: 1px solid var(--border); border-radius: 10px; padding: 2px; gap: 2px; margin-bottom: 6px; }
