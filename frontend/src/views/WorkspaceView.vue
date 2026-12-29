@@ -83,6 +83,12 @@ function pickCoord(p: PickInfo): string {
   const c = Array.isArray(p.center) ? p.center : []
   return `(${fmtNum(Number(c[0]) || 0)}, ${fmtNum(Number(c[1]) || 0)}, ${fmtNum(Number(c[2]) || 0)})`
 }
+// 动作条按拾取元素类型给出可用操作：倒圆/倒角只对边有效，打孔只对平面有效
+const pickIsEdge = computed(() => viewerPick.value?.kind === 'edge')
+const pickIsPlane = computed(() => {
+  const p = viewerPick.value
+  return !!p && p.kind === 'face' && p.meta?.t === 'plane'
+})
 function usePickInChat() {
   mPane.value = 'panel'
   setTab('chat')
@@ -730,9 +736,11 @@ onMounted(initialLoad)
                 <em v-if="viewerPick.tags && viewerPick.tags.length">{{ viewerPick.tags.join('、') }}</em>
                 <span class="mono dim">{{ pickCoord(viewerPick) }}</span>
               </span>
-              <button class="btn btn-sm" title="对该边/面做倒圆角（可先在工作室里改半径）" @click="openStudio('direct', 'fillet')"><Icon name="ruler" :size="14" /><span>倒圆</span></button>
-              <button class="btn btn-sm" title="对该边/面做倒角" @click="openStudio('direct', 'chamfer')"><Icon name="ruler" :size="14" /><span>倒角</span></button>
-              <button class="btn btn-sm" title="在拾取的面上打孔" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
+              <template v-if="pickIsEdge">
+                <button class="btn btn-sm" title="对拾取的边做倒圆角（可在工作室里改半径）" @click="openStudio('direct', 'fillet')"><Icon name="ruler" :size="14" /><span>倒圆</span></button>
+                <button class="btn btn-sm" title="对拾取的边做倒角（可在工作室里改倒角距离）" @click="openStudio('direct', 'chamfer')"><Icon name="ruler" :size="14" /><span>倒角</span></button>
+              </template>
+              <button v-if="pickIsPlane" class="btn btn-sm" title="在拾取的平面上打孔" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
               <button class="btn btn-sm" title="打开直接编辑（拾取驱动）" @click="openStudio('direct', '')"><Icon name="wrench" :size="14" /><span>直接编辑</span></button>
               <button class="btn btn-sm" title="把拾取元素带入 AI 对话上下文，让 AI 针对该元素修改" @click="usePickInChat"><Icon name="chat" :size="14" /><span>问 AI</span></button>
               <button class="btn btn-sm btn-icon btn-ghost" title="取消拾取" @click="viewerRef?.clearSel()"><Icon name="close" :size="14" /></button>

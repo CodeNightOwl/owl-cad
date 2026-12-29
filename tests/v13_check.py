@@ -147,6 +147,19 @@ def main():
         r = c.post("/api/projects/%s/pick-op" % pid, headers=A,
                    json={"kind": "fillet", "pick": {"type": "edge", "center": [60, 40, 0]}, "params": {"radius": 1, "tol": 1.5}, "preview": True})
         check(r.status_code == 200 and r.json().get("preview", {}).get("token"), "pick-op fillet preview: %s" % (r.text[:200] if r.status_code != 200 else ""))
+        # 拾取编辑：面拾取附带最近边 + 前端残留 selector=vertical，须按最近边精确倒角
+        rp = c.post("/api/projects", headers=A, json={"name": "拾取盒", "category": "mechanical"})
+        pc_pid = rp.json()["id"]
+        r = c.post("/api/projects/%s/code/apply" % pc_pid, headers=A, json={"code": "from build123d import *\n\nresult = Box(60, 40, 10)\n"})
+        check(r.status_code == 200, "pick box project ready")
+        r = c.post("/api/projects/%s/pick-op" % pc_pid, headers=A,
+                   json={"kind": "chamfer", "pick": {"type": "face", "center": [0, 0, 5], "meta": {"edge_center": [0, -20, 5], "edge_len": 60}},
+                         "params": {"length": 2, "selector": "vertical"}, "preview": True})
+        check(r.status_code == 200 and r.json()["preview"]["meta"]["volume_cm3"] < 24.0, "pick-op chamfer nearest edge: %s" % (r.text[:200] if r.status_code != 200 else ""))
+        r = c.post("/api/projects/%s/pick-op" % pc_pid, headers=A,
+                   json={"kind": "chamfer", "pick": {"type": "edge", "center": [0, -20, 5], "meta": {"edge_center": [0, -20, 5]}},
+                         "params": {"length": 100}, "preview": True})
+        check(r.status_code == 400 and "倒角失败" in r.text, "pick-op chamfer oversized gives friendly error")
         # 直接编辑：圆柱布尔减
         r = c.post("/api/projects/%s/direct-op" % p2, headers=A,
                    json={"op": "boolean_cylinder", "params": {"d": 6, "h": 20, "x": 15, "y": 15, "z": 0}, "preview": True})

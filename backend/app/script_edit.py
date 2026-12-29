@@ -479,6 +479,10 @@ def _selector_expr(selector: str, params: dict) -> str:
         tol = float(params.get("tol", 2.0) or 2.0)
         return "[e for e in result.edges() if (e.center() - Vector(%s, %s, %s)).length <= %s]" % (
             _fmt(x), _fmt(y), _fmt(z), _fmt(tol))
+    if sel == "nearest":
+        x, y, z = (float(params.get(k, 0) or 0) for k in ("x", "y", "z"))
+        return ("(lambda _es: [min(_es, key=lambda e: (e.center() - Vector(%s, %s, %s)).length)] if _es else [])"
+                "(list(result.edges()))") % (_fmt(x), _fmt(y), _fmt(z))
     return "result.edges()"
 
 
@@ -495,10 +499,16 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
 
     if k == "fillet":
         sel = _selector_expr(str(p.get("selector") or "vertical"), p)
-        return "_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒圆的边')\nresult = fillet(_edges, radius=%s)" % (sel, _fmt(g("radius", 1.0)))
+        r = _fmt(g("radius", 1.0))
+        return ("_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒圆的边')\n"
+                "try:\n    result = fillet(_edges, radius=%s)\n"
+                "except Exception as _e:\n    raise ValueError('倒圆失败：所选边过短、相邻面过小或与相邻特征冲突，请减小半径（当前 %s mm）') from _e") % (sel, r, r)
     if k == "chamfer":
         sel = _selector_expr(str(p.get("selector") or "vertical"), p)
-        return "_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒角的边')\nresult = chamfer(_edges, length=%s)" % (sel, _fmt(g("length", 1.0)))
+        ln = _fmt(g("length", 1.0))
+        return ("_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒角的边')\n"
+                "try:\n    result = chamfer(_edges, length=%s)\n"
+                "except Exception as _e:\n    raise ValueError('倒角失败：所选边过短、相邻面过小或与相邻特征冲突，请减小倒角距离（当前 %s mm）') from _e") % (sel, ln, ln)
     if k == "hole":
         d, depth = g("d", 4.0), g("depth", 20.0)
         x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)

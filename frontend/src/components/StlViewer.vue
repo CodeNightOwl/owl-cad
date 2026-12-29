@@ -747,6 +747,7 @@ function pickPayload(hit: PickHit | null): PickPayload | null {
       meta.edge_t = e.t
       meta.edge_center = edgeCentroid(e)
       meta.edge_tol = edgeTol(e)
+      if (typeof e.l === 'number') meta.edge_len = e.l
     }
   } else {
     const e = d.edges[hit.idx]
@@ -758,6 +759,7 @@ function pickPayload(hit: PickHit | null): PickPayload | null {
       center = edgeCentroid(e)
       meta.edge_center = center
       meta.edge_tol = edgeTol(e)
+      meta.edge_len = e.l
     }
   }
   return { kind: hit.kind, type: info.type, tags: info.tags, center, meta }

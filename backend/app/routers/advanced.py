@@ -365,21 +365,42 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
     prm.setdefault("y", cy)
     prm.setdefault("z", cz)
     kind = (data.kind or "").lower()
+    meta = pick.get("meta") if isinstance(pick.get("meta"), dict) else {}
     if kind in ("fillet", "chamfer"):
-        prm.setdefault("selector", "near")
+        # 优先精确定位到拾取的边（或点面时附带的最近边）：只选离目标最近的那一条边，
+        # 避免容差范围把相邻/相交的其它边一并选入导致倒圆/倒角失败。
+        ec = meta.get("edge_center") or pick.get("edge_center")
+        if isinstance(ec, (list, tuple)) and len(ec) >= 3:
+            try:
+                e0, e1, e2 = float(ec[0]), float(ec[1]), float(ec[2])
+                cx, cy, cz = e0, e1, e2
+                # 前端表单可能仍带着默认 selector（如 vertical），拾取模式必须强制覆写
+                prm["selector"] = "nearest"
+            except (TypeError, ValueError):
+                prm["selector"] = "near"
+        else:
+            prm["selector"] = "near"
         prm["x"], prm["y"], prm["z"] = cx, cy, cz
         prm.setdefault("tol", 1.5)
     elif kind == "hole":
-        # 从拾取面中心沿 -法向向实体内部钻孔
+        # 从拾取面向实体内部钻孔：法向沿轴正向则沿 -轴钻，反向则沿 +轴钻
         axis = str(prm.get("axis", "z") or "z").lower()
         depth = max(0.5, float(prm.get("depth", 10) or 10))
         prm["axis"] = axis
+        sign = 1.0
+        nrm = meta.get("nrm") if meta else None
+        if isinstance(nrm, (list, tuple)) and len(nrm) >= 3:
+            try:
+                sign = -1.0 if float(nrm[{"x": 0, "y": 1, "z": 2}.get(axis, 2)]) < 0 else 1.0
+            except (TypeError, ValueError):
+                sign = 1.0
+        start = depth if sign > 0 else 0.0
         if axis == "x":
-            prm["x"] = cx - depth
+            prm["x"] = cx - start
         elif axis == "y":
-            prm["y"] = cy - depth
+            prm["y"] = cy - start
         else:
-            prm["z"] = cz - depth
+            prm["z"] = cz - start
     snippet = script_edit.op_snippet(kind, prm)
     line = data.after_line
     if line is None:

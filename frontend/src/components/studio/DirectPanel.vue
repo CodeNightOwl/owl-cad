@@ -11,7 +11,6 @@ const ctx = useStudio()
 
 const op = ref(props.initialOp || 'fillet')
 const form = reactive<Record<string, string>>({})
-const tol = ref('1.5')
 const usePick = ref(true)
 const note = ref('')
 const busy = ref('')
@@ -37,9 +36,19 @@ function resetForm() {
       base.y = String(Number(fmtNum(p.center[1], 2)))
       base.z = String(Number(fmtNum(p.center[2], 2)))
     }
+    if (EDGE_OPS.includes(op.value)) {
+      // 按拾取边（或点面时附带的最近边）的长度给出安全的默认倒圆半径 / 倒角距离
+      const len = Number(p.meta?.edge_len) || 0
+      const key = op.value === 'fillet' ? 'radius' : 'length'
+      if (len > 0) base[key] = String(Math.max(0.1, Math.min(2, Math.floor(len * 0.25 * 100) / 100)))
+    }
+    if (op.value === 'hole' && p.kind === 'face' && Array.isArray(p.meta?.nrm)) {
+      // 打孔轴向默认取拾取平面法向的主轴
+      const n = (p.meta?.nrm as number[]).map((x) => Math.abs(Number(x) || 0))
+      base.axis = ['x', 'y', 'z'][n.indexOf(Math.max(n[0], n[1], n[2]))]
+    }
   }
   Object.assign(form, base)
-  tol.value = String(p?.meta?.edge_tol ?? 1.5)
 }
 
 resetForm()
@@ -69,7 +78,7 @@ function pickCenter(): [number, number, number] {
   const p = pick.value
   if (!p) return [0, 0, 0]
   const ec = p.meta?.edge_center
-  if (EDGE_OPS.includes(op.value) && p.kind === 'edge' && Array.isArray(ec) && ec.length >= 3) {
+  if (EDGE_OPS.includes(op.value) && Array.isArray(ec) && ec.length >= 3) {
     return [Number(ec[0]), Number(ec[1]), Number(ec[2])]
   }
   return p.center
@@ -94,10 +103,6 @@ async function run(preview: boolean) {
     if (usePickNow.value && pick.value) {
       const p = pick.value
       const params: Record<string, unknown> = { ...base }
-      if (EDGE_OPS.includes(op.value)) {
-        params.selector = 'near'
-        params.tol = Number(tol.value) || 1.5
-      }
       r = await api.post<any>(`/api/projects/${ctx.pid.value}/pick-op`, {
         kind: op.value,
         pick: { type: p.kind, center: pickCenter(), meta: p.meta || {} },
@@ -150,10 +155,6 @@ async function run(preview: boolean) {
             <option v-for="op2 in fld.options" :key="op2.value" :value="op2.value">{{ op2.label }}</option>
           </select>
           <input v-else v-model="form[fld.key]" class="input" type="number" step="any" />
-        </div>
-        <div v-if="usePickNow && EDGE_OPS.includes(op)" class="st-field">
-          <label>边缘容差 mm</label>
-          <input v-model="tol" class="input" type="number" step="0.1" min="0.05" />
         </div>
       </div>
 
