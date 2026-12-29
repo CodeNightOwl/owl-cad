@@ -484,6 +484,20 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
         for k in ("x1", "y1", "z1", "x2", "y2", "z2"):
             if prm.get(k) is None or prm.get(k) == "":
                 raise HTTPException(status_code=400, detail="面倒圆需要两个拾取点：请依次拾取两个相邻的面（或填写两组坐标）")
+    elif kind == "loft_faces":
+        if pick_type != "face" or (face_t and face_t != "plane"):
+            raise HTTPException(status_code=400, detail="面间放样/混合需要拾取两个平面截面：请依次点击两个平面表面")
+        for k in ("x1", "y1", "z1", "x2", "y2", "z2"):
+            if prm.get(k) is None or prm.get(k) == "":
+                raise HTTPException(status_code=400, detail="面间放样/混合需要两个拾取点：请依次拾取两个平面截面（或填写两组坐标）")
+    elif kind == "sweep_along":
+        if pick_type == "face" and face_t and face_t != "plane":
+            raise HTTPException(status_code=400, detail="沿边扫掠的截面需要拾取平面：请点击模型上的平面表面")
+        if pick_type not in ("face", "edge"):
+            raise HTTPException(status_code=400, detail="沿边扫掠需要拾取一个平面作为截面、一条边作为路径")
+        for k in ("x1", "y1", "z1", "x2", "y2", "z2"):
+            if prm.get(k) is None or prm.get(k) == "":
+                raise HTTPException(status_code=400, detail="沿边扫掠需要两组拾取点：请先拾取一个平面作为截面，再拾取一条边作为路径（或填写两组坐标）")
     elif kind == "mirror":
         if pick_type == "face":
             if face_t and face_t != "plane":

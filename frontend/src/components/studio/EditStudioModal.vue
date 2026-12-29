@@ -52,9 +52,9 @@ interface TabDef { key: string; label: string; icon: string; hint: string; comp:
 const TABS: TabDef[] = [
   { key: 'features', label: '特征', icon: 'layers', hint: '直接修改特征参数、抑制/恢复、重排、回滚、插入新特征', comp: FeaturePanel },
   { key: 'vars', label: '变量', icon: 'sliders', hint: '编辑脚本顶部的尺寸变量，实时驱动整个模型', comp: VarPanel },
-  { key: 'direct', label: '直接编辑', icon: 'wrench', hint: '倒圆/倒角、可变半径圆角、面倒圆、删除/调整圆角倒角、删除面(自动愈合)、阵列面/镜像面、复制面、移动面、移动边/偏置边、边法兰(钣金折边)、打孔/沉头/锥形孔、抽壳(向内/向外)、推拉、偏置区域、旋转面(倾斜)、拔模、替换面、镜像、分割/修剪、缩放、偏置、简化体、布尔增/减/交等', comp: DirectPanel },
+  { key: 'direct', label: '直接编辑', icon: 'wrench', hint: '倒圆/倒角、可变半径圆角、面倒圆、面间放样/混合(Loft)、沿边扫掠(沿曲线扫描)、删除/调整圆角倒角、删除面(自动愈合)、阵列面/镜像面、复制面、移动面、移动边/偏置边、边法兰(钣金折边)、打孔/沉头/锥形孔、抽壳(向内/向外)、推拉、偏置区域、旋转面(倾斜)、拔模、替换面、镜像、分割/修剪、缩放、偏置、简化体、布尔增/减/交等', comp: DirectPanel },
   { key: 'configs', label: '配置表', icon: 'table', hint: '保存多组参数配置，一键切换、对比与批量重建', comp: ConfigPanel },
-  { key: 'sketch', label: '草图', icon: 'ruler', hint: '约束草图绘制，拉伸/旋转/扫掠生成 3D 实体', comp: SketchPanel },
+  { key: 'sketch', label: '草图', icon: 'ruler', hint: '约束草图绘制，拉伸/旋转/扫掠(沿直线/螺旋/圆/自定义引导线)/放样混合(多截面)生成 3D 实体', comp: SketchPanel },
   { key: 'assembly', label: '装配', icon: 'package', hint: '组合多个项目零件，设置配合、检查干涉并预览', comp: AssemblyPanel },
   { key: 'sheet', label: '钣金', icon: 'grid', hint: '折弯表展开计算：BA/BD、展开长度、孔边距校核', comp: SheetPanel },
   { key: 'mesh', label: '网格', icon: 'cube', hint: '网格健康分析、壁厚与悬垂检测、修复/简化/定向', comp: MeshPanel },

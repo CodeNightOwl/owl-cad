@@ -9,8 +9,8 @@ import math
 from functools import reduce
 
 from build123d import (
-    Align, Axis, Box, Compound, Cylinder, GeomType, Plane, Polyline, Pos, Rot, Shape, Vector,
-    extrude, fillet, chamfer, make_face,
+    Align, Axis, Box, Compound, Cylinder, Face, GeomType, Plane, Polyline, Pos, Rot, Shape, Vector,
+    Wire, extrude, fillet, chamfer, loft, make_face, scale, sweep,
 )
 
 __all__ = [
@@ -20,7 +20,7 @@ __all__ = [
     "cylinder_params", "delete_faces", "remove_features",
     "shift_plane", "move_edge_by_vector", "offset_edge_by_distance",
     "variable_fillet_edges", "blend_faces_by_points", "copy_face_move",
-    "sheet_flange",
+    "sheet_flange", "sweep_along_edge", "loft_between_faces",
 ]
 
 
@@ -744,4 +744,149 @@ def sheet_flange(shape, pt, length=20.0, angle=90.0, thickness=0.0):
         raise ValueError("边法兰失败：法兰未与原实体接触/连接（请检查角度与板厚）")
     if _volume(out) <= _volume(shape) + 1e-6:
         raise ValueError("边法兰失败：法兰未增加材料（角度/方向可能使法兰贴合或陷入原实体）")
+    return out
+
+
+def _path_chain(edges, seed, tol=1e-3, min_dot=0.94):
+    """从种子边出发，沿切向连续（相接且夹角较小）的边双向延伸成边链。"""
+    used = [seed]
+
+    def _same(e):
+        return any(e.wrapped.IsSame(u.wrapped) for u in used)
+
+    def _extend(p_end, direction, out, start):
+        while True:
+            best = None
+            best_dot = min_dot
+            for e in edges:
+                if _same(e):
+                    continue
+                for end in (0, 1):
+                    pe = e @ end
+                    if (pe - p_end).length > tol:
+                        continue
+                    td = (e % 0) if end == 0 else (e % 1) * -1.0
+                    d = td.normalized().dot(direction)
+                    if d > best_dot:
+                        best_dot = d
+                        best = (e, end)
+            if best is None:
+                return
+            e, end = best
+            used.append(e)
+            out.append(e)
+            if end == 0:
+                p_end = e @ 1
+                direction = (e % 1).normalized()
+            else:
+                p_end = e @ 0
+                direction = (e % 0).normalized() * -1.0
+            if (p_end - start).length < tol:
+                return
+
+    fwd = []
+    _extend(seed @ 1, (seed % 1).normalized(), fwd, seed @ 0)
+    bwd = []
+    _extend(seed @ 0, (seed % 0).normalized() * -1.0, bwd, seed @ 1)
+    return list(reversed(bwd)) + [seed] + fwd
+
+
+def sweep_along_edge(shape, profile_pt, path_pt, mode="add", end_scale=1.0):
+    """沿边扫掠：把拾取的平面截面沿实体上拾取的边（自动延伸为相切的连续边链/圆环）扫掠成实体。
+
+    profile_pt: 截面面拾取点（必须是平面，取该面的外轮廓为截面）；
+    path_pt: 路径边拾取点（自动沿切向连续延伸成边链，闭合边链生成环形扫掠）；
+    mode: add 合并 / subtract 切除；end_scale: 末端截面缩放比例（1 为等截面）。
+    """
+    faces = list(shape.faces())
+    edges = list(shape.edges())
+    if not faces or not edges:
+        raise ValueError("沿边扫掠失败：实体没有可用的面或边")
+    prof = min(faces, key=lambda f: f.distance_to(profile_pt))
+    if prof.geom_type != GeomType.PLANE:
+        raise ValueError("沿边扫掠失败：请拾取平面作为扫掠截面（当前拾取到的是曲面）")
+    seed = min(edges, key=lambda e: e.distance_to(path_pt))
+    chain = _path_chain(edges, seed)
+    try:
+        path = Wire(chain)
+    except Exception as ex:
+        raise ValueError("沿边扫掠失败：无法把所选边连接成路径（边链不连续）") from ex
+    if path.length < 1e-6:
+        raise ValueError("沿边扫掠失败：路径长度为 0")
+    try:
+        p_src = Plane(origin=prof.position_at(0.5, 0.5), z_dir=prof.normal_at())
+        p_dst = Plane(origin=path @ 0, z_dir=path % 0)
+        loc = p_dst.location * p_src.location.inverse()
+        sec = Face(prof.outer_wire().moved(loc))
+        sc = float(end_scale)
+        if abs(sc - 1.0) > 1e-9:
+            if sc <= 0:
+                raise ValueError("沿边扫掠失败：末端缩放比例必须大于 0")
+            sec = scale(sec, by=sc, about=(path @ 0))
+        tool = sweep(sec, path=path)
+    except ValueError:
+        raise
+    except Exception as ex:
+        raise ValueError("沿边扫掠失败：扫掠计算失败，请检查截面与路径（截面可能自相交）") from ex
+    if tool is None or _volume(tool) <= 1e-6:
+        raise ValueError("沿边扫掠失败：未能生成有效扫掠体（请检查截面与路径）")
+    if str(mode).lower() in ("subtract", "cut", "sub", "remove"):
+        try:
+            out = shape - tool
+        except Exception as ex:
+            raise ValueError("沿边扫掠失败：切除布尔运算失败") from ex
+        if _volume(shape) - _volume(out) < 1e-6:
+            raise ValueError("沿边扫掠失败：扫掠体与实体没有交集，未切除任何材料")
+        return out
+    nsol = len(shape.solids())
+    try:
+        out = shape + tool
+    except Exception as ex:
+        raise ValueError("沿边扫掠失败：合并布尔运算失败") from ex
+    if len(out.solids()) > nsol:
+        raise ValueError("沿边扫掠失败：扫掠体未与原实体接触（请检查截面面与路径边是否相连或相交）")
+    if _volume(out) <= _volume(shape) + 1e-6:
+        raise ValueError("沿边扫掠失败：扫掠体没有增加材料（截面可能与实体重叠或路径方向不对）")
+    return out
+
+
+def loft_between_faces(shape, pt1, pt2, ruled=False, mode="add"):
+    """面间放样/混合：在两个拾取的平面面外轮廓之间生成过渡体（Loft）并合并或切除。
+
+    pt1/pt2: 两个截面面的拾取点（须为不同、不平行的平面面，可位于同一或不同实体上）；
+    ruled: True 为直纹过渡（折线/平直过渡），False 为平滑过渡；mode: add 合并 / subtract 切除。
+    """
+    faces = list(shape.faces())
+    if len(faces) < 2:
+        raise ValueError("面间放样失败：实体至少要有一个平面面")
+    f1 = min(faces, key=lambda f: f.distance_to(pt1))
+    f2 = min(faces, key=lambda f: f.distance_to(pt2))
+    if f1.wrapped.IsSame(f2.wrapped):
+        raise ValueError("面间放样失败：两次拾取到了同一个面，请分别拾取两个截面")
+    if f1.geom_type != GeomType.PLANE or f2.geom_type != GeomType.PLANE:
+        raise ValueError("面间放样失败：请拾取平面作为放样截面（当前至少一个是曲面）")
+    try:
+        sections = [Face(f1.outer_wire()), Face(f2.outer_wire())]
+        tool = loft(sections, ruled=bool(ruled))
+    except Exception as ex:
+        raise ValueError("面间放样失败：无法在两个截面之间生成过渡体（请检查截面是否自相交）") from ex
+    if tool is None or _volume(tool) <= 1e-6:
+        raise ValueError("面间放样失败：两个截面共面或无法生成过渡体，请选择不同位置的两个截面")
+    if str(mode).lower() in ("subtract", "cut", "sub", "remove"):
+        try:
+            out = shape - tool
+        except Exception as ex:
+            raise ValueError("面间放样失败：切除布尔运算失败") from ex
+        if _volume(shape) - _volume(out) < 1e-6:
+            raise ValueError("面间放样失败：过渡体与实体没有交集，未切除任何材料")
+        return out
+    nsol = len(shape.solids())
+    try:
+        out = shape + tool
+    except Exception as ex:
+        raise ValueError("面间放样失败：合并布尔运算失败") from ex
+    if len(out.solids()) > nsol:
+        raise ValueError("面间放样失败：过渡体未与原实体接触（请检查两个截面是否位于实体表面）")
+    if _volume(out) <= _volume(shape) + 1e-6:
+        raise ValueError("面间放样失败：过渡体没有增加材料（两个截面可能属于同一凸体或相互包含）")
     return out

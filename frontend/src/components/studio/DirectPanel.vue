@@ -17,8 +17,67 @@ const busy = ref('')
 const resultInfo = ref('')
 
 const EDGE_OPS = ['fillet', 'chamfer', 'move_edge', 'offset_edge', 'variable_fillet', 'sheet_flange']
-// 面倒圆需要依次拾取两个相邻的面：记录两个拾取点
-const twoPts = ref<number[][]>([])
+// 需要两次拾取的操作：面倒圆（两相邻面）/ 面间放样（两平面截面）/ 沿边扫掠（平面截面 + 路径边）
+const MULTI_OPS = ['blend_faces', 'loft_faces', 'sweep_along']
+interface PickPt { kind: 'face' | 'edge'; center: number[] }
+const multiPts = ref<PickPt[]>([])
+
+function multiFaces(): number[][] {
+  return multiPts.value.filter((x) => x.kind === 'face').map((x) => x.center)
+}
+function multiRoles(): { face: number[] | null; edge: number[] | null } {
+  const pf = multiPts.value.find((x) => x.kind === 'face')
+  const pe = multiPts.value.find((x) => x.kind === 'edge')
+  return { face: pf ? pf.center : null, edge: pe ? pe.center : null }
+}
+function fillMulti(base: Record<string, string>) {
+  const put = (n: number, c: number[] | null | undefined) => {
+    if (!c) return
+    base[`x${n}`] = String(Number(fmtNum(c[0], 2)))
+    base[`y${n}`] = String(Number(fmtNum(c[1], 2)))
+    base[`z${n}`] = String(Number(fmtNum(c[2], 2)))
+  }
+  if (op.value === 'sweep_along') {
+    const { face, edge } = multiRoles()
+    put(1, face)
+    put(2, edge)
+  } else {
+    const fs = multiFaces()
+    put(1, fs[0])
+    put(2, fs[1])
+  }
+}
+const multiReady = computed(() => {
+  if (op.value === 'sweep_along') {
+    const { face, edge } = multiRoles()
+    return !!face && !!edge
+  }
+  return multiFaces().length >= 2
+})
+const multiCount = computed(() => {
+  if (op.value === 'sweep_along') {
+    if (multiReady.value) return 2
+    return multiPts.value.length ? 1 : 0
+  }
+  return Math.min(2, multiFaces().length)
+})
+const multiTitle = computed(() => {
+  if (op.value === 'sweep_along') return '沿边扫掠拾取（先点平面作为截面，再点边作为路径）'
+  if (op.value === 'loft_faces') return '面间放样拾取（依次点击两个平面截面）'
+  return '面倒圆拾取（依次点击两个相邻的面）'
+})
+function fmtPt(c: number[]) {
+  return `(${fmtNum(c[0], 1)}, ${fmtNum(c[1], 1)}, ${fmtNum(c[2], 1)})`
+}
+const multiText = computed(() => {
+  const pts = multiPts.value
+  if (!pts.length) return '尚未拾取'
+  if (op.value === 'sweep_along') {
+    const { face, edge } = multiRoles()
+    return `截面（面）: ${face ? fmtPt(face) : '未拾取'} → 路径（边）: ${edge ? fmtPt(edge) : '未拾取'}`
+  }
+  return multiFaces().map((c, i) => `截面${i + 1} @ ${fmtPt(c)}`).join(' → ')
+})
 
 const def = computed(() => findOp(op.value))
 const pick = computed(() => ctx.pick.value)
@@ -55,11 +114,7 @@ function resetForm() {
       const c = pickCenter()
       setXYZ(base, c)
     }
-    if (op.value === 'blend_faces') {
-      const [p1, p2] = twoPts.value
-      if (p1) { base.x1 = String(Number(fmtNum(p1[0], 2))); base.y1 = String(Number(fmtNum(p1[1], 2))); base.z1 = String(Number(fmtNum(p1[2], 2))) }
-      if (p2) { base.x2 = String(Number(fmtNum(p2[0], 2))); base.y2 = String(Number(fmtNum(p2[1], 2))); base.z2 = String(Number(fmtNum(p2[2], 2))) }
-    }
+    if (MULTI_OPS.includes(op.value)) fillMulti(base)
     if (EDGE_OPS.includes(op.value)) {
       // 按拾取边（或点面时附带的最近边）的长度给出安全的默认倒圆半径 / 倒角距离
       const len = Number(p.meta?.edge_len) || 0
@@ -99,18 +154,27 @@ watch(() => props.initialOp, (v) => {
 })
 watch(op, () => {
   resultInfo.value = ''
-  twoPts.value = []
+  multiPts.value = []
   resetForm()
 })
 watch(() => ctx.pick.value, (p: any) => {
-  if (op.value === 'blend_faces' && p && p.kind === 'face' && Array.isArray(p.center)) {
+  if (MULTI_OPS.includes(op.value) && p && Array.isArray(p.center)) {
+    const k: 'face' | 'edge' = p.kind === 'edge' ? 'edge' : 'face'
     const c = [Number(p.center[0]) || 0, Number(p.center[1]) || 0, Number(p.center[2]) || 0]
-    const arr = twoPts.value
-    const last = arr[arr.length - 1]
-    const same = !!last && Math.hypot(last[0] - c[0], last[1] - c[1], last[2] - c[2]) < 0.05
-    if (!same) {
-      if (arr.length >= 2) arr.splice(0, arr.length, arr[1], c)
-      else arr.push(c)
+    if (op.value === 'sweep_along') {
+      // 截面（面）与路径（边）各占一个角色，重复拾取同一角色则替换
+      const idx = multiPts.value.findIndex((x) => x.kind === k)
+      const pt: PickPt = { kind: k, center: c }
+      if (idx >= 0) multiPts.value.splice(idx, 1, pt)
+      else multiPts.value.push(pt)
+    } else if (k === 'face') {
+      const arr = multiFaces()
+      const last = arr[arr.length - 1]
+      const same = !!last && Math.hypot(last[0] - c[0], last[1] - c[1], last[2] - c[2]) < 0.05
+      if (!same) {
+        const next = arr.length >= 2 ? [arr[1], c] : [...arr, c]
+        multiPts.value = next.map((cc) => ({ kind: 'face' as const, center: cc }))
+      }
     }
   }
   resetForm()
@@ -126,7 +190,7 @@ const fields = computed<OpField[]>(() => {
     else if (op.value === 'draft') list = list.filter((f) => !['selector', 'x', 'y', 'z'].includes(f.key))
     else if (op.value === 'replace_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
     else if (op.value === 'rotate_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
-    else if (op.value === 'blend_faces') list = list.filter((f) => !['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].includes(f.key))
+    else if (MULTI_OPS.includes(op.value)) list = list.filter((f) => !['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].includes(f.key))
     else if (['delete_blend', 'offset_region', 'delete_face', 'pattern_face', 'move_face', 'copy_face', 'move_edge', 'offset_edge', 'variable_fillet', 'sheet_flange'].includes(op.value)) list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
     else if (op.value === 'resize_blend') {
       // 圆角面只显示半径，倒角面只显示倒角距离
@@ -172,16 +236,32 @@ async function run(preview: boolean) {
     if (usePickNow.value && pick.value) {
       const p = pick.value
       const params: Record<string, unknown> = { ...base }
-      if (op.value === 'blend_faces') {
-        if (twoPts.value.length < 2) {
-          const m = `面倒圆需要依次拾取两个相邻的面（当前 ${twoPts.value.length}/2）`
+      if (MULTI_OPS.includes(op.value)) {
+        if (!multiReady.value) {
+          let m = ''
+          if (op.value === 'sweep_along') {
+            const { face, edge } = multiRoles()
+            m = `沿边扫掠需要先拾取一个平面作为截面、再拾取一条边作为路径（${face ? '截面✓' : '截面✗'}，${edge ? '路径✓' : '路径✗'}）`
+          } else {
+            const nm = op.value === 'loft_faces' ? '面间放样' : '面倒圆'
+            m = `${nm}需要依次拾取两个${op.value === 'loft_faces' ? '平面截面' : '相邻的面'}（当前 ${multiFaces().length}/2）`
+          }
           resultInfo.value = m
           toast(m, 'error', 4000)
           return
         }
-        const [p1, p2] = twoPts.value
-        params.x1 = p1[0]; params.y1 = p1[1]; params.z1 = p1[2]
-        params.x2 = p2[0]; params.y2 = p2[1]; params.z2 = p2[2]
+        const put = (n: number, c: number[]) => {
+          params[`x${n}`] = c[0]; params[`y${n}`] = c[1]; params[`z${n}`] = c[2]
+        }
+        if (op.value === 'sweep_along') {
+          const { face, edge } = multiRoles()
+          put(1, face as number[])
+          put(2, edge as number[])
+        } else {
+          const fs = multiFaces()
+          put(1, fs[0])
+          put(2, fs[1])
+        }
       }
       r = await api.post<any>(`/api/projects/${ctx.pid.value}/pick-op`, {
         kind: op.value,
@@ -255,14 +335,14 @@ async function run(preview: boolean) {
         <Icon name="target" :size="15" />
         <span class="dim">尚未拾取面/边：可在主 3D 视图里点击选中面或边，或直接在参数里填写坐标。</span>
       </div>
-      <div v-if="op === 'blend_faces' && usePickNow" class="dp-pick" :class="{ on: twoPts.length >= 2 }">
+      <div v-if="MULTI_OPS.includes(op) && usePickNow" class="dp-pick" :class="{ on: multiReady }">
         <Icon name="target" :size="15" />
         <div class="dp-pick-txt">
-          <b>面倒圆拾取（依次点击两个相邻的面）</b>
-          <span class="mono ellipsis">{{ twoPts.length ? twoPts.map((c, i) => `面${i + 1} @ (${fmtNum(c[0], 1)}, ${fmtNum(c[1], 1)}, ${fmtNum(c[2], 1)})`).join(' → ') : '尚未拾取' }}</span>
+          <b>{{ multiTitle }}</b>
+          <span class="mono ellipsis">{{ multiText }}</span>
         </div>
-        <span class="st-pill" :class="{ ok: twoPts.length >= 2 }">{{ twoPts.length }}/2</span>
-        <button class="btn btn-sm btn-icon" title="清空已拾取的面并重新选择" @click="twoPts = []; resetForm()"><Icon name="refresh" :size="13" /></button>
+        <span class="st-pill" :class="{ ok: multiReady }">{{ multiCount }}/2</span>
+        <button class="btn btn-sm btn-icon" title="清空已拾取的元素并重新选择" @click="multiPts = []; resetForm()"><Icon name="refresh" :size="13" /></button>
       </div>
 
       <div class="st-actions">

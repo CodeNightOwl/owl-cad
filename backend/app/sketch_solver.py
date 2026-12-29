@@ -341,7 +341,7 @@ def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None =
     后三者生成可追加到已有 result 脚本末尾的特征片段。
     """
     params = params or {}
-    feature = feature if feature in ("extrude", "revolve", "sweep") else "extrude"
+    feature = feature if feature in ("extrude", "revolve", "sweep", "loft") else "extrude"
     combo = str(params.get("combine") or "new").lower()
     if combo not in ("add", "cut", "intersect"):
         combo = "new"
@@ -360,19 +360,64 @@ def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None =
             lines.append("ANGLE = %s  # 旋转角度(度)" % _fmt(float(params.get("angle", 360) or 360)))
         elif feature == "sweep":
             lines.append("PATH_LEN = %s  # 扫掠路径长度" % _fmt(float(params.get("path_len", 50) or 50)))
+        elif feature == "loft":
+            pass
         else:
             lines.append("HEIGHT = %s  # 拉伸高度" % _fmt(float(params.get("height", 10) or 10)))
             if params.get("taper"):
                 lines.append("TAPER = %s  # 拔模斜度(度)" % _fmt(float(params.get("taper", 0))))
         lines.append("")
     else:
-        fz = {"extrude": "拉伸", "revolve": "旋转", "sweep": "扫掠"}[feature]
+        fz = {"extrude": "拉伸", "revolve": "旋转", "sweep": "扫掠", "loft": "放样/混合"}[feature]
         cz = {"add": "加材料", "cut": "减材料", "intersect": "相交"}[combo]
         lines += ["# ── 草图特征：%s（%s）──" % (fz, cz)]
     target = "result" if standalone else "_feat"
     call = ""
     err_msg = ""
-    if feature == "sweep":
+    if feature == "loft":
+        # 放样/混合：主草图 + 额外截面（各自在独立平面/偏移上求解并生成轮廓）
+        extra = params.get("loft_sections")
+        if not isinstance(extra, list) or not extra:
+            extra = sketch.get("loft_sections") or []
+        if not isinstance(extra, list):
+            extra = []
+        if not extra:
+            raise ValueError("放样失败：至少需要两个截面（主草图 + 至少一个额外截面）")
+        all_secs = [(pts, ents, plane, offset)]
+        solved_extra = []
+        for i, raw in enumerate(extra):
+            n = i + 2
+            if not isinstance(raw, dict):
+                raise ValueError("放样失败：第 %d 个截面数据无效" % n)
+            r = solve(raw)
+            if not r.get("ok"):
+                raise ValueError("放样截面 %d 约束未收敛：%s" % (n, r.get("error") or "约束冲突或过约束"))
+            ssk = r["sketch"]
+            solved_extra.append(ssk)
+            splane = str(ssk.get("plane") or plane).upper()
+            if splane not in _PLANE_EXPR:
+                splane = plane
+            soff = float(ssk.get("offset", offset) or 0)
+            spts = {p["id"]: (float(p["x"]), float(p["y"])) for p in ssk.get("points") or []}
+            all_secs.append((spts, ssk.get("entities") or [], splane, soff))
+        sketch["loft_sections"] = solved_extra
+        lines.append("# 放样/混合：依次连接各截面（至少 2 个）")
+        names = []
+        for idx, (spts, sents, splane, soff) in enumerate(all_secs):
+            body = _profile_body(spts, sents)
+            if not any(("make_face" in b) or ("Circle(" in b) for b in body):
+                raise ValueError("放样失败：第 %d 个截面没有有效轮廓（需要闭合线框或圆）" % (idx + 1))
+            var = "_s%d" % idx
+            if splane == "XY" and abs(soff) <= 1e-9:
+                lines.append("with BuildSketch() as %s:" % var)
+            else:
+                lines.append("with BuildSketch(%s) as %s:" % (_plane_expr(splane, soff), var))
+            lines += body
+            names.append("%s.sketch" % var)
+        ruled = str(params.get("ruled")).strip().lower() in ("1", "true", "yes", "on")
+        call = "loft([%s], ruled=%s)" % (", ".join(names), "True" if ruled else "False")
+        err_msg = "放样失败：请确认各截面轮廓闭合、不自相交且按放样顺序排列（如矩形→矩形、圆→圆），避免截面间距过小"
+    elif feature == "sweep":
         # 扫掠：截面必须位于引导线起点并垂直于起点切线（与所选草图平面/偏移无关）
         kind = str(params.get("path", "line") or "line").lower()
         plen_val = float(params.get("path_len", 50) or 50)

@@ -622,6 +622,8 @@ export interface Sketch {
   plane?: string
   offset?: number
   path_sketch?: Sketch
+  /** 放样/混合的额外截面（主草图之后的第 2、3… 个截面，各自带平面偏移） */
+  loft_sections?: Sketch[]
 }
 
 export interface AssemblyItem {

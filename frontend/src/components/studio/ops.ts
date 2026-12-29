@@ -334,6 +334,43 @@ export const OP_DEFS: OpDef[] = [
       { key: 'z', label: '点 Z', def: 0, type: 'number' },
     ],
   },
+  // ── 放样 · 扫掠 ──
+  {
+    value: 'loft_faces', label: '面间放样/混合 Loft', group: '放样 · 扫掠',
+    hint: '依次拾取两个平面截面（可位于同一或不同实体上），在它们的外轮廓之间生成放样/混合过渡体并合并或切除（设计上相当于 UG 的通过曲线组/边界混合的简化版）',
+    pickOn: ['plane', 'face'],
+    fields: [
+      { key: 'ruled', label: '过渡方式', def: 'no', type: 'select', options: [
+        { value: 'no', label: '平滑过渡' }, { value: 'yes', label: '直纹过渡（折线）' },
+      ] },
+      { key: 'mode', label: '方式', def: 'add', type: 'select', options: [
+        { value: 'add', label: '合并（加料）' }, { value: 'subtract', label: '切除' },
+      ] },
+      { key: 'x1', label: '截面 1 点 X', def: 0, type: 'number' },
+      { key: 'y1', label: '截面 1 点 Y', def: 0, type: 'number' },
+      { key: 'z1', label: '截面 1 点 Z', def: 0, type: 'number' },
+      { key: 'x2', label: '截面 2 点 X', def: 0, type: 'number' },
+      { key: 'y2', label: '截面 2 点 Y', def: 0, type: 'number' },
+      { key: 'z2', label: '截面 2 点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'sweep_along', label: '沿边扫掠/沿曲线扫描 Sweep along Edge', group: '放样 · 扫掠',
+    hint: '拾取一个平面作为截面 + 拾取一条边作为路径：路径自动沿相切的连续边（含圆弧、圆环、多段边链）延伸，截面自动对齐路径起点并垂直起点切线扫掠成实体',
+    pickOn: ['face', 'edge'],
+    fields: [
+      { key: 'mode', label: '方式', def: 'add', type: 'select', options: [
+        { value: 'add', label: '合并（加料）' }, { value: 'subtract', label: '切除' },
+      ] },
+      { key: 'scale', label: '末端截面缩放比例（1=等截面）', def: 1, type: 'number', step: 0.1 },
+      { key: 'x1', label: '截面（面）点 X', def: 0, type: 'number' },
+      { key: 'y1', label: '截面（面）点 Y', def: 0, type: 'number' },
+      { key: 'z1', label: '截面（面）点 Z', def: 0, type: 'number' },
+      { key: 'x2', label: '路径（边）点 X', def: 0, type: 'number' },
+      { key: 'y2', label: '路径（边）点 Y', def: 0, type: 'number' },
+      { key: 'z2', label: '路径（边）点 Z', def: 0, type: 'number' },
+    ],
+  },
   // ── 镜像 · 阵列 · 分割 ──
   {
     value: 'pattern_face', label: '阵列面 / 镜像面 Pattern Face', group: '镜像 · 阵列 · 分割',

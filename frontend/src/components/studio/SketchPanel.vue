@@ -13,7 +13,7 @@ const error = ref('')
 const sketch = ref<Sketch>({ points: [], entities: [], constraints: [] })
 const busy = ref('')
 const solveInfo = ref<{ ok: boolean; max_residual?: number; iterations?: number; error?: string } | null>(null)
-const feature = ref<'extrude' | 'revolve' | 'sweep'>('extrude')
+const feature = ref<'extrude' | 'revolve' | 'sweep' | 'loft'>('extrude')
 const note = ref('')
 const height = ref('10')
 const taper = ref('0')
@@ -29,6 +29,9 @@ const pathLen = ref('50')
 const pitch = ref('5')
 const diameter = ref('20')
 const radius = ref('30')
+const loftRuled = ref('no')
+const loftSections = ref<Sketch[]>([])
+const activeSec = ref(0)
 const newName = ref('')
 const newCategory = ref('mechanical')
 
@@ -47,6 +50,10 @@ async function load() {
     if (!pathSketch.value.points) pathSketch.value.points = []
     if (!pathSketch.value.entities) pathSketch.value.entities = []
     if (!pathSketch.value.constraints) pathSketch.value.constraints = []
+    loftSections.value = (clone(sketch.value.loft_sections || []) as Sketch[]).map((x) => ({
+      ...x, points: x.points || [], entities: x.entities || [], constraints: x.constraints || [],
+    }))
+    activeSec.value = 0
     solveInfo.value = null
   } catch (e) {
     error.value = errText(e, '加载草图失败')
@@ -65,6 +72,8 @@ async function loadDefault() {
     plane.value = 'XY'
     offset.value = '0'
     pathSketch.value = { points: [], entities: [], constraints: [] }
+    loftSections.value = []
+    activeSec.value = 0
     solveInfo.value = null
   } catch (e) {
     toast(errText(e, '加载示例失败'), 'error')
@@ -177,10 +186,66 @@ function syncExtras() {
   sketch.value.plane = plane.value
   sketch.value.offset = Number(offset.value) || 0
   sketch.value.path_sketch = pathSketch.value
+  if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
+  else delete sketch.value.loft_sections
 }
 
 function onPathChange() {
   sketch.value.path_sketch = pathSketch.value
+  solveInfo.value = null
+}
+
+// ── 放样/混合：额外截面编辑 ──
+const activeSketch = computed<Sketch>(() => {
+  if (activeSec.value <= 0) return sketch.value
+  return loftSections.value[activeSec.value - 1] || sketch.value
+})
+const activeOffset = computed<string>({
+  get: () => (activeSec.value <= 0 ? offset.value : String(loftSections.value[activeSec.value - 1]?.offset ?? 0)),
+  set: (v: string) => {
+    if (activeSec.value <= 0) offset.value = v
+    else if (loftSections.value[activeSec.value - 1]) {
+      loftSections.value[activeSec.value - 1].offset = Number(v) || 0
+      syncExtras()
+    }
+  },
+})
+function onLoftEdit() {
+  solveInfo.value = null
+  syncExtras()
+}
+function addLoftSection() {
+  syncExtras()
+  const base: Sketch = activeSketch.value || sketch.value
+  const prevOff = Number(activeSec.value <= 0 ? offset.value : (loftSections.value[activeSec.value - 1]?.offset ?? 0)) || 0
+  const sec: Sketch = {
+    points: clone(base.points || []),
+    entities: clone(base.entities || []),
+    constraints: clone(base.constraints || []),
+    offset: Math.round((prevOff + 20) * 1000) / 1000,
+  }
+  loftSections.value.push(sec)
+  activeSec.value = loftSections.value.length
+  syncExtras()
+  solveInfo.value = null
+}
+function copyMainToSection() {
+  const i = activeSec.value - 1
+  if (i < 0 || !sketch.value) return
+  const cur = loftSections.value[i]
+  const off = cur?.offset ?? 0
+  const c = clone(sketch.value) as Sketch
+  delete c.loft_sections; delete c.path_sketch
+  c.offset = off
+  loftSections.value.splice(i, 1, { points: c.points || [], entities: c.entities || [], constraints: c.constraints || [], offset: off })
+  syncExtras()
+  solveInfo.value = null
+}
+function removeLoftSection() {
+  if (activeSec.value <= 0) return
+  loftSections.value.splice(activeSec.value - 1, 1)
+  activeSec.value = 0
+  syncExtras()
   solveInfo.value = null
 }
 
@@ -192,6 +257,7 @@ async function solve() {
     if (r.sketch) {
       sketch.value = clone(r.sketch)
       if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
+      if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
     }
     solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
     if (!r.ok) toast(r.error || '草图约束未收敛', 'error', 5000)
@@ -219,6 +285,7 @@ const FEATURES = [
   { value: 'extrude', label: '拉伸 Extrude' },
   { value: 'revolve', label: '旋转 Revolve' },
   { value: 'sweep', label: '扫掠 Sweep' },
+  { value: 'loft', label: '放样/混合 Loft' },
 ]
 const featLabel = computed(() => FEATURES.find((f) => f.value === feature.value)?.label || feature.value)
 
@@ -238,6 +305,9 @@ function buildParams(): Record<string, unknown> {
   } else if (feature.value === 'revolve') {
     p.angle = n(angle.value, 360)
     p.axis = axis.value
+  } else if (feature.value === 'loft') {
+    p.ruled = loftRuled.value
+    p.loft_sections = loftSections.value
   } else {
     p.path = path.value
     if (path.value === 'custom') {
@@ -265,6 +335,7 @@ async function build(preview: boolean) {
     if (r.sketch) {
       sketch.value = clone(r.sketch)
       if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
+      if (loftSections.value.length) sketch.value.loft_sections = loftSections.value
     }
     if (preview) {
       ctx.preview({
@@ -469,6 +540,15 @@ async function saveAsProject() {
             <select v-model="axis" class="select"><option value="X">X 轴</option><option value="Y">Y 轴</option></select>
           </div>
         </template>
+        <template v-else-if="feature === 'loft'">
+          <div class="st-field">
+            <label>过渡方式</label>
+            <select v-model="loftRuled" class="select">
+              <option value="no">平滑过渡（光顺曲面）</option>
+              <option value="yes">直纹过渡（直线连接对应轮廓）</option>
+            </select>
+          </div>
+        </template>
         <template v-else>
           <div class="st-field">
             <label>扫掠路径</label>
@@ -499,6 +579,39 @@ async function saveAsProject() {
           </div>
           <SketchCanvas :sketch="pathSketch" compact path-mode @change="onPathChange" />
           <p class="st-note">引导线应从原点 (0, 0) 出发沿 +Z（画布向上）延伸，支持连续直线与圆弧（右键结束连线），可点「适应窗口」看全貌。扫掠时截面（上方草图）会自动放到引导线起点并垂直于起点切线方向，不受草图平面/偏移影响；直线/螺旋/圆路径同理自动对齐。</p>
+        </div>
+      </template>
+      <template v-if="feature === 'loft'">
+        <div class="sp-path">
+          <div class="sp-path-head">
+            <Icon name="layers" :size="13" />放样截面（至少 2 个：主草图 + 额外截面）
+            <span class="grow"></span>
+            <button class="btn btn-sm" title="添加一个截面（复制当前截面，偏移 +20mm）" @click="addLoftSection"><Icon name="plus" :size="12" />添加截面</button>
+          </div>
+          <div class="st-form">
+            <div class="st-field">
+              <label>当前编辑截面</label>
+              <select v-model.number="activeSec" class="select">
+                <option :value="0">截面 1（主草图，偏移 {{ offset }} mm）</option>
+                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">截面 {{ i + 2 }}（偏移 {{ s.offset ?? 0 }} mm）</option>
+              </select>
+            </div>
+            <div class="st-field">
+              <label>本截面平面偏移 mm（沿平面法向）</label>
+              <input v-model="activeOffset" class="input" type="number" step="any" />
+            </div>
+            <template v-if="activeSec > 0">
+              <div class="st-field">
+                <label>截面操作</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                  <button class="btn btn-sm" title="用主草图的图形覆盖当前截面（保留当前偏移）" @click="copyMainToSection"><Icon name="copy" :size="12" />复制主草图</button>
+                  <button class="btn btn-sm" title="删除当前截面" @click="removeLoftSection"><Icon name="trash" :size="12" />删除截面</button>
+                </div>
+              </div>
+            </template>
+          </div>
+          <SketchCanvas :sketch="activeSketch" compact @change="onLoftEdit" />
+          <p class="st-note">放样/混合：依次连接各截面轮廓生成过渡实体（对应 UG 的通过曲线组 / 边界混合 / 放样）。截面 1 使用上方主草图，额外截面可单独绘制并设置平面偏移（XY 平面偏移即 Z 高度，XZ 偏移即 Y，YZ 偏移即 X）；各截面需为闭合线框或圆，按偏移从小到大依次排列。可在上方切换「当前编辑截面」分别修改每个截面。</p>
         </div>
       </template>
       <div class="st-actions">

@@ -1290,6 +1290,34 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
             "_p2 = Vector(%s, %s, %s)\n"
             "result = blend_faces_by_points(result, _p1, _p2, %s)"
         ) % (_fmt(x1), _fmt(y1), _fmt(z1), _fmt(x2), _fmt(y2), _fmt(z2), _fmt(r))
+    if k == "loft_faces":
+        x1, y1, z1 = g("x1", 0.0), g("y1", 0.0), g("z1", 0.0)
+        x2, y2, z2 = g("x2", 0.0), g("y2", 0.0), g("z2", 0.0)
+        ruled = str(p.get("ruled")).strip().lower() in ("1", "true", "yes", "on")
+        mode = str(p.get("mode") or "add").lower()
+        if mode not in ("add", "subtract"):
+            mode = "add"
+        return (
+            "from cadlib import loft_between_faces\n"
+            "_p1 = Vector(%s, %s, %s)\n"
+            "_p2 = Vector(%s, %s, %s)\n"
+            "result = loft_between_faces(result, _p1, _p2, ruled=%s, mode=%r)"
+        ) % (_fmt(x1), _fmt(y1), _fmt(z1), _fmt(x2), _fmt(y2), _fmt(z2), "True" if ruled else "False", mode)
+    if k == "sweep_along":
+        x1, y1, z1 = g("x1", 0.0), g("y1", 0.0), g("z1", 0.0)
+        x2, y2, z2 = g("x2", 0.0), g("y2", 0.0), g("z2", 0.0)
+        mode = str(p.get("mode") or "add").lower()
+        if mode not in ("add", "subtract"):
+            mode = "add"
+        sc = g("scale", 1.0)
+        if sc <= 0:
+            raise ValueError("沿边扫掠失败：末端缩放比例必须大于 0")
+        return (
+            "from cadlib import sweep_along_edge\n"
+            "_p1 = Vector(%s, %s, %s)\n"
+            "_p2 = Vector(%s, %s, %s)\n"
+            "result = sweep_along_edge(result, _p1, _p2, mode=%r, end_scale=%s)"
+        ) % (_fmt(x1), _fmt(y1), _fmt(z1), _fmt(x2), _fmt(y2), _fmt(z2), mode, _fmt(sc))
     if k == "copy_face":
         x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
         dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)

@@ -687,7 +687,7 @@ onMounted(initialLoad)
           <button class="btn btn-sm btn-studio" title="高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观" @click="openStudio()">
             <Icon name="wrench" :size="15" /><span>编辑</span>
           </button>
-          <button class="btn btn-sm btn-primary" title="草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（支持加料/减料/相交与自定义引导线）" @click="openStudio('sketch')">
+          <button class="btn btn-sm btn-primary" title="草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（沿直线/螺旋/圆/自定义引导线）/ 放样混合（多截面），支持加料/减料/相交" @click="openStudio('sketch')">
             <Icon name="ruler" :size="15" /><span>草图建模</span>
           </button>
           <button class="btn btn-sm" :disabled="!curVersion?.drawing_url" title="查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）" @click="modal = 'drawing'">
@@ -762,6 +762,7 @@ onMounted(initialLoad)
                 <button class="btn btn-sm" title="按矢量平移拾取的直线边（相邻两平面随之延伸/修剪）" @click="openStudio('direct', 'move_edge')"><Icon name="edges" :size="14" /><span>移动边</span></button>
                 <button class="btn btn-sm" title="沿两侧平面的角平分线方向偏置拾取的直线边" @click="openStudio('direct', 'offset_edge')"><Icon name="edges" :size="14" /><span>偏置边</span></button>
                 <button class="btn btn-sm" title="沿板面直线边生成折弯法兰（钣金折边）" @click="openStudio('direct', 'sheet_flange')"><Icon name="box" :size="14" /><span>边法兰</span></button>
+                <button class="btn btn-sm" title="沿边扫掠：把拾取的边作为路径，再拾取一个平面作为截面，沿相切边链/圆弧/圆环扫掠成实体" @click="openStudio('direct', 'sweep_along')"><Icon name="rotate" :size="14" /><span>沿边扫掠</span></button>
               </template>
               <template v-if="pickIsPlane">
                 <button class="btn btn-sm" title="在拾取的平面上打孔（可选沉头/埋头/螺纹孔/通孔）" @click="openStudio('direct', 'hole')"><Icon name="target" :size="14" /><span>打孔</span></button>
@@ -770,6 +771,7 @@ onMounted(initialLoad)
                 <button class="btn btn-sm" title="把拾取的平面替换到新的位置" @click="openStudio('direct', 'replace_face')"><Icon name="edit" :size="14" /><span>替换面</span></button>
                 <button class="btn btn-sm" title="复制拾取的平面并按位移粘贴到新位置（加料或切除）" @click="openStudio('direct', 'copy_face')"><Icon name="copy" :size="14" /><span>复制面</span></button>
                 <button class="btn btn-sm" title="以拾取的平面为镜像面对镜像" @click="openStudio('direct', 'mirror')"><Icon name="layers" :size="14" /><span>镜像</span></button>
+                <button class="btn btn-sm" title="面间放样/混合：依次拾取两个平面截面，在它们之间生成放样过渡体" @click="openStudio('direct', 'loft_faces')"><Icon name="layers" :size="14" /><span>放样/混合</span></button>
               </template>
               <template v-if="pickIsFace">
                 <button class="btn btn-sm" title="按矢量平移拾取的面：平面沿法向分量移动，完整圆柱孔/凸台整体平移" @click="openStudio('direct', 'move_face')"><Icon name="rotate" :size="14" /><span>移动面</span></button>
