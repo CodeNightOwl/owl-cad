@@ -59,7 +59,9 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
     pts = [dict(p, x=float(p.get("x", 0)), y=float(p.get("y", 0))) for p in (sketch.get("points") or [])]
     ents = [dict(e) for e in (sketch.get("entities") or [])]
     cons = [dict(c) for c in (sketch.get("constraints") or [])]
-    sk = {"points": pts, "entities": ents, "constraints": cons}
+    # 保留 plane / offset / path_sketch 等扩展字段
+    sk = dict(sketch)
+    sk.update({"points": pts, "entities": ents, "constraints": cons})
     pidx = _pt_index(sk)
     em = _ent_map(sk)
     if not pts:
@@ -247,24 +249,26 @@ def _arc_mid(cx, cy, ax, ay, bx, by):
     return cx + r * math.cos(am), cy + r * math.sin(am), r
 
 
-def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None = None) -> str:
-    """把求解后的草图生成 build123d 代码（含参数常量）。"""
-    params = params or {}
-    pts = {p["id"]: (float(p["x"]), float(p["y"])) for p in sketch.get("points") or []}
-    ents = sketch.get("entities") or []
-    lines = ["from build123d import *", ""]
-    if feature == "revolve":
-        lines.append("ANGLE = %s  # 旋转角度(度)" % _fmt(float(params.get("angle", 360) or 360)))
-    elif feature == "sweep":
-        lines.append("PATH_LEN = %s  # 扫掠路径长度" % _fmt(float(params.get("path_len", 50) or 50)))
-    else:
-        lines.append("HEIGHT = %s  # 拉伸高度" % _fmt(float(params.get("height", 10) or 10)))
-    if feature == "extrude" and params.get("taper"):
-        lines.append("TAPER = %s  # 拔模斜度(度)" % _fmt(float(params.get("taper", 0))))
-    has_profile = any(e.get("type") in ("line", "arc") for e in ents)
-    lines += ["", "with BuildSketch() as _sk:"]
+_PLANE_EXPR = {"XY": "Plane.XY", "XZ": "Plane.XZ", "YZ": "Plane.YZ"}
+# 草图局部坐标轴对应的全局回转轴
+_PLANE_AXIS = {
+    "XY": {"X": "Axis.X", "Y": "Axis.Y"},
+    "XZ": {"X": "Axis.X", "Y": "Axis.Z"},
+    "YZ": {"X": "Axis.Y", "Y": "Axis.Z"},
+}
+
+
+def _plane_expr(plane: str, offset: float) -> str:
+    base = _PLANE_EXPR.get(plane, "Plane.XY")
+    if abs(offset) > 1e-9:
+        return "%s.offset(%s)" % (base, _fmt(offset))
+    return base
+
+
+def _profile_body(pts: dict, ents: list) -> list[str]:
+    """BuildSketch 内部的轮廓语句（BuildLine / Circle）。"""
     prof_lines: list[str] = []
-    circles = []
+    circles: list[tuple] = []
     for e in ents:
         t = e.get("type")
         try:
@@ -286,45 +290,153 @@ def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None =
                     _fmt(ax), _fmt(ay), _fmt(mx), _fmt(my), _fmt(bx), _fmt(by)))
         except KeyError:
             continue
+    has_profile = bool(prof_lines)
+    out: list[str] = []
     if prof_lines:
-        # 显式把 BuildLine 生成的线框交给 make_face（在执行追踪器下更稳健）
-        lines.append("    with BuildLine() as _bl:")
-        lines += prof_lines
-        lines.append("    make_face(_bl.line.edges())")
+        out.append("    with BuildLine() as _bl:")
+        out += prof_lines
+        out.append("    make_face(_bl.line.edges())")
     for item in circles:
         cx, cy, r = item[0], item[1], item[2]
-        mode = item[3] if len(item) > 3 else None
+        mode = item[3]
         if mode is None:
             mode = "subtract" if has_profile else "add"
-        lines.append("    with Locations((%s, %s)):" % (_fmt(cx), _fmt(cy)))
+        out.append("    with Locations((%s, %s)):" % (_fmt(cx), _fmt(cy)))
         if mode == "subtract":
-            lines.append("        Circle(%s, mode=Mode.SUBTRACT)" % _fmt(max(0.01, r)))
+            out.append("        Circle(%s, mode=Mode.SUBTRACT)" % _fmt(max(0.01, r)))
         else:
-            lines.append("        Circle(%s)" % _fmt(max(0.01, r)))
-    lines.append("")
-    if feature == "extrude":
-        if params.get("taper"):
-            lines.append("result = extrude(_sk.sketch, amount=HEIGHT, taper=TAPER)")
-        elif params.get("symmetric"):
-            lines.append("result = extrude(_sk.sketch, amount=HEIGHT / 2, both=True)")
+            out.append("        Circle(%s)" % _fmt(max(0.01, r)))
+    return out
+
+
+def _path_body(path_sketch: dict) -> list[str]:
+    """把引导线草图转成 3D 曲线：草图 (x, y) -> 全局 (X, 0, Z)，起点应在原点沿 +Z 出发。"""
+    pts = {p["id"]: (float(p["x"]), float(p["y"])) for p in path_sketch.get("points") or []}
+    out: list[str] = []
+    for e in path_sketch.get("entities") or []:
+        t = e.get("type")
+        try:
+            if t == "line":
+                x1, y1 = pts[e["p1"]]
+                x2, y2 = pts[e["p2"]]
+                if abs(x1 - x2) < 1e-9 and abs(y1 - y2) < 1e-9:
+                    continue
+                out.append("    Line((%s, 0, %s), (%s, 0, %s))" % (_fmt(x1), _fmt(y1), _fmt(x2), _fmt(y2)))
+            elif t == "arc":
+                cx, cy = pts[e["center"]]
+                ax, ay = pts[e["p1"]]
+                bx, by = pts[e["p2"]]
+                mx, my, _ = _arc_mid(cx, cy, ax, ay, bx, by)
+                out.append("    ThreePointArc((%s, 0, %s), (%s, 0, %s), (%s, 0, %s))" % (
+                    _fmt(ax), _fmt(ay), _fmt(mx), _fmt(my), _fmt(bx), _fmt(by)))
+        except KeyError:
+            continue
+    return out
+
+
+def sketch_to_code(sketch: dict, feature: str = "extrude", params: dict | None = None) -> str:
+    """把求解后的草图生成 build123d 代码（含参数常量）。
+
+    params.combine: new（新建/替换当前模型）| add | cut | intersect
+    后三者生成可追加到已有 result 脚本末尾的特征片段。
+    """
+    params = params or {}
+    feature = feature if feature in ("extrude", "revolve", "sweep") else "extrude"
+    combo = str(params.get("combine") or "new").lower()
+    if combo not in ("add", "cut", "intersect"):
+        combo = "new"
+    standalone = combo == "new"
+    plane = str(sketch.get("plane") or params.get("plane") or "XY").upper()
+    if plane not in _PLANE_EXPR:
+        plane = "XY"
+    offset = float(sketch.get("offset", params.get("offset", 0)) or 0)
+
+    pts = {p["id"]: (float(p["x"]), float(p["y"])) for p in sketch.get("points") or []}
+    ents = sketch.get("entities") or []
+    lines: list[str] = []
+    if standalone:
+        lines += ["from build123d import *", ""]
+        if feature == "revolve":
+            lines.append("ANGLE = %s  # 旋转角度(度)" % _fmt(float(params.get("angle", 360) or 360)))
+        elif feature == "sweep":
+            lines.append("PATH_LEN = %s  # 扫掠路径长度" % _fmt(float(params.get("path_len", 50) or 50)))
         else:
-            lines.append("result = extrude(_sk.sketch, amount=HEIGHT)")
-    elif feature == "revolve":
-        axis = "Axis.X" if str(params.get("axis", "X")).upper() == "X" else "Axis.Y"
-        lines.append("result = revolve(_sk.sketch, %s, ANGLE)" % axis)
-    elif feature == "sweep":
-        kind = str(params.get("path", "line") or "line")
+            lines.append("HEIGHT = %s  # 拉伸高度" % _fmt(float(params.get("height", 10) or 10)))
+            if params.get("taper"):
+                lines.append("TAPER = %s  # 拔模斜度(度)" % _fmt(float(params.get("taper", 0))))
+        lines.append("")
+    else:
+        fz = {"extrude": "拉伸", "revolve": "旋转", "sweep": "扫掠"}[feature]
+        cz = {"add": "加材料", "cut": "减材料", "intersect": "相交"}[combo]
+        lines += ["# ── 草图特征：%s（%s）──" % (fz, cz)]
+    target = "result" if standalone else "_feat"
+    call = ""
+    err_msg = ""
+    if feature == "sweep":
+        # 扫掠：截面必须位于引导线起点并垂直于起点切线（与所选草图平面/偏移无关）
+        kind = str(params.get("path", "line") or "line").lower()
+        plen_val = float(params.get("path_len", 50) or 50)
+        plen_expr = "PATH_LEN" if standalone else _fmt(plen_val)
+        lines.append("# 扫掠路径（截面自动对齐路径起点与起点切线方向）")
         if kind == "line":
-            lines.append("_path = Line((0, 0, 0), (0, 0, PATH_LEN))")
+            lines.append("_path = Line((0, 0, 0), (0, 0, %s))" % plen_expr)
         elif kind == "helix":
             pitch = float(params.get("pitch", 5) or 5)
-            lines.append("_path = Helix(%s, %s, PATH_LEN)" % (_fmt(pitch), _fmt(float(params.get("diameter", 20) or 20))))
+            dia = float(params.get("diameter", 20) or 20)
+            lines.append("_path = Helix(%s, %s, radius=%s)" % (_fmt(pitch), plen_expr, _fmt(dia / 2.0)))
+        elif kind == "custom":
+            psk = params.get("path_sketch") or sketch.get("path_sketch") or {}
+            pb = _path_body(psk if isinstance(psk, dict) else {})
+            if not pb:
+                raise ValueError("扫掠引导线为空：请先在引导线画布中绘制直线或圆弧路径")
+            lines.append("with BuildLine() as _pl:")
+            lines += pb
+            lines.append("_path = _pl.wire()")
         else:
             rad = float(params.get("radius", 30) or 30)
-            lines.append("_path = Circle(%s)" % _fmt(rad))
-        lines.append("result = sweep(_sk.sketch, path=_path)")
+            lines.append("_path = Circle(%s).wire()" % _fmt(rad))
+        lines.append("_sec = Plane(origin=_path @ 0, z_dir=_path % 0)")
+        lines.append("with BuildSketch(_sec) as _sk:")
+        lines += _profile_body(pts, ents)
+        lines.append("")
+        call = "sweep(_sk.sketch, path=_path)"
+        err_msg = "扫掠失败：请确认引导线从原点沿 +Z 出发且无急转折返，截面已自动对齐引导线起点"
     else:
-        lines.append("result = extrude(_sk.sketch, amount=HEIGHT)")
+        if plane == "XY" and abs(offset) <= 1e-9:
+            lines.append("with BuildSketch() as _sk:")
+        else:
+            lines.append("with BuildSketch(%s) as _sk:" % _plane_expr(plane, offset))
+        lines += _profile_body(pts, ents)
+        lines.append("")
+    if feature == "extrude":
+        h = float(params.get("height", 10) or 10)
+        h_expr = "HEIGHT" if standalone else _fmt(h)
+        taper = float(params.get("taper", 0) or 0)
+        direction = str(params.get("direction") or ("both" if params.get("symmetric") else "one")).lower()
+        if direction == "both":
+            call = "extrude(_sk.sketch, amount=(%s) / 2, both=True%s)" % (
+                h_expr, (", taper=%s" % _fmt(taper)) if taper else "")
+        elif direction == "reverse":
+            call = "extrude(_sk.sketch, amount=-(%s)%s)" % (
+                h_expr, (", taper=%s" % _fmt(taper)) if taper else "")
+        else:
+            call = "extrude(_sk.sketch, amount=%s%s)" % (
+                h_expr, (", taper=%s" % _fmt(taper)) if taper else "")
+        err_msg = "拉伸失败：请确认草图轮廓闭合且不自相交（开放线框可用圆/矩形/槽口等封闭轮廓）"
+    elif feature == "revolve":
+        ax = str(params.get("axis", "X") or "X").upper()
+        axis_expr = _PLANE_AXIS.get(plane, _PLANE_AXIS["XY"]).get(ax, "Axis.X")
+        ang_expr = "ANGLE" if standalone else _fmt(float(params.get("angle", 360) or 360))
+        call = "revolve(_sk.sketch, %s, %s)" % (axis_expr, ang_expr)
+        err_msg = "旋转失败：请确认旋转轴位于草图平面内且轮廓不自相交"
+    # sweep 的 call / err_msg 已在上方与路径、截面一起生成
+    lines.append("try:")
+    lines.append("    %s = %s" % (target, call))
+    lines.append("except Exception as _e:")
+    lines.append("    raise ValueError(%r) from _e" % err_msg)
+    if not standalone:
+        op = {"add": "+", "cut": "-", "intersect": "&"}[combo]
+        lines.append("result = result %s _feat" % op)
     lines.append("")
     return "\n".join(lines) + "\n"
 

@@ -619,6 +619,9 @@ export interface Sketch {
   points: SketchPoint[]
   entities: SketchEntity[]
   constraints: SketchConstraint[]
+  plane?: string
+  offset?: number
+  path_sketch?: Sketch
 }
 
 export interface AssemblyItem {

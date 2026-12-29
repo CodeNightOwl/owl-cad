@@ -755,7 +755,24 @@ def sketch_build(pid: str, data: SketchBuildIn, user: User = Depends(get_current
     res = sketch_solver.solve(data.sketch or {})
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "草图约束未收敛，无法生成模型")
-    code = sketch_solver.sketch_to_code(res["sketch"], data.feature, data.params or {})
+    prm = dict(data.params or {})
+    combo = str(prm.get("combine") or "new").lower()
+    cur_code = (p.code or "").rstrip()
+    if combo in ("add", "cut", "intersect"):
+        if "result" not in cur_code:
+            raise HTTPException(status_code=400,
+                                detail="当前项目脚本不是 result 建模格式，无法合并/切除，请选择「新建模型」")
+        try:
+            snippet = sketch_solver.sketch_to_code(res["sketch"], data.feature, prm)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        code = cur_code + "\n\n" + snippet
+    else:
+        prm["combine"] = "new"
+        try:
+            code = sketch_solver.sketch_to_code(res["sketch"], data.feature, prm)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     _validate_code(code)
     if data.save:
         set_setting(db, p.id, "sketch", res["sketch"])
@@ -781,7 +798,12 @@ def sketch_new_project(data: SketchProjectIn, user: User = Depends(get_current_u
     res = sketch_solver.solve(data.sketch or {})
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "草图约束未收敛")
-    code = sketch_solver.sketch_to_code(res["sketch"], data.feature, data.params or {})
+    prm = dict(data.params or {})
+    prm["combine"] = "new"
+    try:
+        code = sketch_solver.sketch_to_code(res["sketch"], data.feature, prm)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     _validate_code(code)
     cat = data.category if data.category in ("mechanical", "plastic", "sheet", "pcb", "general") else "mechanical"
     p = _create_project(db, user, data.name or "草图零件", cat, code, "由 2D 约束草图创建", "sketch", "model",

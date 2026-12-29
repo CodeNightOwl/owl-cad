@@ -17,7 +17,11 @@ const feature = ref<'extrude' | 'revolve' | 'sweep'>('extrude')
 const note = ref('')
 const height = ref('10')
 const taper = ref('0')
-const symmetric = ref(false)
+const direction = ref('one')
+const combine = ref('new')
+const plane = ref('XY')
+const offset = ref('0')
+const pathSketch = ref<Sketch>({ points: [], entities: [], constraints: [] })
 const angle = ref('360')
 const axis = ref('X')
 const path = ref('line')
@@ -37,6 +41,12 @@ async function load() {
     if (!sketch.value.points) sketch.value.points = []
     if (!sketch.value.entities) sketch.value.entities = []
     if (!sketch.value.constraints) sketch.value.constraints = []
+    plane.value = String(sketch.value.plane || 'XY').toUpperCase()
+    offset.value = String(sketch.value.offset ?? 0)
+    pathSketch.value = clone(sketch.value.path_sketch || { points: [], entities: [], constraints: [] })
+    if (!pathSketch.value.points) pathSketch.value.points = []
+    if (!pathSketch.value.entities) pathSketch.value.entities = []
+    if (!pathSketch.value.constraints) pathSketch.value.constraints = []
     solveInfo.value = null
   } catch (e) {
     error.value = errText(e, '加载草图失败')
@@ -52,6 +62,9 @@ async function loadDefault() {
   try {
     const r = await api.get<{ sketch: Sketch }>('/api/sketch/default')
     sketch.value = clone(r.sketch)
+    plane.value = 'XY'
+    offset.value = '0'
+    pathSketch.value = { points: [], entities: [], constraints: [] }
     solveInfo.value = null
   } catch (e) {
     toast(errText(e, '加载示例失败'), 'error')
@@ -160,11 +173,26 @@ function removeConstraint(i: number) {
   solveInfo.value = null
 }
 
+function syncExtras() {
+  sketch.value.plane = plane.value
+  sketch.value.offset = Number(offset.value) || 0
+  sketch.value.path_sketch = pathSketch.value
+}
+
+function onPathChange() {
+  sketch.value.path_sketch = pathSketch.value
+  solveInfo.value = null
+}
+
 async function solve() {
+  syncExtras()
   busy.value = 'solve'
   try {
     const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
-    if (r.sketch) sketch.value = clone(r.sketch)
+    if (r.sketch) {
+      sketch.value = clone(r.sketch)
+      if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
+    }
     solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
     if (!r.ok) toast(r.error || '草图约束未收敛', 'error', 5000)
   } catch (e) {
@@ -176,6 +204,7 @@ async function solve() {
 
 async function saveSketch() {
   busy.value = 'save'
+  syncExtras()
   try {
     await api.put(`/api/projects/${ctx.pid.value}/sketch`, { sketch: sketch.value })
     toast('草图已保存', 'ok')
@@ -194,27 +223,34 @@ const FEATURES = [
 const featLabel = computed(() => FEATURES.find((f) => f.value === feature.value)?.label || feature.value)
 
 function buildParams(): Record<string, unknown> {
+  syncExtras()
   const p: Record<string, unknown> = {}
   const n = (s: string, d: number) => {
     const v = Number(s)
     return Number.isFinite(v) ? v : d
   }
+  p.combine = combine.value
   if (feature.value === 'extrude') {
     p.height = n(height.value, 10)
     const tp = n(taper.value, 0)
     if (tp) p.taper = tp
-    if (symmetric.value) p.symmetric = true
+    p.direction = direction.value
   } else if (feature.value === 'revolve') {
     p.angle = n(angle.value, 360)
     p.axis = axis.value
   } else {
     p.path = path.value
-    p.path_len = n(pathLen.value, 50)
-    if (path.value === 'helix') {
-      p.pitch = n(pitch.value, 5)
-      p.diameter = n(diameter.value, 20)
-    } else if (path.value === 'circle') {
-      p.radius = n(radius.value, 30)
+    if (path.value === 'custom') {
+      p.path_sketch = pathSketch.value
+      p.path_len = n(pathLen.value, 50)
+    } else {
+      p.path_len = n(pathLen.value, 50)
+      if (path.value === 'helix') {
+        p.pitch = n(pitch.value, 5)
+        p.diameter = n(diameter.value, 20)
+      } else if (path.value === 'circle') {
+        p.radius = n(radius.value, 30)
+      }
     }
   }
   return p
@@ -226,7 +262,10 @@ async function build(preview: boolean) {
     const r = await api.post<any>(`/api/projects/${ctx.pid.value}/sketch/build`, {
       sketch: sketch.value, feature: feature.value, params: buildParams(), preview, note: note.value.trim(), save: true,
     })
-    if (r.sketch) sketch.value = clone(r.sketch)
+    if (r.sketch) {
+      sketch.value = clone(r.sketch)
+      if (sketch.value.path_sketch) pathSketch.value = clone(sketch.value.path_sketch)
+    }
     if (preview) {
       ctx.preview({
         preview: r.preview, code: r.code, source: 'sketch', title: `草图${featLabel.value}预览`,
@@ -251,7 +290,8 @@ async function saveAsProject() {
   busy.value = 'new'
   try {
     const r = await api.post<ProjectDetail>('/api/sketch/project', {
-      name: newName.value.trim(), sketch: sketch.value, feature: feature.value, params: buildParams(), category: newCategory.value,
+      name: newName.value.trim(), sketch: sketch.value, feature: feature.value,
+      params: { ...buildParams(), combine: 'new' }, category: newCategory.value,
     })
     toast(`已创建新项目「${r.name}」`, 'ok')
     ctx.applied({ created: true, detail: r })
@@ -275,7 +315,23 @@ async function saveAsProject() {
         <button class="btn btn-sm btn-primary" :disabled="!!busy" title="按约束求解所有点的位置" @click="solve"><Icon :name="busy === 'solve' ? 'refresh' : 'target'" :size="13" :class="{ spin: busy === 'solve' }" />求解约束</button>
       </h4>
       <div v-if="loading" class="st-empty"><span class="dots">正在读取草图…</span></div>
-      <SketchCanvas v-else :sketch="sketch" @change="solveInfo = null" />
+      <template v-else>
+        <div class="st-form sp-plane">
+          <div class="st-field">
+            <label>草图平面</label>
+            <select v-model="plane" class="select">
+              <option value="XY">XY 平面（俯视，法向 +Z）</option>
+              <option value="XZ">XZ 平面（前视，画布纵轴 = Z）</option>
+              <option value="YZ">YZ 平面（侧视，画布横轴 = Y，纵轴 = Z）</option>
+            </select>
+          </div>
+          <div class="st-field">
+            <label>平面偏移 mm</label>
+            <input v-model="offset" class="input" type="number" step="any" placeholder="0" />
+          </div>
+        </div>
+        <SketchCanvas :sketch="sketch" @change="solveInfo = null" />
+      </template>
       <div v-if="solveInfo" :class="solveInfo.ok ? 'st-ok' : 'st-err'">
         <template v-if="solveInfo.ok">约束已收敛：最大残差 {{ fmtNum(solveInfo.max_residual, 6) }}，迭代 {{ solveInfo.iterations }} 次</template>
         <template v-else>约束未收敛：{{ solveInfo.error || '请检查约束是否冲突或过约束' }}（残差 {{ fmtNum(solveInfo.max_residual, 4) }}）</template>
@@ -385,12 +441,25 @@ async function saveAsProject() {
             <option v-for="f in FEATURES" :key="f.value" :value="f.value">{{ f.label }}</option>
           </select>
         </div>
+        <div class="st-field">
+          <label>布尔方式</label>
+          <select v-model="combine" class="select">
+            <option value="new">新建模型（替换当前脚本）</option>
+            <option value="add">加材料（合并到当前模型）</option>
+            <option value="cut">减材料（从当前模型切除）</option>
+            <option value="intersect">相交（保留交集）</option>
+          </select>
+        </div>
         <template v-if="feature === 'extrude'">
           <div class="st-field"><label>拉伸高度 mm</label><input v-model="height" class="input" type="number" step="any" /></div>
           <div class="st-field"><label>拔模斜度 °（0 为无）</label><input v-model="taper" class="input" type="number" step="any" /></div>
           <div class="st-field">
-            <label>方向</label>
-            <label class="sp-check"><input v-model="symmetric" type="checkbox" />两侧对称拉伸</label>
+            <label>拉伸方向</label>
+            <select v-model="direction" class="select">
+              <option value="one">正向（沿平面法向）</option>
+              <option value="reverse">反向</option>
+              <option value="both">两侧对称</option>
+            </select>
           </div>
         </template>
         <template v-else-if="feature === 'revolve'">
@@ -407,17 +476,31 @@ async function saveAsProject() {
               <option value="line">直线（沿 Z 轴）</option>
               <option value="helix">螺旋线（弹簧）</option>
               <option value="circle">圆环</option>
+              <option value="custom">自定义引导线（在下方画布绘制）</option>
             </select>
           </div>
-          <div class="st-field"><label>路径长度 mm</label><input v-model="pathLen" class="input" type="number" step="any" /></div>
-          <template v-if="path === 'helix'">
-            <div class="st-field"><label>螺距 mm</label><input v-model="pitch" class="input" type="number" step="any" /></div>
-            <div class="st-field"><label>螺旋直径 mm</label><input v-model="diameter" class="input" type="number" step="any" /></div>
+          <template v-if="path !== 'custom'">
+            <div class="st-field"><label>路径长度 mm</label><input v-model="pathLen" class="input" type="number" step="any" /></div>
+            <template v-if="path === 'helix'">
+              <div class="st-field"><label>螺距 mm</label><input v-model="pitch" class="input" type="number" step="any" /></div>
+              <div class="st-field"><label>螺旋直径 mm</label><input v-model="diameter" class="input" type="number" step="any" /></div>
+            </template>
+            <div v-if="path === 'circle'" class="st-field"><label>路径圆半径 mm</label><input v-model="radius" class="input" type="number" step="any" /></div>
           </template>
-          <div v-if="path === 'circle'" class="st-field"><label>路径圆半径 mm</label><input v-model="radius" class="input" type="number" step="any" /></div>
         </template>
         <div class="st-field wide"><label>版本说明（可选）</label><input v-model="note" class="input" placeholder="例如：草图拉伸外壳" /></div>
       </div>
+      <template v-if="feature === 'sweep' && path === 'custom'">
+        <div class="sp-path">
+          <div class="sp-path-head">
+            <Icon name="ruler" :size="13" />扫掠引导线（画布横轴 = X，纵轴 = Z）
+            <span class="grow"></span>
+            <button class="btn btn-sm" title="清空引导线" @click="pathSketch = { points: [], entities: [], constraints: [] }; onPathChange()"><Icon name="trash" :size="12" />清空</button>
+          </div>
+          <SketchCanvas :sketch="pathSketch" compact path-mode @change="onPathChange" />
+          <p class="st-note">引导线应从原点 (0, 0) 出发沿 +Z（画布向上）延伸，支持连续直线与圆弧（右键结束连线），可点「适应窗口」看全貌。扫掠时截面（上方草图）会自动放到引导线起点并垂直于起点切线方向，不受草图平面/偏移影响；直线/螺旋/圆路径同理自动对齐。</p>
+        </div>
+      </template>
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy" @click="build(true)">
           <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />预览
@@ -426,7 +509,7 @@ async function saveAsProject() {
           <Icon :name="busy === 'ap' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'ap' }" />生成到当前项目
         </button>
       </div>
-      <p class="st-note">生成前会自动先求解约束；若约束冲突或未收敛，后端会返回具体原因。</p>
+      <p class="st-note">生成前会自动先求解约束；若约束冲突或未收敛，后端会返回具体原因。选择「加材料 / 减材料 / 相交」会把本次特征追加到当前项目脚本末尾（需要当前脚本为 result 建模格式）；「另存为新项目」始终新建模型。</p>
     </div>
 
     <div class="st-sec">
@@ -458,5 +541,8 @@ async function saveAsProject() {
 .sp-con { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: rgba(148, 163, 184, 0.04); font-size: 12.5px; }
 .sp-con .grow { flex: 1; }
 .sp-add { padding: 10px 12px; }
-.sp-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); height: 34px; cursor: pointer; }
+.sp-plane { margin-bottom: 8px; }
+.sp-path { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(148, 163, 184, 0.04); }
+.sp-path-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
+.sp-path-head .grow { flex: 1; }
 </style>

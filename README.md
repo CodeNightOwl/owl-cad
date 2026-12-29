@@ -495,7 +495,7 @@ claude mcp add owl-cad -e OWLCAD_BASE=https://<host>:3402 -e OWLCAD_TOKEN=<token
 | 变量 | 编辑脚本顶层尺寸变量（如 `L = 120`），一键替换脚本中所有引用并重建 | `GET/POST /variables` |
 | 直接编辑 | 针对 3D 中拾取的面 / 边执行倒圆、倒角、打孔、抽壳、推拉、删除面、布尔加/减/交，也支持手动输入边长等几何参数 | `POST /pick-op`、`POST /direct-op` |
 | 配置表 | 保存多组变量配置，一键切换生成、两两对比差异、批量重建并导出 CSV | `GET/POST/PATCH/DELETE /configs`、`/configs/{cid}/apply\|compare`、`/configs/rebuild-all`、`/configs/export.csv` |
-| 草图 | 浏览器内约束草图：线段 / 矩形 / 圆 / 圆弧 / 点，水平、垂直、重合、平行、垂直、相切、等长、对称等约束；求解后拉伸 / 旋转 / 扫掠生成 3D 实体 | `GET/PUT /sketch`、`POST /sketch/solve\|build`、`POST /sketch/project`（把已有面投影成草图） |
+| 草图（类 UG 草图建模） | 工作区点「草图建模」或在工作室打开草图页：连续线 / 矩形 / 圆 / 圆弧 / 槽口 / 正多边形 / 点，吸附已有点与原点、滚轮缩放、中键平移、撤销重做、实时尺寸标注，自动添加水平/竖直/宽高/半径约束，另有水平、垂直、重合、平行、相切、等长、同心、角度等约束；可选草图平面 XY/XZ/YZ 与偏移。拉伸支持正向/反向/两侧、拔模斜度与布尔加材料/减材料/相交；旋转按平面映射旋转轴；扫掠支持直线/螺旋/圆路径以及自定义引导线（在引导线画布中画连续线与圆弧） | `GET/PUT /sketch`、`POST /sketch/solve\|build`、`POST /sketch/project`（把已有面投影成草图） |
 | 装配 | 把多个项目的零件组装在一起，设置同轴 / 重合 / 距离 / 角度等配合，静默干涉检查、装配预览 STL 与爆炸视图 | `GET/PUT /assembly`、`/assembly/mates/apply\|explode\|preview`、`preview.stl` |
 | 钣金 | 折弯表编辑与展开计算：折弯角、内半径、K 因子 → 折弯余量 BA / 扣除 BD、展开长度、孔到折弯最小边距校核，导出 CSV | `GET/PUT /sheet`、`POST /sheet/calc`、`GET /sheet/export.csv` |
 | 网格 | 网格健康分析（流形 / 边界边 / 非流形边 / 壳数 / 包围盒 / 体积 / 面积）、壁厚估算、悬垂检测，以及修复（补洞 / 去重）、简化、统一法线等离线处理，处理后可直接下载 STL | `GET /mesh/analyze`、`POST /mesh/process`、`GET /mesh/file/{token}.stl` |

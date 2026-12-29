@@ -1,27 +1,46 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { Sketch, SketchEntity, SketchPoint } from '../../api'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { Sketch, SketchConstraint, SketchEntity, SketchPoint } from '../../api'
 import Icon from '../Icon.vue'
 
-const props = defineProps<{ sketch: Sketch }>()
+const props = withDefaults(defineProps<{ sketch: Sketch; compact?: boolean; pathMode?: boolean }>(), {
+  compact: false,
+  pathMode: false,
+})
 const emit = defineEmits<{ (e: 'change'): void }>()
 
-type Tool = 'select' | 'point' | 'line' | 'circle' | 'arc'
+type Tool = 'select' | 'point' | 'line' | 'rect' | 'circle' | 'arc' | 'slot' | 'polygon'
 const tool = ref<Tool>('select')
 const selKind = ref<'point' | 'entity' | null>(null)
-const selId = ref<string>('')
+const selId = ref('')
 const pending = ref<string[]>([])
+const chainStart = ref('')
+const cursor = ref<{ x: number; y: number } | null>(null)
 const hover = ref('')
 const gRef = ref<SVGGElement | null>(null)
-const drag = ref<{ id: string; moved: boolean } | null>(null)
+const svgRef = ref<SVGSVGElement | null>(null)
+const drag = ref<{ id: string; moved: boolean; pre: string } | null>(null)
+const pan = ref<{ sx: number; sy: number; panX: number; panY: number } | null>(null)
+const zoom = ref(1)
+const panX = ref(0)
+const panY = ref(0)
+const snapGrid = ref(false)
+const showDims = ref(true)
+const polyN = ref('6')
+const history = ref<string[]>([])
+const redoStack = ref<string[]>([])
 
-const TOOLS: Array<{ key: Tool; label: string; icon: string; hint: string }> = [
-  { key: 'select', label: '选择', icon: 'target', hint: '拖动点可改变位置；点击可选中点或图元，按 Delete 删除' },
-  { key: 'point', label: '点', icon: 'dot', hint: '在空白处点击添加自由点' },
-  { key: 'line', label: '直线', icon: 'ruler', hint: '依次点击两个点（或空白处自动建点）连成直线' },
-  { key: 'circle', label: '圆', icon: 'target', hint: '先点圆心，再点圆周上一点确定半径' },
-  { key: 'arc', label: '圆弧', icon: 'rotate', hint: '依次点圆心、起点、终点（逆时针短弧）' },
+const ALL_TOOLS: Array<{ key: Tool; label: string; icon: string; hint: string }> = [
+  { key: 'select', label: '选择', icon: 'target', hint: '拖动点改变位置；点击选中点或图元，Delete 删除；滚轮缩放，按住中键拖动平移' },
+  { key: 'line', label: '连续线', icon: 'ruler', hint: '依次点击画连续折线；右键/Enter 或再点当前起点结束' },
+  { key: 'rect', label: '矩形', icon: 'box', hint: '点击第一个角点，再点击对角点（自动加水平/竖直/宽高约束）' },
+  { key: 'circle', label: '圆', icon: 'target', hint: '先点圆心，再点圆周上一点确定半径（自动加半径约束）' },
+  { key: 'arc', label: '圆弧', icon: 'rotate', hint: '依次点圆心、起点、终点（终点自动投影到圆弧上，逆时针）' },
+  { key: 'slot', label: '槽口', icon: 'layers', hint: '依次点两个圆心，再点槽口一侧确定半径（长圆孔）' },
+  { key: 'polygon', label: '多边形', icon: 'cube', hint: '点中心，再点一个顶点生成正 N 边形（边数可在下方设置）' },
+  { key: 'point', label: '点', icon: 'dot', hint: '在空白处点击添加自由点（自动吸附到网格/已有点/原点）' },
 ]
+const TOOLS = computed(() => (props.pathMode ? ALL_TOOLS.filter((t) => ['select', 'line', 'arc', 'point'].includes(t.key)) : ALL_TOOLS))
 
 const pts = computed<SketchPoint[]>(() => props.sketch.points || [])
 const ents = computed<SketchEntity[]>(() => props.sketch.entities || [])
@@ -31,9 +50,10 @@ const ptMap = computed<Record<string, SketchPoint>>(() => {
   return m
 })
 
-/** 画布范围（草图坐标） */
-const view = computed(() => {
-  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity
+/** 自动适配视图（草图坐标范围）：绘制过程中冻结，避免视图跳动 */
+type FitBox = { cx: number; cy: number; w: number; h: number }
+function computeFit(): FitBox {
+  let minx = 0, miny = 0, maxx = 0, maxy = 0
   const acc = (x: number, y: number, r = 0) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return
     minx = Math.min(minx, x - r); maxx = Math.max(maxx, x + r)
@@ -41,20 +61,41 @@ const view = computed(() => {
   }
   for (const p of pts.value) acc(p.x, p.y)
   for (const e of ents.value) {
-    if (e.type === 'circle' && e.center && ptMap.value[e.center]) {
+    if ((e.type === 'circle' || e.type === 'arc') && e.center) {
       const c = ptMap.value[e.center]
-      acc(c.x, c.y, Number(e.r) || 0)
+      if (!c) continue
+      let r = Number(e.r) || 0
+      if (e.type === 'arc' && e.p1) {
+        const a = ptMap.value[e.p1]
+        if (a) r = Math.hypot(a.x - c.x, a.y - c.y)
+      }
+      acc(c.x, c.y, r)
     }
   }
-  if (!Number.isFinite(minx)) { minx = 0; miny = 0; maxx = 100; maxy = 60 }
-  const w = Math.max(maxx - minx, 1)
-  const h = Math.max(maxy - miny, 1)
+  if (minx === maxx && miny === maxy && !pts.value.length && !ents.value.length) { maxx = 100; maxy = 60 }
+  const w = Math.max(maxx - minx, 40)
+  const h = Math.max(maxy - miny, 30)
   const pad = Math.max(w, h) * 0.14 + 4
-  return { minx: minx - pad, miny: miny - pad, w: w + pad * 2, h: h + pad * 2, span: Math.max(w, h) + pad * 2 }
+  return { cx: (minx + maxx) / 2, cy: (miny + maxy) / 2, w: w + pad * 2, h: h + pad * 2 }
+}
+const fitBox = ref<FitBox>(computeFit())
+watch([() => pts.value.length, () => ents.value.length, () => props.sketch], () => {
+  if (!pending.value.length && !drag.value && !pan.value) fitBox.value = computeFit()
 })
+const fit = computed(() => fitBox.value)
 
-const vb = computed(() => `${view.value.minx} ${-view.value.miny - view.value.h} ${view.value.w} ${view.value.h}`)
-const dotR = computed(() => view.value.span * 0.018)
+/** 当前可视范围（含缩放/平移） */
+const view = computed(() => {
+  const f = fit.value
+  const w = f.w / zoom.value
+  const h = f.h / zoom.value
+  const cx = f.cx + panX.value * f.w
+  const cy = f.cy + panY.value * f.h
+  return { minx: cx - w / 2, maxx: cx + w / 2, miny: cy - h / 2, maxy: cy + h / 2, w, h, span: Math.max(w, h) }
+})
+const vb = computed(() => `${view.value.minx} ${-view.value.maxy} ${view.value.w} ${view.value.h}`)
+const dotR = computed(() => view.value.span * 0.013)
+const dimFont = computed(() => view.value.h * 0.034)
 
 const grid = computed(() => {
   const span = view.value.span
@@ -64,43 +105,22 @@ const grid = computed(() => {
   const xs: number[] = []
   const ys: number[] = []
   const x0 = Math.ceil(view.value.minx / step) * step
-  const x1 = view.value.minx + view.value.w
-  for (let x = x0; x <= x1 + 1e-9; x += step) xs.push(Number(x.toFixed(6)))
+  for (let x = x0; x <= view.value.maxx + 1e-9; x += step) xs.push(Number(x.toFixed(6)))
   const y0 = Math.ceil(view.value.miny / step) * step
-  const y1 = view.value.miny + view.value.h
-  for (let y = y0; y <= y1 + 1e-9; y += step) ys.push(Number(y.toFixed(6)))
+  for (let y = y0; y <= view.value.maxy + 1e-9; y += step) ys.push(Number(y.toFixed(6)))
   return { xs, ys, step }
 })
 
-function linePts(e: SketchEntity): [number, number, number, number] | null {
-  if (!e.p1 || !e.p2) return null
-  const a = ptMap.value[e.p1], b = ptMap.value[e.p2]
-  if (!a || !b) return null
-  return [a.x, a.y, b.x, b.y]
+function round(v: number, n = 3) {
+  const k = Math.pow(10, n)
+  return Math.round(v * k) / k
 }
-function circleOf(e: SketchEntity): { cx: number; cy: number; r: number } | null {
-  if (!e.center) return null
-  const c = ptMap.value[e.center]
-  if (!c) return null
-  return { cx: c.x, cy: c.y, r: Math.max(0.001, Number(e.r) || 0.001) }
+function fmt(v: number) {
+  const r = Math.round(v * 100) / 100
+  return String(Object.is(r, -0) ? 0 : r)
 }
-function arcPoly(e: SketchEntity): string {
-  if (!e.center || !e.p1 || !e.p2) return ''
-  const c = ptMap.value[e.center], a = ptMap.value[e.p1], b = ptMap.value[e.p2]
-  if (!c || !a || !b) return ''
-  const r = Math.hypot(a.x - c.x, a.y - c.y)
-  if (r < 1e-9) return ''
-  const a1 = Math.atan2(a.y - c.y, a.x - c.x)
-  const a2 = Math.atan2(b.y - c.y, b.x - c.x)
-  let d = (a2 - a1) % (Math.PI * 2)
-  if (d <= 0) d += Math.PI * 2
-  const out: string[] = []
-  const n = 36
-  for (let i = 0; i <= n; i++) {
-    const ang = a1 + (d * i) / n
-    out.push(`${(c.x + r * Math.cos(ang)).toFixed(4)},${(c.y + r * Math.sin(ang)).toFixed(4)}`)
-  }
-  return out.join(' ')
+function hypot(a: { x: number; y: number }, b: { x: number; y: number }) {
+  return Math.hypot(b.x - a.x, b.y - a.y)
 }
 
 function nextId(prefix: string, ids: Array<{ id: string }>): string {
@@ -109,6 +129,95 @@ function nextId(prefix: string, ids: Array<{ id: string }>): string {
   while (set.has(prefix + n)) n++
   return prefix + n
 }
+function newPoint(x: number, y: number): string {
+  const sk = props.sketch
+  if (!sk.points) sk.points = []
+  const id = nextId('p', sk.points)
+  sk.points.push({ id, x: round(x), y: round(y) })
+  return id
+}
+function newEntity(e: SketchEntity): string {
+  const sk = props.sketch
+  if (!sk.entities) sk.entities = []
+  const id = nextId(e.type === 'line' ? 'e' : e.type === 'circle' ? 'c' : e.type === 'arc' ? 'a' : 'e', sk.entities)
+  sk.entities.push({ ...e, id })
+  return id
+}
+function addCons(c: SketchConstraint) {
+  const sk = props.sketch
+  if (!sk.constraints) sk.constraints = []
+  sk.constraints.push(c)
+}
+
+function snapshot(): string {
+  return JSON.stringify({
+    points: props.sketch.points || [],
+    entities: props.sketch.entities || [],
+    constraints: props.sketch.constraints || [],
+  })
+}
+function pushHistory() {
+  history.value.push(snapshot())
+  if (history.value.length > 80) history.value.shift()
+  redoStack.value = []
+}
+function restore(s: string) {
+  const d = JSON.parse(s)
+  props.sketch.points = d.points || []
+  props.sketch.entities = d.entities || []
+  props.sketch.constraints = d.constraints || []
+  emit('change')
+}
+function clearPending() {
+  const had = pending.value.length > 0
+  pending.value = []
+  chainStart.value = ''
+  if (had) fitBox.value = computeFit()
+}
+function undo() {
+  const s = history.value.pop()
+  if (!s) return
+  redoStack.value.push(snapshot())
+  restore(s)
+  clearPending()
+}
+function redo() {
+  const s = redoStack.value.pop()
+  if (!s) return
+  history.value.push(snapshot())
+  restore(s)
+  clearPending()
+}
+
+function pxWorld() {
+  const wpx = svgRef.value?.clientWidth || 600
+  return view.value.w / wpx
+}
+/** 世界坐标吸附：已有点（屏幕约 10px 内）> 原点 > 网格 */
+function snapWorld(x: number, y: number): { x: number; y: number; id?: string } {
+  const tol = 10 * pxWorld()
+  let best = ''
+  let bd = Infinity
+  for (const p of pts.value) {
+    const d = Math.hypot(p.x - x, p.y - y)
+    if (d < bd) { bd = d; best = p.id }
+  }
+  if (best && bd <= tol) {
+    const p = ptMap.value[best]
+    return { x: p.x, y: p.y, id: best }
+  }
+  if (Math.hypot(x, y) <= tol) return { x: 0, y: 0 }
+  if (snapGrid.value) {
+    const s = grid.value.step
+    return { x: round(Math.round(x / s) * s), y: round(Math.round(y / s) * s) }
+  }
+  return { x, y }
+}
+function ensurePointAt(s: { x: number; y: number; id?: string }): string {
+  return s.id || newPoint(s.x, s.y)
+}
+
+const cur = computed(() => (cursor.value ? snapWorld(cursor.value.x, cursor.value.y) : null))
 
 function isSel(kind: 'point' | 'entity', id: string) {
   return selKind.value === kind && selId.value === id
@@ -126,144 +235,639 @@ function toSketch(ev: PointerEvent | MouseEvent): { x: number; y: number } {
   return { x: pt.x, y: pt.y }
 }
 
-function ensurePointAt(x: number, y: number): string {
-  const tol = view.value.span * 0.025
-  let best = ''
-  let bd = Infinity
-  for (const p of pts.value) {
-    const d = Math.hypot(p.x - x, p.y - y)
-    if (d < bd) { bd = d; best = p.id }
+function linePts(e: SketchEntity): [number, number, number, number] | null {
+  if (!e.p1 || !e.p2) return null
+  const a = ptMap.value[e.p1], b = ptMap.value[e.p2]
+  if (!a || !b) return null
+  return [a.x, a.y, b.x, b.y]
+}
+function circleOf(e: SketchEntity): { cx: number; cy: number; r: number } | null {
+  if (!e.center) return null
+  const c = ptMap.value[e.center]
+  if (!c) return null
+  return { cx: c.x, cy: c.y, r: Math.max(0.001, Number(e.r) || 0.001) }
+}
+function arcAngles(e: { center: string; p1: string; p2: string }, map = ptMap.value): { cx: number; cy: number; r: number; a1: number; a2: number } | null {
+  const c = map[e.center], a = map[e.p1], b = map[e.p2]
+  if (!c || !a || !b) return null
+  const r = Math.hypot(a.x - c.x, a.y - c.y)
+  if (r < 1e-9) return null
+  const a1 = Math.atan2(a.y - c.y, a.x - c.x)
+  const a2 = Math.atan2(b.y - c.y, b.x - c.x)
+  return { cx: c.x, cy: c.y, r, a1, a2 }
+}
+function arcPtsStr(cx: number, cy: number, r: number, a1: number, a2: number): string {
+  let d = (a2 - a1) % (Math.PI * 2)
+  if (d <= 0) d += Math.PI * 2
+  const out: string[] = []
+  const n = 36
+  for (let i = 0; i <= n; i++) {
+    const ang = a1 + (d * i) / n
+    out.push(`${(cx + r * Math.cos(ang)).toFixed(4)},${(cy + r * Math.sin(ang)).toFixed(4)}`)
   }
-  if (best && bd <= tol) return best
-  const id = nextId('p', props.sketch.points)
-  props.sketch.points.push({ id, x: Number(x.toFixed(3)), y: Number(y.toFixed(3)) })
-  return id
+  return out.join(' ')
+}
+function arcPoly(e: SketchEntity): string {
+  if (!e.center || !e.p1 || !e.p2) return ''
+  const a = arcAngles({ center: e.center, p1: e.p1, p2: e.p2 })
+  if (!a) return ''
+  return arcPtsStr(a.cx, a.cy, a.r, a.a1, a.a2)
+}
+
+// ───────────────── 绘制交互 ─────────────────
+
+type SlotGeo = {
+  c1: { x: number; y: number }; c2: { x: number; y: number }; r: number
+  a1: { x: number; y: number }; a2: { x: number; y: number }
+  b1: { x: number; y: number }; b2: { x: number; y: number }
+  arc1: { cx: number; cy: number; r: number; a1: number; a2: number }
+  arc2: { cx: number; cy: number; r: number; a1: number; a2: number }
+}
+function slotGeo(c1: { x: number; y: number }, c2: { x: number; y: number }, r: number): SlotGeo {
+  const dx = c2.x - c1.x, dy = c2.y - c1.y
+  const L = Math.hypot(dx, dy) || 1
+  const ux = dx / L, uy = dy / L
+  const px = -uy, py = ux // 垂直方向（θ+90°）
+  const a1 = { x: c1.x + r * px, y: c1.y + r * py }
+  const a2 = { x: c2.x + r * px, y: c2.y + r * py }
+  const b1 = { x: c1.x - r * px, y: c1.y - r * py }
+  const b2 = { x: c2.x - r * px, y: c2.y - r * py }
+  return {
+    c1, c2, r, a1, a2, b1, b2,
+    arc1: { cx: c1.x, cy: c1.y, r, a1: Math.atan2(py, px), a2: Math.atan2(-py, -px) },
+    arc2: { cx: c2.x, cy: c2.y, r, a1: Math.atan2(-py, -px), a2: Math.atan2(py, px) },
+  }
+}
+function polygonPts(c: { x: number; y: number }, r: number, a0: number, n: number) {
+  const out: Array<{ x: number; y: number }> = []
+  for (let i = 0; i < n; i++) {
+    const ang = a0 + (i * Math.PI * 2) / n
+    out.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) })
+  }
+  return out
 }
 
 function onSvgPointerDown(ev: PointerEvent) {
+  if (ev.button === 1) {
+    ev.preventDefault()
+    pan.value = { sx: ev.clientX, sy: ev.clientY, panX: panX.value, panY: panY.value }
+    svgRef.value?.setPointerCapture?.(ev.pointerId)
+    return
+  }
+  if (ev.button !== 0) return
   if (ev.target !== ev.currentTarget && (ev.target as Element).closest('.pt, .ent')) return
-  const pt = toSketch(ev)
   if (tool.value === 'select') {
     selKind.value = null
     selId.value = ''
-    pending.value = []
+    clearPending()
     return
   }
-  if (tool.value === 'point') {
-    const id = nextId('p', props.sketch.points)
-    props.sketch.points.push({ id, x: Number(pt.x.toFixed(3)), y: Number(pt.y.toFixed(3)) })
+  handleDrawClick(toSketch(ev))
+}
+
+function handleDrawClick(raw: { x: number; y: number }) {
+  const s = snapWorld(raw.x, raw.y)
+  const t = tool.value
+  if (t === 'point') {
+    if (s.id) return
+    pushHistory()
+    const id = newPoint(s.x, s.y)
     selKind.value = 'point'
     selId.value = id
     emit('change')
     return
   }
-  if (tool.value === 'line') {
-    const id = ensurePointAt(pt.x, pt.y)
+  if (t === 'line') {
     if (!pending.value.length) {
+      pushHistory()
+      const id = ensurePointAt(s)
       pending.value = [id]
+      chainStart.value = id
+      selKind.value = 'point'
+      selId.value = id
+      emit('change')
       return
     }
-    const a = pending.value[0]
-    pending.value = []
-    if (a === id) return
-    const eid = nextId('e', props.sketch.entities)
-    props.sketch.entities.push({ id: eid, type: 'line', p1: a, p2: id })
+    const last = pending.value[0]
+    const lp = ptMap.value[last]
+    if (!lp) { clearPending(); return }
+    if (s.id && s.id === last) { clearPending(); return }
+    if (!s.id && Math.hypot(s.x - lp.x, s.y - lp.y) < 1e-6) { clearPending(); return }
+    pushHistory()
+    const endId = ensurePointAt(s)
+    const eid = newEntity({ id: '', type: 'line', p1: last, p2: endId })
     selKind.value = 'entity'
     selId.value = eid
+    if (endId === chainStart.value) {
+      clearPending()
+    } else {
+      pending.value = [endId]
+    }
     emit('change')
     return
   }
-  if (tool.value === 'circle') {
+  if (t === 'rect') {
     if (!pending.value.length) {
-      const cid = ensurePointAt(pt.x, pt.y)
-      pending.value = [cid]
+      pushHistory()
+      const id = ensurePointAt(s)
+      pending.value = [id]
+      emit('change')
+      return
+    }
+    const a = ptMap.value[pending.value[0]]
+    if (!a) { clearPending(); return }
+    const dx = s.x - a.x, dy = s.y - a.y
+    if (Math.abs(dx) < 1e-6 || Math.abs(dy) < 1e-6) return
+    pushHistory()
+    const p2 = newPoint(s.x, a.y)
+    const p3 = s.id || newPoint(s.x, s.y)
+    const p4 = newPoint(a.x, s.y)
+    const e1 = newEntity({ id: '', type: 'line', p1: a.id, p2 })
+    const e2 = newEntity({ id: '', type: 'line', p1: p2, p2: p3 })
+    const e3 = newEntity({ id: '', type: 'line', p1: p3, p2: p4 })
+    const e4 = newEntity({ id: '', type: 'line', p1: p4, p2: a.id })
+    addCons({ type: 'horizontal', e: e1 })
+    addCons({ type: 'horizontal', e: e3 })
+    addCons({ type: 'vertical', e: e2 })
+    addCons({ type: 'vertical', e: e4 })
+    addCons({ type: 'distance', e: e1, value: round(Math.abs(dx)) })
+    addCons({ type: 'distance', e: e2, value: round(Math.abs(dy)) })
+    clearPending()
+    selKind.value = null
+    selId.value = ''
+    emit('change')
+    return
+  }
+  if (t === 'circle') {
+    if (!pending.value.length) {
+      pushHistory()
+      const id = ensurePointAt(s)
+      pending.value = [id]
+      emit('change')
       return
     }
     const c = ptMap.value[pending.value[0]]
-    pending.value = []
-    if (!c) return
-    const r = Math.hypot(pt.x - c.x, pt.y - c.y)
+    if (!c) { clearPending(); return }
+    const r = hypot(c, s)
     if (r < 1e-3) return
-    const eid = nextId('c', props.sketch.entities)
-    props.sketch.entities.push({ id: eid, type: 'circle', center: c.id, r: Number(r.toFixed(3)) })
+    pushHistory()
+    const eid = newEntity({ id: '', type: 'circle', center: c.id, r: round(r) })
+    addCons({ type: 'radius', e: eid, value: round(r) })
+    clearPending()
     selKind.value = 'entity'
     selId.value = eid
     emit('change')
     return
   }
-  if (tool.value === 'arc') {
-    const id = ensurePointAt(pt.x, pt.y)
-    if (pending.value.length < 2) {
-      pending.value = [...pending.value, id]
+  if (t === 'arc') {
+    if (pending.value.length === 0) {
+      pushHistory()
+      const id = ensurePointAt(s)
+      pending.value = [id]
+      emit('change')
       return
     }
-    const [cid, sid] = pending.value
-    pending.value = []
-    if (cid === id || sid === id || cid === sid) return
-    const eid = nextId('a', props.sketch.entities)
-    props.sketch.entities.push({ id: eid, type: 'arc', center: cid, p1: sid, p2: id })
+    if (pending.value.length === 1) {
+      const c = ptMap.value[pending.value[0]]
+      if (!c) { clearPending(); return }
+      if (s.id && s.id === c.id) return
+      if (hypot(c, s) < 1e-3) return
+      pushHistory()
+      const sid = ensurePointAt(s)
+      pending.value = [c.id, sid]
+      emit('change')
+      return
+    }
+    const c = ptMap.value[pending.value[0]]
+    const st = ptMap.value[pending.value[1]]
+    if (!c || !st) { clearPending(); return }
+    const r = hypot(c, st)
+    if (r < 1e-6) { clearPending(); return }
+    const ang = Math.atan2(s.y - c.y, s.x - c.x)
+    const ex = c.x + r * Math.cos(ang), ey = c.y + r * Math.sin(ang)
+    if (Math.hypot(ex - st.x, ey - st.y) < 1e-4) return
+    pushHistory()
+    const eidPt = newPoint(ex, ey)
+    const eid = newEntity({ id: '', type: 'arc', center: c.id, p1: st.id, p2: eidPt })
+    clearPending()
     selKind.value = 'entity'
     selId.value = eid
+    emit('change')
+    return
+  }
+  if (t === 'slot') {
+    if (pending.value.length === 0) {
+      pushHistory()
+      const id = ensurePointAt(s)
+      pending.value = [id]
+      emit('change')
+      return
+    }
+    if (pending.value.length === 1) {
+      const c1 = ptMap.value[pending.value[0]]
+      if (!c1) { clearPending(); return }
+      if (s.id && s.id === c1.id) return
+      if (hypot(c1, s) < 1e-3) return
+      pushHistory()
+      const c2 = ensurePointAt(s)
+      pending.value = [c1.id, c2]
+      emit('change')
+      return
+    }
+    const c1 = ptMap.value[pending.value[0]]
+    const c2 = ptMap.value[pending.value[1]]
+    if (!c1 || !c2) { clearPending(); return }
+    const L = hypot(c1, c2)
+    if (L < 1e-6) { clearPending(); return }
+    const r = Math.abs((c2.x - c1.x) * (s.y - c1.y) - (c2.y - c1.y) * (s.x - c1.x)) / L
+    if (r < 1e-3) return
+    pushHistory()
+    const g = slotGeo(c1, c2, r)
+    const a1 = newPoint(g.a1.x, g.a1.y)
+    const a2 = newPoint(g.a2.x, g.a2.y)
+    const b1 = newPoint(g.b1.x, g.b1.y)
+    const b2 = newPoint(g.b2.x, g.b2.y)
+    newEntity({ id: '', type: 'line', p1: a1, p2: a2 })
+    const arc1 = newEntity({ id: '', type: 'arc', center: c1.id, p1: a1, p2: b1 })
+    newEntity({ id: '', type: 'line', p1: b2, p2: b1 })
+    const arc2 = newEntity({ id: '', type: 'arc', center: c2.id, p1: b2, p2: a2 })
+    addCons({ type: 'radius', e: arc1, value: round(r) })
+    addCons({ type: 'equal', e1: arc1, e2: arc2 })
+    addCons({ type: 'distance', p1: c1.id, p2: c2.id, value: round(L) })
+    clearPending()
+    selKind.value = null
+    selId.value = ''
+    emit('change')
+    return
+  }
+  if (t === 'polygon') {
+    const n = Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))
+    if (!pending.value.length) {
+      pushHistory()
+      const id = ensurePointAt(s)
+      pending.value = [id]
+      emit('change')
+      return
+    }
+    const c = ptMap.value[pending.value[0]]
+    if (!c) { clearPending(); return }
+    const r = hypot(c, s)
+    if (r < 1e-3) return
+    const a0 = Math.atan2(s.y - c.y, s.x - c.x)
+    pushHistory()
+    const vs = polygonPts(c, r, a0, n)
+    const pids = vs.map((v) => newPoint(v.x, v.y))
+    const eids: string[] = []
+    for (let i = 0; i < n; i++) {
+      eids.push(newEntity({ id: '', type: 'line', p1: pids[i], p2: pids[(i + 1) % n] }))
+    }
+    for (let i = 1; i < n; i++) addCons({ type: 'equal', e1: eids[0], e2: eids[i] })
+    clearPending()
+    selKind.value = null
+    selId.value = ''
     emit('change')
   }
 }
 
 function onPointDown(ev: PointerEvent, p: SketchPoint) {
+  if (tool.value !== 'select') {
+    ev.stopPropagation()
+    handleDrawClick(toSketch(ev))
+    return
+  }
   ev.stopPropagation()
   selKind.value = 'point'
   selId.value = p.id
-  if (tool.value === 'select') {
-    drag.value = { id: p.id, moved: false }
-    ;(ev.currentTarget as Element).setPointerCapture?.(ev.pointerId)
-  }
-}
-
-function onSvgPointerMove(ev: PointerEvent) {
-  if (!drag.value) return
-  const pt = toSketch(ev)
-  const p = ptMap.value[drag.value.id]
-  if (!p) return
-  p.x = Number(pt.x.toFixed(3))
-  p.y = Number(pt.y.toFixed(3))
-  drag.value.moved = true
-  emit('change')
-}
-
-function onSvgPointerUp() {
-  drag.value = null
+  drag.value = { id: p.id, moved: false, pre: snapshot() }
+  clearPending()
+  ;(ev.currentTarget as Element).setPointerCapture?.(ev.pointerId)
 }
 
 function selectEntity(ev: PointerEvent, e: SketchEntity) {
+  if (tool.value !== 'select') {
+    ev.stopPropagation()
+    handleDrawClick(toSketch(ev))
+    return
+  }
   ev.stopPropagation()
-  if (tool.value !== 'select') return
   selKind.value = 'entity'
   selId.value = e.id
 }
 
+function onSvgPointerMove(ev: PointerEvent) {
+  if (pan.value) {
+    const rect = svgRef.value?.getBoundingClientRect()
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const dxPx = ev.clientX - pan.value.sx
+      const dyPx = ev.clientY - pan.value.sy
+      const dwx = (dxPx * view.value.w) / rect.width
+      const dwy = (dyPx * view.value.h) / rect.height
+      panX.value = pan.value.panX - dwx / fit.value.w
+      panY.value = pan.value.panY + dwy / fit.value.h
+    }
+    return
+  }
+  if (drag.value) {
+    const p = ptMap.value[drag.value.id]
+    if (!p) return
+    let s = toSketch(ev)
+    if (snapGrid.value) {
+      const st = grid.value.step
+      s = { x: round(Math.round(s.x / st) * st), y: round(Math.round(s.y / st) * st) }
+    }
+    if (!drag.value.moved) {
+      history.value.push(drag.value.pre)
+      if (history.value.length > 80) history.value.shift()
+      redoStack.value = []
+      drag.value.moved = true
+    }
+    p.x = round(s.x)
+    p.y = round(s.y)
+    emit('change')
+    return
+  }
+  if (tool.value !== 'select') {
+    const raw = toSketch(ev)
+    cursor.value = { x: round(raw.x), y: round(raw.y) }
+  }
+}
+
+function onSvgPointerUp() {
+  drag.value = null
+  pan.value = null
+}
+
+function onSvgLeave() {
+  drag.value = null
+  pan.value = null
+  cursor.value = null
+}
+
+function onWheel(ev: WheelEvent) {
+  const rect = svgRef.value?.getBoundingClientRect()
+  if (!rect || rect.width <= 0 || rect.height <= 0) return
+  const fx = (ev.clientX - rect.left) / rect.width
+  const fy = (ev.clientY - rect.top) / rect.height
+  const f = fit.value
+  const v = view.value
+  const wx = v.minx + fx * v.w
+  const wy = v.maxy - fy * v.h
+  const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15
+  const nz = Math.max(0.15, Math.min(50, zoom.value * factor))
+  const nw = f.w / nz
+  const nh = f.h / nz
+  const ncx = wx - (fx - 0.5) * nw
+  const ncy = wy + (fy - 0.5) * nh
+  zoom.value = nz
+  panX.value = (ncx - f.cx) / f.w
+  panY.value = (ncy - f.cy) / f.h
+}
+
+function zoomBy(factor: number) {
+  zoom.value = Math.max(0.15, Math.min(50, zoom.value * factor))
+}
+function fitView() {
+  zoom.value = 1
+  panX.value = 0
+  panY.value = 0
+  fitBox.value = computeFit()
+}
+
+function onContextMenu(ev: MouseEvent) {
+  ev.preventDefault()
+  if (pending.value.length) clearPending()
+}
+
 function deleteSelected() {
   if (!selKind.value || !selId.value) return
+  pushHistory()
   const sk = props.sketch
   if (selKind.value === 'entity') {
-    sk.entities = sk.entities.filter((e) => e.id !== selId.value)
-    sk.constraints = sk.constraints.filter((c) => !Object.values(c).includes(selId.value))
+    sk.entities = (sk.entities || []).filter((e) => e.id !== selId.value)
+    sk.constraints = (sk.constraints || []).filter((c) => !Object.values(c).includes(selId.value))
   } else {
     const pid = selId.value
-    sk.points = sk.points.filter((p) => p.id !== pid)
-    const removed = sk.entities.filter((e) => e.p1 === pid || e.p2 === pid || e.center === pid).map((e) => e.id)
-    sk.entities = sk.entities.filter((e) => !removed.includes(e.id))
+    sk.points = (sk.points || []).filter((p) => p.id !== pid)
+    const removed = (sk.entities || []).filter((e) => e.p1 === pid || e.p2 === pid || e.center === pid).map((e) => e.id)
+    sk.entities = (sk.entities || []).filter((e) => !removed.includes(e.id))
     const gone = new Set([pid, ...removed])
-    sk.constraints = sk.constraints.filter((c) => !Object.values(c).some((v) => gone.has(String(v))))
+    sk.constraints = (sk.constraints || []).filter((c) => !Object.values(c).some((v) => gone.has(String(v))))
   }
   selKind.value = null
   selId.value = ''
-  pending.value = []
+  clearPending()
   emit('change')
 }
 
 function setTool(t: Tool) {
   tool.value = t
-  pending.value = []
+  clearPending()
+  cursor.value = null
 }
+
+// ───────────────── 预览 / 标注 ─────────────────
+
+const ghost = computed(() => {
+  const lines: Array<[number, number, number, number]> = []
+  const circles: Array<{ cx: number; cy: number; r: number; guide?: boolean }> = []
+  const polys: string[] = []
+  const p = cur.value
+  const t = tool.value
+  if (!p || t === 'select' || t === 'point' || !pending.value.length) return { lines, circles, polys }
+  if (t === 'line') {
+    const lp = ptMap.value[pending.value[0]]
+    if (lp) lines.push([lp.x, lp.y, p.x, p.y])
+  } else if (t === 'rect' || t === 'polygon') {
+    const a = ptMap.value[pending.value[0]]
+    if (!a) return { lines, circles, polys }
+    if (t === 'rect') {
+      lines.push([a.x, a.y, p.x, a.y], [p.x, a.y, p.x, p.y], [p.x, p.y, a.x, p.y], [a.x, p.y, a.x, a.y])
+    } else {
+      const n = Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))
+      const r = hypot(a, p)
+      if (r > 1e-6) {
+        const vs = polygonPts(a, r, Math.atan2(p.y - a.y, p.x - a.x), n)
+        polys.push(vs.map((v) => `${v.x.toFixed(4)},${v.y.toFixed(4)}`).join(' ') + ` ${vs[0].x.toFixed(4)},${vs[0].y.toFixed(4)}`)
+      }
+    }
+  } else if (t === 'circle') {
+    const c = ptMap.value[pending.value[0]]
+    if (!c) return { lines, circles, polys }
+    const r = hypot(c, p)
+    if (r > 1e-6) circles.push({ cx: c.x, cy: c.y, r })
+  } else if (t === 'arc') {
+    const c = ptMap.value[pending.value[0]]
+    if (!c) return { lines, circles, polys }
+    if (pending.value.length === 1) {
+      const r0 = hypot(c, p)
+      if (r0 > 1e-6) {
+        circles.push({ cx: c.x, cy: c.y, r: r0, guide: true })
+        lines.push([c.x, c.y, p.x, p.y])
+      }
+    } else {
+      const st = ptMap.value[pending.value[1]]
+      if (!st) return { lines, circles, polys }
+      const r = hypot(c, st)
+      if (r > 1e-6) {
+        circles.push({ cx: c.x, cy: c.y, r, guide: true })
+        const ang = Math.atan2(p.y - c.y, p.x - c.x)
+        const ex = c.x + r * Math.cos(ang), ey = c.y + r * Math.sin(ang)
+        const a1 = Math.atan2(st.y - c.y, st.x - c.x)
+        polys.push(arcPtsStr(c.x, c.y, r, a1, ang))
+        lines.push([c.x, c.y, st.x, st.y])
+        lines.push([c.x, c.y, ex, ey])
+      }
+    }
+  } else if (t === 'slot') {
+    const c1 = ptMap.value[pending.value[0]]
+    if (!c1) return { lines, circles, polys }
+    if (pending.value.length === 1) {
+      lines.push([c1.x, c1.y, p.x, p.y])
+    } else {
+      const c2 = ptMap.value[pending.value[1]]
+      if (!c2) return { lines, circles, polys }
+      const L = hypot(c1, c2)
+      if (L > 1e-6) {
+        const r = Math.abs((c2.x - c1.x) * (p.y - c1.y) - (c2.y - c1.y) * (p.x - c1.x)) / L
+        if (r > 1e-3) {
+          const g = slotGeo(c1, c2, r)
+          lines.push([g.a1.x, g.a1.y, g.a2.x, g.a2.y], [g.b1.x, g.b1.y, g.b2.x, g.b2.y], [c1.x, c1.y, c2.x, c2.y])
+          polys.push(arcPtsStr(g.arc1.cx, g.arc1.cy, r, g.arc1.a1, g.arc1.a2))
+          polys.push(arcPtsStr(g.arc2.cx, g.arc2.cy, r, g.arc2.a1, g.arc2.a2))
+        }
+      }
+    }
+  }
+  return { lines, circles, polys }
+})
+
+const readout = computed(() => {
+  const p = cur.value
+  if (!p || tool.value === 'select' || tool.value === 'point' || !pending.value.length) return ''
+  const t = tool.value
+  if (t === 'line') {
+    const lp = ptMap.value[pending.value[0]]
+    if (!lp) return ''
+    const dx = p.x - lp.x, dy = p.y - lp.y
+    return `L ${fmt(Math.hypot(dx, dy))} · Δ${fmt(dx)} × ${fmt(dy)} · ${fmt((Math.atan2(dy, dx) * 180) / Math.PI)}°`
+  }
+  if (t === 'rect') {
+    const a = ptMap.value[pending.value[0]]
+    return a ? `${fmt(Math.abs(p.x - a.x))} × ${fmt(Math.abs(p.y - a.y))}` : ''
+  }
+  if (t === 'circle') {
+    const c = ptMap.value[pending.value[0]]
+    return c ? `R ${fmt(hypot(c, p))}` : ''
+  }
+  if (t === 'arc') {
+    const c = ptMap.value[pending.value[0]]
+    if (!c) return ''
+    if (pending.value.length === 1) return `R ${fmt(hypot(c, p))}`
+    const st = ptMap.value[pending.value[1]]
+    return st ? `R ${fmt(hypot(c, st))} · ${fmt((Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI)}°` : ''
+  }
+  if (t === 'slot') {
+    const c1 = ptMap.value[pending.value[0]]
+    if (!c1) return ''
+    if (pending.value.length === 1) return `L ${fmt(hypot(c1, p))}`
+    const c2 = ptMap.value[pending.value[1]]
+    if (!c2) return ''
+    const L = hypot(c1, c2) || 1
+    const r = Math.abs((c2.x - c1.x) * (p.y - c1.y) - (c2.y - c1.y) * (p.x - c1.x)) / L
+    return `L ${fmt(L)} · R ${fmt(r)}`
+  }
+  if (t === 'polygon') {
+    const c = ptMap.value[pending.value[0]]
+    return c ? `R ${fmt(hypot(c, p))} · ${Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))} 边` : ''
+  }
+  return ''
+})
+
+const dims = computed(() => {
+  const out: Array<{ key: string; x: number; y: number; text: string }> = []
+  for (const e of ents.value) {
+    if (e.type === 'line') {
+      const l = linePts(e)
+      if (!l) continue
+      const len = Math.hypot(l[2] - l[0], l[3] - l[1])
+      if (len < 1e-6) continue
+      out.push({ key: 'd' + e.id, x: (l[0] + l[2]) / 2, y: (l[1] + l[3]) / 2, text: fmt(len) })
+    } else if (e.type === 'circle') {
+      const c = circleOf(e)
+      if (!c) continue
+      out.push({ key: 'd' + e.id, x: c.cx + c.r * 0.7071, y: c.cy + c.r * 0.7071, text: `R${fmt(c.r)}` })
+    } else if (e.type === 'arc' && e.center && e.p1 && e.p2) {
+      const a = arcAngles({ center: e.center, p1: e.p1, p2: e.p2 })
+      if (!a) continue
+      let d = (a.a2 - a.a1) % (Math.PI * 2)
+      if (d <= 0) d += Math.PI * 2
+      const mid = a.a1 + d / 2
+      out.push({ key: 'd' + e.id, x: a.cx + a.r * Math.cos(mid), y: a.cy + a.r * Math.sin(mid), text: `R${fmt(a.r)}` })
+    }
+  }
+  return out
+})
+
+const selPoint = computed(() => (selKind.value === 'point' ? ptMap.value[selId.value] || null : null))
+const selEntityText = computed(() => {
+  if (selKind.value !== 'entity') return ''
+  const e = ents.value.find((x) => x.id === selId.value)
+  if (!e) return ''
+  if (e.type === 'line') {
+    const l = linePts(e)
+    return l ? `${e.id} · 长 ${fmt(Math.hypot(l[2] - l[0], l[3] - l[1]))}` : e.id
+  }
+  if (e.type === 'circle') {
+    const c = circleOf(e)
+    return c ? `${e.id} · R ${fmt(c.r)}` : e.id
+  }
+  if (e.type === 'arc' && e.center && e.p1 && e.p2) {
+    const a = arcAngles({ center: e.center, p1: e.p1, p2: e.p2 })
+    return a ? `${e.id} · R ${fmt(a.r)}` : e.id
+  }
+  return e.id
+})
+
+function setPointCoord(axis: 'x' | 'y', ev: Event) {
+  const p = selPoint.value
+  const v = Number((ev.target as HTMLInputElement).value)
+  if (!p || !Number.isFinite(v)) return
+  pushHistory()
+  if (axis === 'x') p.x = v
+  else p.y = v
+  emit('change')
+}
+
+function onKey(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  if (t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable)) return
+  const k = e.key.toLowerCase()
+  if ((e.ctrlKey || e.metaKey) && k === 'z') {
+    e.preventDefault()
+    if (e.shiftKey) redo()
+    else undo()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') {
+    e.preventDefault()
+    redo()
+    return
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (selKind.value) {
+      e.preventDefault()
+      deleteSelected()
+    }
+    return
+  }
+  if (e.key === 'Enter' && pending.value.length) {
+    e.preventDefault()
+    clearPending()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -275,23 +879,41 @@ function setTool(t: Tool) {
       >
         <Icon :name="t.icon" :size="14" />{{ t.label }}
       </button>
+      <span v-if="tool === 'polygon' && !pathMode" class="sk-num">
+        <span>边数</span>
+        <input v-model="polyN" class="input" type="number" min="3" max="24" step="1" />
+      </span>
       <span class="grow"></span>
+      <button class="btn btn-sm btn-icon" title="缩小" @click="zoomBy(1 / 1.25)"><Icon name="zoom" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" title="放大" @click="zoomBy(1.25)"><Icon name="zoom" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" title="适应窗口" @click="fitView"><Icon name="fullscreen" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :disabled="!history.length" title="撤销 (Ctrl+Z)" @click="undo"><Icon name="reset" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :disabled="!redoStack.length" title="重做 (Ctrl+Y)" @click="redo"><Icon name="refresh" :size="14" /></button>
+      <button class="btn btn-sm" :class="{ active: snapGrid }" title="吸附到网格" @click="snapGrid = !snapGrid">
+        <Icon name="grid" :size="14" />吸附
+      </button>
+      <button v-if="!pathMode" class="btn btn-sm" :class="{ active: showDims }" title="显示/隐藏尺寸标注" @click="showDims = !showDims">
+        <Icon name="ruler" :size="14" />标注
+      </button>
       <button class="btn btn-sm btn-danger" :disabled="!selKind" title="删除选中的点或图元 (Delete)" @click="deleteSelected">
         <Icon name="trash" :size="14" />删除
       </button>
     </div>
     <div class="sk-stage">
       <svg
-        class="sk-svg" :viewBox="vb" preserveAspectRatio="xMidYMid meet"
-        @pointerdown="onSvgPointerDown" @pointermove="onSvgPointerMove" @pointerup="onSvgPointerUp" @pointerleave="onSvgPointerUp"
+        ref="svgRef" class="sk-svg" :class="{ compact, panning: !!pan }" :viewBox="vb" preserveAspectRatio="xMidYMid meet"
+        @pointerdown="onSvgPointerDown" @pointermove="onSvgPointerMove" @pointerup="onSvgPointerUp"
+        @contextmenu="onContextMenu" @wheel.prevent="onWheel" @pointerleave="onSvgLeave"
       >
         <g ref="gRef" :transform="`scale(1,-1)`" class="sk-g">
           <!-- 网格 -->
-          <line v-for="x in grid.xs" :key="'gx' + x" :x1="x" :y1="view.miny" :x2="x" :y2="view.miny + view.h" class="sk-grid" />
-          <line v-for="y in grid.ys" :key="'gy' + y" :x1="view.minx" :y1="y" :x2="view.minx + view.w" :y2="y" class="sk-grid" />
+          <line v-for="x in grid.xs" :key="'gx' + x" :x1="x" :y1="view.miny" :x2="x" :y2="view.maxy" class="sk-grid" />
+          <line v-for="y in grid.ys" :key="'gy' + y" :x1="view.minx" :y1="y" :x2="view.maxx" :y2="y" class="sk-grid" />
           <!-- 坐标轴 -->
-          <line :x1="view.minx" y1="0" :x2="view.minx + view.w" y2="0" class="sk-axis x" />
-          <line x1="0" :y1="view.miny" x2="0" :y2="view.miny + view.h" class="sk-axis y" />
+          <line :x1="view.minx" y1="0" :x2="view.maxx" y2="0" class="sk-axis x" />
+          <line x1="0" :y1="view.miny" x2="0" :y2="view.maxy" class="sk-axis y" />
+          <!-- 原点标记 -->
+          <circle cx="0" cy="0" :r="dotR * 1.6" class="sk-origin" />
           <!-- 图元 -->
           <template v-for="e in ents" :key="e.id">
             <line
@@ -307,10 +929,24 @@ function setTool(t: Tool) {
               @pointerdown="selectEntity($event, e)"
             />
           </template>
+          <!-- 预览 -->
+          <line v-for="(l, i) in ghost.lines" :key="'gl' + i" :x1="l[0]" :y1="l[1]" :x2="l[2]" :y2="l[3]" class="sk-ghost" />
+          <circle
+            v-for="(c, i) in ghost.circles" :key="'gc' + i" :cx="c.cx" :cy="c.cy" :r="c.r"
+            class="sk-ghost" :class="{ guide: c.guide }" :fill="c.guide ? 'none' : 'rgba(56,189,248,0.08)'"
+          />
+          <polyline v-for="(p, i) in ghost.polys" :key="'gp' + i" :points="p" class="sk-ghost" />
+          <!-- 尺寸标注 -->
+          <template v-if="showDims && !pathMode">
+            <text
+              v-for="d in dims" :key="d.key" :transform="`translate(${d.x}, ${-d.y}) scale(1,-1)`" :font-size="dimFont"
+              text-anchor="middle" class="sk-dim"
+            >{{ d.text }}</text>
+          </template>
           <!-- 点 -->
           <circle
             v-for="p in pts" :key="p.id" :cx="p.x" :cy="p.y"
-            :r="isSel('point', p.id) || isPendingPoint(p.id) ? dotR * 1.55 : dotR"
+            :r="isSel('point', p.id) || isPendingPoint(p.id) ? dotR * 1.5 : dotR"
             class="pt" :class="{ sel: isSel('point', p.id), pend: isPendingPoint(p.id), hov: hover === p.id }"
             @pointerdown="onPointDown($event, p)" @pointerenter="hover = p.id" @pointerleave="hover = ''"
           />
@@ -319,17 +955,21 @@ function setTool(t: Tool) {
       <div class="sk-hint">
         <Icon name="info" :size="12" />
         <span>{{ TOOLS.find((t) => t.key === tool)?.hint }}</span>
-        <span v-if="pending.length" class="st-pill brand">已选 {{ pending.length }} 个点，继续点击…</span>
+        <span v-if="readout" class="st-pill brand mono">{{ readout }}</span>
+        <span v-else-if="pending.length" class="st-pill brand">继续点击下一点…</span>
       </div>
     </div>
     <div class="sk-info">
-      <span class="dim">网格 {{ grid.step }}</span>
-      <span v-if="selKind" class="st-pill brand mono">
-        {{ selKind === 'point' ? '点' : '图元' }} {{ selId }}
-        <template v-if="selKind === 'point' && ptMap[selId]"> @ ({{ ptMap[selId].x.toFixed(1) }}, {{ ptMap[selId].y.toFixed(1) }})</template>
-      </span>
+      <span class="dim">网格 {{ grid.step }}{{ snapGrid ? '（吸附开）' : '' }}</span>
+      <template v-if="selPoint">
+        <span class="st-pill brand mono">点 {{ selPoint.id }}</span>
+        <label class="sk-coord">X <input class="input" type="number" step="any" :value="selPoint.x" @change="setPointCoord('x', $event)" /></label>
+        <label class="sk-coord">Y <input class="input" type="number" step="any" :value="selPoint.y" @change="setPointCoord('y', $event)" /></label>
+      </template>
+      <span v-else-if="selEntityText" class="st-pill brand mono">{{ selEntityText }}</span>
+      <span v-if="cursor && tool !== 'select'" class="dim mono">光标 ({{ fmt(cursor.x) }}, {{ fmt(cursor.y) }})</span>
       <span class="grow"></span>
-      <span class="dim">{{ pts.length }} 点 · {{ ents.length }} 图元</span>
+      <span class="dim">{{ pts.length }} 点 · {{ ents.length }} 图元 · {{ sketch.constraints?.length || 0 }} 约束</span>
     </div>
   </div>
 </template>
@@ -338,16 +978,24 @@ function setTool(t: Tool) {
 .sk-wrap { display: flex; flex-direction: column; gap: 8px; }
 .sk-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .sk-bar .grow { flex: 1; }
+.sk-num { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
+.sk-num .input { width: 54px; height: 28px; padding: 0 6px; }
 .sk-stage { position: relative; border: 1px solid var(--border-strong); border-radius: 12px; background: #070c17; overflow: hidden; }
-.sk-svg { display: block; width: 100%; height: 340px; touch-action: none; cursor: crosshair; user-select: none; }
+.sk-svg { display: block; width: 100%; height: 360px; touch-action: none; cursor: crosshair; user-select: none; }
+.sk-svg.compact { height: 200px; }
+.sk-svg.panning { cursor: grabbing; }
 .sk-svg .sk-grid { stroke: rgba(148, 163, 184, 0.12); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sk-svg .sk-axis { stroke: rgba(148, 163, 184, 0.32); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sk-svg .sk-axis.x { stroke: rgba(248, 113, 113, 0.45); }
 .sk-svg .sk-axis.y { stroke: rgba(74, 222, 128, 0.45); }
+.sk-svg .sk-origin { fill: none; stroke: rgba(251, 191, 36, 0.6); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
 .sk-svg .sk-ent { fill: none; stroke: #93c5fd; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
 .sk-svg .sk-ent.circle { stroke: #34d399; }
 .sk-svg .sk-ent.arc { stroke: #c4b5fd; }
 .sk-svg .sk-ent.sel { stroke: #f472b6; stroke-width: 3; }
+.sk-svg .sk-ghost { fill: none; stroke: #38bdf8; stroke-width: 1.6; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.sk-svg .sk-ghost.guide { stroke: rgba(56, 189, 248, 0.4); stroke-dasharray: 3 4; }
+.sk-svg .sk-dim { fill: #cbd5e1; stroke: #070c17; stroke-width: 3px; paint-order: stroke; font-family: ui-monospace, monospace; pointer-events: none; }
 .sk-svg .pt { fill: #fbbf24; stroke: #0b1120; stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: grab; }
 .sk-svg .pt.sel { fill: #f472b6; }
 .sk-svg .pt.pend { fill: #38bdf8; }
@@ -355,6 +1003,8 @@ function setTool(t: Tool) {
 .sk-hint { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; font-size: 12px; color: var(--text-2); border-top: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); }
 .sk-info { display: flex; align-items: center; gap: 8px; font-size: 12px; flex-wrap: wrap; }
 .sk-info .grow { flex: 1; }
+.sk-coord { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 12px; }
+.sk-coord .input { width: 76px; height: 28px; padding: 0 6px; }
 @media (max-width: 760px) {
   .sk-svg { height: 280px; }
 }

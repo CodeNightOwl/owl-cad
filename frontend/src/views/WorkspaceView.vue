@@ -671,6 +671,9 @@ onMounted(initialLoad)
           <button class="btn btn-sm btn-studio" title="高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观" @click="openStudio()">
             <Icon name="wrench" :size="15" /><span>编辑</span>
           </button>
+          <button class="btn btn-sm btn-primary" title="草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（支持加料/减料/相交与自定义引导线）" @click="openStudio('sketch')">
+            <Icon name="ruler" :size="15" /><span>草图建模</span>
+          </button>
           <button class="btn btn-sm" :disabled="!curVersion?.drawing_url" title="查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）" @click="modal = 'drawing'">
             <Icon name="ruler" :size="15" /><span>2D 工程图</span>
           </button>
