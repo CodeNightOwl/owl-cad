@@ -81,6 +81,8 @@ export interface FeatureTree {
 export interface TreePick {
   key: string
   sid: number | null
+  /** 一起着色的全部几何编号（父级节点包含其自身与全部子级，已去重） */
+  sids: number[]
   color: string
   mode: 'solid' | 'tool'
   label: string
@@ -88,7 +90,7 @@ export interface TreePick {
 
 export interface HighlightSpec {
   id: string
-  url: string
+  urls: string[]
   color: string
   mode: 'solid' | 'tool'
 }

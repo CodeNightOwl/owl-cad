@@ -154,8 +154,14 @@ function rowTitle(r: Row): string {
   if (n.doc) parts.push(n.doc)
   if (n.fn) parts.push('函数：' + n.fn)
   if (n.line) parts.push('脚本第 ' + n.line + ' 行')
-  if (r.node.sid != null) parts.push('点击在 3D 中着色高亮')
-  else parts.push('该节点没有可着色的实体几何')
+  const sids = subtreeSids(n)
+  if (sids.length) {
+    const hasKids = !!(n.children && n.children.length)
+    if (n.sid != null) parts.push(hasKids ? '点击高亮该特征及其全部子级' : '点击在 3D 中着色高亮')
+    else parts.push('点击高亮其全部子级特征')
+  } else {
+    parts.push('该节点没有可着色的实体几何')
+  }
   return parts.join(' · ')
 }
 function colorOf(r: Row): string {
@@ -167,11 +173,23 @@ function colorOf(r: Row): string {
   if (op === '&') return '#38bdf8'
   return '#38bdf8'
 }
+// 节点自身及其全部后代的可着色几何编号（前序去重；父级选中时整棵子树一起高亮）
+function subtreeSids(n: FeatureTreeNode | null | undefined): number[] {
+  const set = new Set<number>()
+  const rec = (x: FeatureTreeNode | null | undefined) => {
+    if (!x || typeof x !== 'object') return
+    if (x.sid != null) set.add(x.sid)
+    for (const c of x.children || []) rec(c)
+  }
+  rec(n)
+  return [...set]
+}
 function canPick(r: Row): boolean {
-  return r.node.sid != null
+  return r.node.sid != null || (!!r.node.children && r.node.children.length > 0 && subtreeSids(r.node).length > 0)
 }
 function pick(r: Row) {
-  if (!canPick(r)) return
+  const sids = subtreeSids(r.node)
+  if (!sids.length) return
   if (selectedKey.value === r.id) {
     selectedKey.value = null
     emit('select', null)
@@ -180,12 +198,20 @@ function pick(r: Row) {
   selectedKey.value = r.id
   emit('select', {
     key: r.id,
-    sid: r.node.sid ?? null,
+    sid: r.node.sid ?? sids[0] ?? null,
+    sids,
     color: colorOf(r),
     mode: r.tool ? 'tool' : 'solid',
     label: rowLabel(r),
   })
 }
+// 供外部（3D 视区点选元素时）清除特征树高亮
+function clearSelection() {
+  if (selectedKey.value == null) return
+  selectedKey.value = null
+  emit('select', null)
+}
+defineExpose({ clearSelection })
 
 const notice = computed(() => {
   if (!tree.value) return ''
@@ -193,6 +219,23 @@ const notice = computed(() => {
 })
 
 const selRow = computed(() => rows.value.find((r) => r.id === selectedKey.value) || null)
+// 选中父级时，自身与全部后代行一起高亮（即使后代处于折叠状态也计算在内）
+const selIds = computed<Set<string>>(() => {
+  const out = new Set<string>()
+  const root = selRow.value
+  if (!root || selectedKey.value == null) return out
+  const add = (n: FeatureTreeNode, id: string) => {
+    if (!n || typeof n !== 'object') return
+    if (n.k === 'chain') {
+      ;(n.children || []).forEach((c, i) => add(c, `${id}.${i}`))
+      return
+    }
+    out.add(id)
+    ;(n.children || []).forEach((c, i) => add(c, `${id}.${i}`))
+  }
+  add(root.node, root.id)
+  return out
+})
 const hlCount = computed(() => {
   let n = 0
   const walkCount = (x: FeatureTreeNode) => {
@@ -222,6 +265,7 @@ const hlCount = computed(() => {
         <span class="ft-sel-dot" :style="{ background: colorOf(selRow) }"></span>
         <span class="ft-sel-txt">{{ rowLabel(selRow) }}</span>
         <span v-if="opName(selRow.node.op) && selRow.node.k === 'feat'" class="ft-tag" :class="'op-' + opKey(selRow.node.op)">{{ opName(selRow.node.op) }}</span>
+        <span v-if="selIds.size > 1" class="ft-sel-cnt">含 {{ selIds.size }} 项</span>
         <span class="ft-sp"></span>
         <button class="ft-link" title="清除高亮" @click="pick(selRow)">清除</button>
       </div>
@@ -247,7 +291,7 @@ const hlCount = computed(() => {
         v-for="r in rows"
         :key="r.id"
         class="ft-row"
-        :class="['role-' + r.role, 'k-' + r.node.k, r.node.op ? 'op-' + opKey(r.node.op) : '', { pickable: canPick(r), sel: selectedKey === r.id }]"
+        :class="['role-' + r.role, 'k-' + r.node.k, r.node.op ? 'op-' + opKey(r.node.op) : '', { pickable: canPick(r), sel: selIds.has(r.id), 'sel-root': selectedKey === r.id, 'sel-child': selIds.has(r.id) && selectedKey !== r.id }]"
         :style="{ paddingLeft: 4 + r.depth * 13 + 'px', '--row-hl': colorOf(r) }"
         :title="rowTitle(r)"
         @click="pick(r)"
@@ -278,7 +322,7 @@ const hlCount = computed(() => {
         <span><i style="background: #38bdf8"></i>基体/零件</span>
       </div>
       <div class="ft-hint muted small">
-        <template v-if="hlCount">点击节点在 3D 中着色高亮，再点一次取消{{ notice ? ' · ' + notice : '' }}</template>
+        <template v-if="hlCount">点击节点着色高亮，父级连同全部子级一起高亮；再点一次取消{{ notice ? ' · ' + notice : '' }}</template>
         <template v-else>{{ notice || '当前脚本暂无可着色的特征几何' }}</template>
       </div>
     </div>
@@ -301,6 +345,7 @@ const hlCount = computed(() => {
 .ft-sel { display: flex; align-items: center; gap: 5px; padding: 3px 5px 3px 6px; border-radius: 7px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.26); min-width: 0; }
 .ft-sel-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; box-shadow: 0 0 6px currentColor; }
 .ft-sel-txt { font-size: 11.5px; color: #e8f3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft-sel-cnt { flex: 0 0 auto; font-size: 10px; line-height: 1; padding: 2px 4px; border-radius: 4px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; font-weight: 600; }
 
 .ft-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 3px 4px 2px; display: flex; flex-direction: column; gap: 1px; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.3) transparent; }
 .ft-list::-webkit-scrollbar { width: 6px; }
@@ -309,6 +354,7 @@ const hlCount = computed(() => {
 .ft-row.pickable { cursor: pointer; }
 .ft-row.pickable:hover { background: rgba(56, 189, 248, 0.1); }
 .ft-row.sel { background: color-mix(in srgb, var(--row-hl) 22%, transparent); border-color: color-mix(in srgb, var(--row-hl) 65%, transparent); box-shadow: inset 2px 0 0 var(--row-hl); }
+.ft-row.sel-child { background: color-mix(in srgb, var(--row-hl) 13%, transparent); border-color: color-mix(in srgb, var(--row-hl) 38%, transparent); box-shadow: inset 2px 0 0 var(--row-hl); }
 .ft-row.role-base > .ft-main .ft-label { font-weight: 600; color: #f1f5fb; }
 .ft-caret { flex: 0 0 16px; width: 16px; height: 17px; margin-top: 1px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; color: #7d8dab; cursor: pointer; transform: rotate(0deg); transition: transform 0.12s; padding: 0; }
 .ft-caret.open { transform: rotate(90deg); }
@@ -322,6 +368,7 @@ const hlCount = computed(() => {
 .ft-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ft-label { font-size: 12.5px; color: #e3eaf6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft-row.sel .ft-label { color: #fff; font-weight: 600; }
+.ft-row.sel-child .ft-label { font-weight: 500; color: #f1f5fb; }
 .k-leaf .ft-label { font-weight: 500; }
 .ft-tag { flex: 0 0 auto; font-size: 10px; line-height: 1; padding: 2px 4px; border-radius: 4px; font-weight: 600; }
 .ft-tag.base { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }

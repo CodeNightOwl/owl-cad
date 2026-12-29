@@ -10,7 +10,11 @@ import { fetchBlob, type HighlightSpec } from '../api'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ url: string | null; loading?: boolean; highlight?: HighlightSpec | null; pickUrl?: string | null }>()
-const emit = defineEmits<{ (e: 'loaded', info: { triangles: number; dims: [number, number, number] }): void; (e: 'error', msg: string): void }>()
+const emit = defineEmits<{
+  (e: 'loaded', info: { triangles: number; dims: [number, number, number] }): void
+  (e: 'error', msg: string): void
+  (e: 'pick', info: { kind: 'face' | 'edge'; type: string } | null): void
+}>()
 
 const host = ref<HTMLDivElement | null>(null)
 const dimX = ref<HTMLDivElement | null>(null)
@@ -316,24 +320,47 @@ function disposeHighlight() {
 }
 
 async function applyHighlight(h: HighlightSpec | null | undefined) {
-  if (!h) {
+  const urls = h && Array.isArray(h.urls) ? h.urls.filter(Boolean) : []
+  if (!h || !urls.length) {
     disposeHighlight()
     return
   }
-  const key = `${h.id}|${h.url}|${h.color}|${h.mode}`
+  const key = `${h.id}|${urls.join(',')}|${h.color}|${h.mode}`
   if (key === hlAppliedKey) return
   // 若主模型已加载完成但上一次请求在 fly
   disposeHighlight()
   const seq = ++hlSeq
   if (!scene || !hasModel.value) return
   try {
-    const blob = await fetchBlob(h.url)
-    if (seq !== hlSeq) return
-    const buf = await blob.arrayBuffer()
+    // 父级节点会同时给出自身与全部子级的几何，逐个拉取后合并为一个网格一次着色
+    const blobs = await Promise.all(urls.map((u) => fetchBlob(u)))
     if (seq !== hlSeq) return
     const loader = new STLLoader()
-    const geo = loader.parse(buf)
-    if (!geo.attributes.position || geo.attributes.position.count === 0) throw new Error('empty')
+    const parts: Float32Array[] = []
+    let total = 0
+    for (const blob of blobs) {
+      const buf = await blob.arrayBuffer()
+      if (seq !== hlSeq) return
+      const g = loader.parse(buf)
+      const gg = g.index ? g.toNonIndexed() : g
+      if (gg !== g) g.dispose()
+      const pa = gg.attributes.position as THREE.BufferAttribute | undefined
+      if (pa && pa.count > 0) {
+        const arr = pa.array as Float32Array
+        parts.push(arr)
+        total += arr.length
+      }
+      gg.dispose()
+    }
+    if (!parts.length) throw new Error('empty')
+    const merged = new Float32Array(total)
+    let off = 0
+    for (const arr of parts) {
+      merged.set(arr, off)
+      off += arr.length
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(merged, 3))
     geo.translate(-modelCenter.x, -modelCenter.y, -modelCenter.z)
     const tool = h.mode === 'tool'
     const col = new THREE.Color(h.color)
@@ -668,6 +695,8 @@ function setSelected(hit: PickHit | null) {
   clearSelOverlay()
   selHit = hit
   pickInfo.value = hit ? describePick(hit) : null
+  // 通知父组件：3D 视区点选了元素（用于清除特征树高亮），取消选择时通知 null
+  emit('pick', hit && pickInfo.value ? { kind: hit.kind, type: pickInfo.value.type } : null)
   if (!hit || !pickData || !scene) return
   if (hit.kind === 'face') {
     const f = pickData.faces[hit.idx]

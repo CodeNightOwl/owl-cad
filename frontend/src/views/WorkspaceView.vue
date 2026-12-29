@@ -53,16 +53,27 @@ let urlSeq = 0
 // 左侧浮动特征树 + 点击着色高亮
 const treeCollapsed = ref(typeof window !== 'undefined' && window.innerWidth <= 720)
 const treeSel = ref<TreePick | null>(null)
+const viewerRef = ref<InstanceType<typeof StlViewer> | null>(null)
+const treeRef = ref<InstanceType<typeof FeatureTreePanel> | null>(null)
 function onTreeSelect(p: TreePick | null) {
   treeSel.value = p
+  // 特征树高亮与 3D 元素点选高亮互斥：选中特征树节点时先清掉面/边点选高亮
+  if (p) viewerRef.value?.clearSel()
+}
+// 3D 视区点到面/边元素时，先清掉特征树高亮
+function onViewerPick(p: { kind: 'face' | 'edge'; type: string } | null) {
+  if (!p) return
+  if (treeSel.value) treeSel.value = null
+  treeRef.value?.clearSelection()
 }
 const hlOverlay = computed<HighlightSpec | null>(() => {
   const s = treeSel.value
   const p = proj.value
-  if (!s || s.sid == null || !p || previewMode.value) return null
+  if (!s || !s.sids.length || !p || previewMode.value) return null
+  const base = `/api/projects/${p.id}/versions/${p.current_version}/tree/hl`
   return {
-    id: `${p.id}:${p.current_version}:${s.key}:${s.sid}`,
-    url: `/api/projects/${p.id}/versions/${p.current_version}/tree/hl/${s.sid}.stl`,
+    id: `${p.id}:${p.current_version}:${s.key}:${s.sids.join(',')}`,
+    urls: s.sids.map((sid) => `${base}/${sid}.stl`),
     color: s.color,
     mode: s.mode,
   }
@@ -176,6 +187,7 @@ const drawingDownloads = computed<SvgDownload[]>(() => {
 function setViewerToCurrent(bust = false) {
   previewMode.value = null
   treeSel.value = null
+  treeRef.value?.clearSelection()
   const v = curVersion.value
   if (v && v.files?.stl && v.stl_url && proj.value?.has_stl) {
     viewerUrl.value = v.stl_url + (bust ? '?t=' + (++urlSeq) : '')
@@ -609,11 +621,11 @@ onMounted(initialLoad)
       <div class="ws-body">
         <section class="stage" :class="{ 'm-hide': mPane !== 'model' }">
           <div class="viewer-card card">
-            <StlViewer :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" @loaded="onViewerDone" @error="onViewerDone" />
+            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" />
             <!-- 浮动模型树（UG / Pro/E 风格，停靠 3D 视区左侧） -->
             <div v-if="!previewMode" class="tree-dock" :class="{ collapsed: treeCollapsed }">
               <div v-show="!treeCollapsed" class="tree-dock-panel">
-                <FeatureTreePanel :pid="proj.id" :version="proj.current_version" @select="onTreeSelect" @collapse="treeCollapsed = true" />
+                <FeatureTreePanel ref="treeRef" :pid="proj.id" :version="proj.current_version" @select="onTreeSelect" @collapse="treeCollapsed = true" />
               </div>
               <button v-if="treeCollapsed" class="tree-dock-open" title="展开特征树" @click="treeCollapsed = false">
                 <Icon name="layers" :size="15" /><span>特征树</span>
