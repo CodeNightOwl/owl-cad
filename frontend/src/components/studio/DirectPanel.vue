@@ -4,7 +4,7 @@ import { api, fmtNum } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
-import { OP_DEFS, collectParams, defaultForm, findOp, type OpField } from './ops'
+import { OP_DEFS, OP_GROUPS, collectParams, defaultForm, findOp, visibleFields, type OpDef, type OpField } from './ops'
 
 const props = defineProps<{ initialOp?: string }>()
 const ctx = useStudio()
@@ -16,25 +16,42 @@ const note = ref('')
 const busy = ref('')
 const resultInfo = ref('')
 
-const PICK_OPS = ['fillet', 'chamfer', 'hole', 'push_pull', 'boolean_box', 'boolean_cylinder']
 const EDGE_OPS = ['fillet', 'chamfer']
 
 const def = computed(() => findOp(op.value))
 const pick = computed(() => ctx.pick.value)
-const pickCapable = computed(() => !!pick.value && PICK_OPS.includes(op.value))
+const grouped = computed(() => OP_GROUPS.map((g) => ({ name: g, ops: OP_DEFS.filter((o) => o.group === g) })))
+
+/** 当前操作是否支持按拾取的元素类型驱动 */
+function pickSupports(d: OpDef, p: typeof pick.value): boolean {
+  if (!p || !d.pickOn || !d.pickOn.length) return false
+  if (p.kind === 'edge') return d.pickOn.includes('edge')
+  const isPlane = p.meta?.t === 'plane'
+  if (isPlane && d.pickOn.includes('plane')) return true
+  if (!d.pickOn.includes('face')) return false
+  if (EDGE_OPS.includes(d.value)) return Array.isArray(p.meta?.edge_center)
+  return true
+}
+
+const pickCapable = computed(() => pickSupports(def.value, pick.value))
 const usePickNow = computed(() => pickCapable.value && usePick.value)
+
+function setXYZ(base: Record<string, string>, c: number[]) {
+  base.x = String(Number(fmtNum(c[0], 2)))
+  base.y = String(Number(fmtNum(c[1], 2)))
+  base.z = String(Number(fmtNum(c[2], 2)))
+}
 
 function resetForm() {
   const d = findOp(op.value)
   for (const k of Object.keys(form)) delete form[k]
   const base = defaultForm(d)
-  // 拾取模式下用拾取点预填坐标
+  // 拾取模式下用拾取点预填坐标/方向
   const p = pick.value
   if (p && usePickNow.value) {
-    if (['push_pull', 'boolean_box', 'boolean_cylinder'].includes(op.value)) {
-      base.x = String(Number(fmtNum(p.center[0], 2)))
-      base.y = String(Number(fmtNum(p.center[1], 2)))
-      base.z = String(Number(fmtNum(p.center[2], 2)))
+    if (['push_pull', 'boolean_box', 'boolean_cylinder', 'draft', 'replace_face', 'hole'].includes(op.value)) {
+      const c = pickCenter()
+      setXYZ(base, c)
     }
     if (EDGE_OPS.includes(op.value)) {
       // 按拾取边（或点面时附带的最近边）的长度给出安全的默认倒圆半径 / 倒角距离
@@ -42,11 +59,21 @@ function resetForm() {
       const key = op.value === 'fillet' ? 'radius' : 'length'
       if (len > 0) base[key] = String(Math.max(0.1, Math.min(2, Math.floor(len * 0.25 * 100) / 100)))
     }
-    if (op.value === 'hole' && p.kind === 'face' && Array.isArray(p.meta?.nrm)) {
+    const nrm = Array.isArray(p.meta?.nrm) ? (p.meta?.nrm as number[]).map((x) => Number(x) || 0) : null
+    if (op.value === 'hole' && p.kind === 'face' && nrm) {
       // 打孔轴向默认取拾取平面法向的主轴
-      const n = (p.meta?.nrm as number[]).map((x) => Math.abs(Number(x) || 0))
+      const n = nrm.map((x) => Math.abs(x))
       base.axis = ['x', 'y', 'z'][n.indexOf(Math.max(n[0], n[1], n[2]))]
     }
+    if (op.value === 'replace_face' && nrm) {
+      // 方向轴取拾取面法向的主轴，目标位置预填拾取点在该轴上的坐标
+      const n = nrm.map((x) => Math.abs(x))
+      const ai = n.indexOf(Math.max(n[0], n[1], n[2]))
+      base.axis = ['x', 'y', 'z'][ai]
+      base.offset = String(Number(fmtNum(pickCenter()[ai], 2)))
+    }
+    if (op.value === 'shell' && p.kind === 'face') base.opening = 'pick'
+    if (op.value === 'draft') base.selector = 'pick'
   }
   Object.assign(form, base)
 }
@@ -66,12 +93,16 @@ watch(usePick, () => resetForm())
 
 const fields = computed<OpField[]>(() => {
   const d = def.value
+  let list = visibleFields(d, form)
   if (usePickNow.value) {
-    if (EDGE_OPS.includes(op.value)) return d.fields.filter((f) => f.key !== 'selector')
-    if (op.value === 'hole') return d.fields.filter((f) => !['x', 'y', 'z'].includes(f.key))
-    return d.fields
+    if (EDGE_OPS.includes(op.value)) list = list.filter((f) => f.key !== 'selector')
+    else if (op.value === 'hole') list = list.filter((f) => !['x', 'y', 'z'].includes(f.key))
+    else if (op.value === 'draft') list = list.filter((f) => !['selector', 'x', 'y', 'z'].includes(f.key))
+    else if (op.value === 'replace_face') list = list.filter((f) => !['x', 'y', 'z', 'axis'].includes(f.key))
+    else if (['mirror', 'split', 'trim'].includes(op.value)) list = list.filter((f) => !['plane', 'offset'].includes(f.key))
+    else if (op.value === 'shell') list = list.filter((f) => f.key !== 'opening')
   }
-  return d.fields
+  return list
 })
 
 function pickCenter(): [number, number, number] {
@@ -146,7 +177,9 @@ async function run(preview: boolean) {
         <div class="st-field">
           <label>操作类型</label>
           <select v-model="op" class="select">
-            <option v-for="o in OP_DEFS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            <optgroup v-for="g in grouped" :key="g.name" :label="g.name">
+              <option v-for="o in g.ops" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </optgroup>
           </select>
         </div>
         <div v-for="fld in fields" :key="fld.key" class="st-field" :class="{ wide: fld.type === 'select' && fields.length <= 2 }">
@@ -154,7 +187,7 @@ async function run(preview: boolean) {
           <select v-if="fld.type === 'select'" v-model="form[fld.key]" class="select">
             <option v-for="op2 in fld.options" :key="op2.value" :value="op2.value">{{ op2.label }}</option>
           </select>
-          <input v-else v-model="form[fld.key]" class="input" type="number" step="any" />
+          <input v-else v-model="form[fld.key]" class="input" type="number" step="any" :placeholder="fld.hint" :title="fld.hint" />
         </div>
       </div>
 

@@ -7,12 +7,18 @@ export interface OpField {
   options?: Array<{ value: string; label: string }>
   step?: number
   hint?: string
+  /** 条件显示：仅当 form[key] 的值命中 in / 不命中 notIn 时显示 */
+  showIf?: { key: string; in?: string[]; notIn?: string[] }
 }
 
 export interface OpDef {
   value: string
   label: string
   hint: string
+  /** 分组（下拉框按分组显示 optgroup） */
+  group: string
+  /** 支持拾取驱动的元素类型：edge 边 / face 任意面 / plane 仅平面 */
+  pickOn?: Array<'edge' | 'face' | 'plane'>
   /** 可空字段（不提交）：默认值也作为占位提示，但不强制填写 */
   fields: OpField[]
 }
@@ -37,41 +43,152 @@ const PLANES = [
   { value: 'xy', label: 'XY 平面' },
 ]
 
+const AXES = [
+  { value: 'z', label: 'Z 轴' },
+  { value: 'x', label: 'X 轴' },
+  { value: 'y', label: 'Y 轴' },
+]
+
+const KEEP_SIDES = [
+  { value: 'both', label: '两侧都保留' },
+  { value: 'top', label: '保留正侧' },
+  { value: 'bottom', label: '保留负侧' },
+]
+
+const HOLE_TYPES = [
+  { value: 'simple', label: '普通孔' },
+  { value: 'counterbore', label: '沉头孔（柱形沉孔）' },
+  { value: 'countersink', label: '埋头孔（锥形沉孔）' },
+  { value: 'thread', label: '螺纹孔（按底孔建模）' },
+]
+
+const DRAFT_FACES = [
+  { value: 'vertical', label: '垂直脱模方向的全部侧面' },
+  { value: 'all', label: '全部平面/圆柱面/圆锥面' },
+  { value: 'pick', label: '拾取的面（需在主视图拾取）' },
+]
+
+const DRAFT_DIRS = [
+  { value: '+z', label: '+Z 方向' },
+  { value: '-z', label: '-Z 方向' },
+  { value: '+x', label: '+X 方向' },
+  { value: '-x', label: '-X 方向' },
+  { value: '+y', label: '+Y 方向' },
+  { value: '-y', label: '-Y 方向' },
+]
+
+const DRAFT_NEUTRAL = [
+  { value: 'bottom', label: '底面（最小端）' },
+  { value: 'top', label: '顶面（最大端）' },
+  { value: 'mid', label: '中间对称面' },
+]
+
 export const OP_DEFS: OpDef[] = [
+  // ── 边 / 孔 / 壳 ──
   {
-    value: 'fillet', label: '倒圆角 Fillet', hint: '对选中的边倒圆角',
+    value: 'fillet', label: '倒圆角 Fillet', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '对选中的边倒圆角（拾取边或带最近边的面后自动定位）',
+    pickOn: ['edge', 'face'],
     fields: [
       { key: 'selector', label: '边选择', def: 'vertical', type: 'select', options: SEL_EDGE },
       { key: 'radius', label: '半径 mm', def: 2, type: 'number', step: 0.5 },
     ],
   },
   {
-    value: 'chamfer', label: '倒角 Chamfer', hint: '对选中的边切斜角',
+    value: 'chamfer', label: '倒角 Chamfer', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '对选中的边切斜角；第二个距离大于 0 时为非对称倒角',
+    pickOn: ['edge', 'face'],
     fields: [
       { key: 'selector', label: '边选择', def: 'vertical', type: 'select', options: SEL_EDGE },
       { key: 'length', label: '倒角距离 mm', def: 2, type: 'number', step: 0.5 },
+      { key: 'length2', label: '另一面距离 mm（0=对称）', def: 0, type: 'number', step: 0.5 },
     ],
   },
   {
-    value: 'hole', label: '打孔 Hole', hint: '从 (x,y,z) 沿坐标轴钻圆柱孔',
+    value: 'hole', label: '打孔 Hole', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '从拾取平面（或坐标点）向实体内部钻孔：普通孔 / 沉头孔 / 埋头孔 / 螺纹孔，可盲孔或通孔',
+    pickOn: ['plane'],
     fields: [
+      { key: 'type', label: '孔类型', def: 'simple', type: 'select', options: HOLE_TYPES },
+      { key: 'd', label: '孔径 mm', def: 6, type: 'number', step: 0.5 },
+      { key: 'through', label: '通孔', def: 'no', type: 'select', options: [{ value: 'no', label: '盲孔（按深度）' }, { value: 'yes', label: '通孔（打穿实体）' }] },
+      { key: 'depth', label: '深度 mm', def: 10, type: 'number', step: 1, showIf: { key: 'through', notIn: ['yes'] } },
+      { key: 'cb_d', label: '沉头直径 mm', def: 10, type: 'number', step: 0.5, showIf: { key: 'type', in: ['counterbore'] } },
+      { key: 'cb_depth', label: '沉头深度 mm', def: 3, type: 'number', step: 0.5, showIf: { key: 'type', in: ['counterbore'] } },
+      { key: 'cs_d', label: '埋头直径 mm', def: 12, type: 'number', step: 0.5, showIf: { key: 'type', in: ['countersink'] } },
+      { key: 'cs_angle', label: '埋头锥角 °', def: 90, type: 'number', step: 5, showIf: { key: 'type', in: ['countersink'] } },
+      { key: 'pitch', label: '螺距 mm', def: 1.25, type: 'number', step: 0.25, showIf: { key: 'type', in: ['thread'] } },
+      { key: 'axis', label: '轴向', def: 'z', type: 'select', options: AXES },
       { key: 'x', label: 'X', def: 0, type: 'number' },
       { key: 'y', label: 'Y', def: 0, type: 'number' },
       { key: 'z', label: 'Z', def: 0, type: 'number' },
-      { key: 'd', label: '孔径 mm', def: 6, type: 'number', step: 0.5 },
-      { key: 'depth', label: '深度 mm', def: 10, type: 'number', step: 1 },
-      { key: 'axis', label: '轴向', def: 'z', type: 'select', options: [{ value: 'z', label: 'Z 轴' }, { value: 'x', label: 'X 轴' }, { value: 'y', label: 'Y 轴' }] },
     ],
   },
   {
-    value: 'shell', label: '抽壳 Shell', hint: '按壁厚掏空实体，可打开顶面/底面',
+    value: 'shell', label: '抽壳 Shell', group: '圆角 · 倒角 · 孔 · 壳',
+    hint: '按壁厚掏空实体，可打开顶面/底面或直接以拾取的面作为开口',
+    pickOn: ['face'],
     fields: [
       { key: 't', label: '壁厚 mm', def: 2, type: 'number', step: 0.5 },
-      { key: 'opening', label: '开口', def: 'top', type: 'select', options: [{ value: 'top', label: '顶面' }, { value: 'bottom', label: '底面' }, { value: 'both', label: '上下都开' }, { value: 'none', label: '封闭' }] },
+      { key: 'opening', label: '开口', def: 'top', type: 'select', options: [
+        { value: 'top', label: '顶面' }, { value: 'bottom', label: '底面' },
+        { value: 'both', label: '上下都开' }, { value: 'none', label: '封闭' },
+        { value: 'pick', label: '拾取的面（按法向开孔）' },
+      ] },
+    ],
+  },
+  // ── 面编辑 ──
+  {
+    value: 'push_pull', label: '推拉面 Push/Pull', group: '面编辑',
+    hint: '把拾取的平面沿法线偏移（正值为长出、负值为切除）',
+    pickOn: ['face'],
+    fields: [
+      { key: 'delta', label: '偏移 mm（负值为切除）', def: 2, type: 'number', step: 0.5 },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
     ],
   },
   {
-    value: 'pattern_linear', label: '线性阵列', hint: '沿方向复制现有模型',
+    value: 'draft', label: '拔模 Draft', group: '面编辑',
+    hint: '给侧面或拾取的面增加拔模斜度；脱模方向与中性面可调',
+    pickOn: ['face'],
+    fields: [
+      { key: 'angle', label: '角度 °（正=向内收）', def: 2, type: 'number', step: 0.5 },
+      { key: 'selector', label: '面选择', def: 'vertical', type: 'select', options: DRAFT_FACES },
+      { key: 'dir', label: '脱模方向', def: '+z', type: 'select', options: DRAFT_DIRS },
+      { key: 'neutral', label: '中性面', def: 'bottom', type: 'select', options: DRAFT_NEUTRAL },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  {
+    value: 'replace_face', label: '替换面 Replace Face', group: '面编辑',
+    hint: '把拾取的平面替换到沿该轴的新位置（可向外延伸或向内切除）',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'axis', label: '方向轴', def: 'z', type: 'select', options: AXES },
+      { key: 'offset', label: '目标位置 mm（从原点量起）', def: '', type: 'number', hint: '留空则使用拾取点在该轴上的坐标' },
+      { key: 'x', label: '点 X', def: 0, type: 'number' },
+      { key: 'y', label: '点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '点 Z', def: 0, type: 'number' },
+    ],
+  },
+  // ── 镜像 · 阵列 · 分割 ──
+  {
+    value: 'mirror', label: '镜像 Mirror', group: '镜像 · 阵列 · 分割',
+    hint: '相对基准面（或拾取的平面）镜像；可选是否保留原实体',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'plane', label: '基准面', def: 'yz', type: 'select', options: PLANES },
+      { key: 'offset', label: '基准面偏移 mm', def: 0, type: 'number', step: 1 },
+      { key: 'keep_orig', label: '原实体', def: 'yes', type: 'select', options: [{ value: 'yes', label: '保留并合并' }, { value: 'no', label: '只保留镜像体' }] },
+    ],
+  },
+  {
+    value: 'pattern_linear', label: '线性阵列', group: '镜像 · 阵列 · 分割',
+    hint: '沿方向复制现有模型',
     fields: [
       { key: 'dx', label: '步距 X', def: 20, type: 'number' },
       { key: 'dy', label: '步距 Y', def: 0, type: 'number' },
@@ -80,7 +197,8 @@ export const OP_DEFS: OpDef[] = [
     ],
   },
   {
-    value: 'pattern_circular', label: '圆周阵列', hint: '绕 (cx,cy) 轴旋转复制',
+    value: 'pattern_circular', label: '圆周阵列', group: '镜像 · 阵列 · 分割',
+    hint: '绕 (cx,cy) 轴旋转复制',
     fields: [
       { key: 'count', label: '数量', def: 6, type: 'number', step: 1 },
       { key: 'cx', label: '中心 X', def: 0, type: 'number' },
@@ -89,11 +207,68 @@ export const OP_DEFS: OpDef[] = [
     ],
   },
   {
-    value: 'mirror', label: '镜像 Mirror', hint: '相对基准面镜像并合并',
-    fields: [{ key: 'plane', label: '基准面', def: 'yz', type: 'select', options: PLANES }],
+    value: 'split', label: '分割体 Split', group: '镜像 · 阵列 · 分割',
+    hint: '用基准面（或拾取的平面）把实体切成两块，可选保留哪一侧',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'plane', label: '基准面', def: 'xz', type: 'select', options: PLANES },
+      { key: 'offset', label: '基准面偏移 mm', def: 0, type: 'number', step: 1 },
+      { key: 'keep', label: '保留', def: 'both', type: 'select', options: KEEP_SIDES },
+    ],
   },
   {
-    value: 'boolean_box', label: '布尔方块', hint: '加料或切除一个长方体',
+    value: 'trim', label: '修剪体 Trim', group: '镜像 · 阵列 · 分割',
+    hint: '用基准面（或拾取的平面）裁掉实体的一侧',
+    pickOn: ['plane'],
+    fields: [
+      { key: 'plane', label: '基准面', def: 'xz', type: 'select', options: PLANES },
+      { key: 'offset', label: '基准面偏移 mm', def: 0, type: 'number', step: 1 },
+      { key: 'keep', label: '保留', def: 'top', type: 'select', options: KEEP_SIDES },
+    ],
+  },
+  // ── 变形与定位 ──
+  {
+    value: 'scale', label: '缩放体 Scale', group: '变形 · 定位',
+    hint: '按各轴比例缩放实体（相对包围盒中心或原点）',
+    fields: [
+      { key: 'sx', label: 'X 比例', def: 1, type: 'number', step: 0.1 },
+      { key: 'sy', label: 'Y 比例', def: 1, type: 'number', step: 0.1 },
+      { key: 'sz', label: 'Z 比例', def: 1, type: 'number', step: 0.1 },
+      { key: 'about', label: '缩放中心', def: 'center', type: 'select', options: [{ value: 'center', label: '包围盒中心' }, { value: 'origin', label: '原点' }] },
+    ],
+  },
+  {
+    value: 'offset_body', label: '整体偏置 / 加厚 Offset', group: '变形 · 定位',
+    hint: '对实体整体做等距偏置：正值为加厚外扩，负值为向内收缩',
+    fields: [
+      { key: 'delta', label: '偏置量 mm（正=加厚，负=收缩）', def: 2, type: 'number', step: 0.5 },
+    ],
+  },
+  {
+    value: 'move_body', label: '平移 Move', group: '变形 · 定位',
+    hint: '沿 X/Y/Z 移动整个实体',
+    fields: [
+      { key: 'dx', label: 'X 位移 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dy', label: 'Y 位移 mm', def: 0, type: 'number', step: 1 },
+      { key: 'dz', label: 'Z 位移 mm', def: 0, type: 'number', step: 1 },
+    ],
+  },
+  {
+    value: 'rotate_body', label: '旋转 Rotate', group: '变形 · 定位',
+    hint: '绕通过指定中心的坐标轴旋转整个实体',
+    fields: [
+      { key: 'axis', label: '旋转轴', def: 'z', type: 'select', options: AXES },
+      { key: 'angle', label: '角度 °', def: 90, type: 'number', step: 5 },
+      { key: 'px', label: '中心 X', def: 0, type: 'number' },
+      { key: 'py', label: '中心 Y', def: 0, type: 'number' },
+      { key: 'pz', label: '中心 Z', def: 0, type: 'number' },
+    ],
+  },
+  // ── 布尔 · 筋板 · 清理 ──
+  {
+    value: 'boolean_box', label: '布尔方块', group: '布尔 · 筋板 · 清理',
+    hint: '加料或切除一个长方体（中心位于 x,y,z）',
+    pickOn: ['edge', 'face', 'plane'],
     fields: [
       { key: 'x', label: 'X', def: 0, type: 'number' },
       { key: 'y', label: 'Y', def: 0, type: 'number' },
@@ -105,7 +280,9 @@ export const OP_DEFS: OpDef[] = [
     ],
   },
   {
-    value: 'boolean_cylinder', label: '布尔圆柱', hint: '加料或切除一个圆柱',
+    value: 'boolean_cylinder', label: '布尔圆柱', group: '布尔 · 筋板 · 清理',
+    hint: '加料或切除一个圆柱（底面中心位于 x,y,z）',
+    pickOn: ['edge', 'face', 'plane'],
     fields: [
       { key: 'x', label: 'X', def: 0, type: 'number' },
       { key: 'y', label: 'Y', def: 0, type: 'number' },
@@ -116,34 +293,41 @@ export const OP_DEFS: OpDef[] = [
     ],
   },
   {
-    value: 'push_pull', label: '推拉面 Push/Pull', hint: '把离指定点最近的面沿法线偏移',
+    value: 'rib', label: '筋板 Rib', group: '布尔 · 筋板 · 清理',
+    hint: '在实体上生成三角形加强筋（加料或切除）',
     fields: [
-      { key: 'x', label: '点 X', def: 0, type: 'number' },
-      { key: 'y', label: '点 Y', def: 0, type: 'number' },
-      { key: 'z', label: '点 Z', def: 0, type: 'number' },
-      { key: 'delta', label: '偏移 mm（负值为切除）', def: 2, type: 'number', step: 0.5 },
+      { key: 'x', label: '起点 X', def: 0, type: 'number' },
+      { key: 'y', label: '起点 Y', def: 0, type: 'number' },
+      { key: 'z', label: '起点 Z', def: 0, type: 'number' },
+      { key: 'length', label: '底边长 mm', def: 20, type: 'number', step: 1 },
+      { key: 'height', label: '高度 mm', def: 10, type: 'number', step: 1 },
+      { key: 'width', label: '厚度 mm', def: 4, type: 'number', step: 0.5 },
+      { key: 'axis', label: '延伸方向', def: 'x', type: 'select', options: [{ value: 'x', label: '沿 X 轴（筋在 XZ 面）' }, { value: 'y', label: '沿 Y 轴（筋在 YZ 面）' }] },
+      { key: 'mode', label: '方式', def: 'add', type: 'select', options: [{ value: 'add', label: '加料（合并）' }, { value: 'subtract', label: '切除' }] },
     ],
   },
   {
-    value: 'explode', label: '分解 Explode', hint: '把多个实体沿 X 轴散开',
+    value: 'explode', label: '分解 Explode', group: '布尔 · 筋板 · 清理',
+    hint: '把多个实体沿 X 轴散开',
     fields: [{ key: 'dx', label: '间距 mm', def: 30, type: 'number' }],
   },
   {
-    value: 'merge', label: '合并 Merge', hint: '把多个实体布尔合并为一个',
+    value: 'merge', label: '合并 Merge', group: '布尔 · 筋板 · 清理',
+    hint: '把多个实体布尔合并为一个',
     fields: [],
   },
   {
-    value: 'split', label: '分割 Split', hint: '按基准面切分实体',
-    fields: [{ key: 'plane', label: '基准面', def: 'xz', type: 'select', options: PLANES }],
-  },
-  {
-    value: 'draft', label: '拔模 Draft', hint: '给侧面增加拔模斜度',
-    fields: [
-      { key: 'angle', label: '角度 °', def: 2, type: 'number', step: 0.5 },
-      { key: 'selector', label: '面选择', def: 'vertical', type: 'select', options: [{ value: 'vertical', label: '全部面' }, { value: 'side', label: '竖直侧面' }] },
-    ],
+    value: 'clean', label: '清理几何 Clean', group: '布尔 · 筋板 · 清理',
+    hint: '清理实体上多余的共面/共边（去毛刺、合并同面），不改变外形',
+    fields: [],
   },
 ]
+
+export const OP_GROUPS: string[] = (() => {
+  const out: string[] = []
+  for (const o of OP_DEFS) if (!out.includes(o.group)) out.push(o.group)
+  return out
+})()
 
 export function findOp(kind: string): OpDef {
   return OP_DEFS.find((o) => o.value === kind) || OP_DEFS[0]
@@ -155,10 +339,25 @@ export function defaultForm(def: OpDef): Record<string, string> {
   return out
 }
 
-/** 把表单里的字符串值按需转换 */
+/** 按 showIf 条件过滤当前应显示的字段 */
+export function fieldVisible(f: OpField, form: Record<string, string>): boolean {
+  const c = f.showIf
+  if (!c) return true
+  const v = String(form[c.key] ?? '')
+  if (c.in && !c.in.includes(v)) return false
+  if (c.notIn && c.notIn.includes(v)) return false
+  return true
+}
+
+export function visibleFields(def: OpDef, form: Record<string, string>): OpField[] {
+  return def.fields.filter((f) => fieldVisible(f, form))
+}
+
+/** 把表单里的字符串值按需转换（隐藏的字段不提交） */
 export function collectParams(def: OpDef, form: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const f of def.fields) {
+    if (!fieldVisible(f, form)) continue
     const raw = form[f.key]
     if (raw === undefined || raw === null || raw === '') continue
     if (f.type === 'number') {

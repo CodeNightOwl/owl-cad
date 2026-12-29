@@ -4,7 +4,7 @@ import { api, type FeatureItem, type FeatureListResp } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
-import { OP_DEFS, collectParams, defaultForm, findOp } from './ops'
+import { OP_DEFS, OP_GROUPS, collectParams, defaultForm, findOp, visibleFields } from './ops'
 
 const ctx = useStudio()
 
@@ -169,6 +169,8 @@ function setKind(kind: string) {
 setKind('fillet')
 
 const insertDef = computed(() => findOp(insertKind.value))
+const insertGroups = OP_GROUPS.map((g) => ({ name: g, ops: OP_DEFS.filter((o) => o.group === g) }))
+const insertFields = computed(() => visibleFields(insertDef.value, insertForm))
 const lineOptions = computed(() => features.value)
 
 async function insertPreview() {
@@ -274,7 +276,9 @@ async function insertApply() {
         <div class="st-field">
           <label>特征类型</label>
           <select class="select" :value="insertKind" @change="setKind(($event.target as HTMLSelectElement).value)">
-            <option v-for="o in OP_DEFS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            <optgroup v-for="g in insertGroups" :key="g.name" :label="g.name">
+              <option v-for="o in g.ops" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </optgroup>
           </select>
         </div>
         <div class="st-field">
@@ -284,12 +288,12 @@ async function insertApply() {
             <option v-for="f in lineOptions" :key="f.line" :value="String(f.line)">第 {{ f.line }} 行之后 · {{ f.call }}</option>
           </select>
         </div>
-        <div v-for="fld in insertDef.fields" :key="fld.key" class="st-field">
+        <div v-for="fld in insertFields" :key="fld.key" class="st-field">
           <label>{{ fld.label }}</label>
           <select v-if="fld.type === 'select'" v-model="insertForm[fld.key]" class="select">
             <option v-for="op in fld.options" :key="op.value" :value="op.value">{{ op.label }}</option>
           </select>
-          <input v-else v-model="insertForm[fld.key]" class="input" type="number" step="any" />
+          <input v-else v-model="insertForm[fld.key]" class="input" type="number" step="any" :placeholder="fld.hint" :title="fld.hint" />
         </div>
       </div>
       <p class="st-note">{{ insertDef.hint }}</p>

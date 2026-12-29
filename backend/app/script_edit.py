@@ -497,6 +497,15 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
         except (TypeError, ValueError):
             return float(default)
 
+    def vec3(key):
+        v = p.get(key)
+        if isinstance(v, (list, tuple)) and len(v) >= 3:
+            try:
+                return tuple(float(v[i]) for i in range(3))
+            except (TypeError, ValueError):
+                return None
+        return None
+
     if k == "fillet":
         sel = _selector_expr(str(p.get("selector") or "vertical"), p)
         r = _fmt(g("radius", 1.0))
@@ -506,23 +515,68 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
     if k == "chamfer":
         sel = _selector_expr(str(p.get("selector") or "vertical"), p)
         ln = _fmt(g("length", 1.0))
+        l2 = g("length2", 0.0)
+        if l2 > 0 and abs(l2 - g("length", 1.0)) > 1e-9:
+            call = "chamfer(_edges, length=%s, length2=%s)" % (ln, _fmt(l2))
+            cur = "%s / %s" % (ln, _fmt(l2))
+        else:
+            call = "chamfer(_edges, length=%s)" % ln
+            cur = ln
         return ("_edges = %s\nif len(_edges) == 0:\n    raise ValueError('没有选到可倒角的边')\n"
-                "try:\n    result = chamfer(_edges, length=%s)\n"
-                "except Exception as _e:\n    raise ValueError('倒角失败：所选边过短、相邻面过小或与相邻特征冲突，请减小倒角距离（当前 %s mm）') from _e") % (sel, ln, ln)
+                "try:\n    result = %s\n"
+                "except Exception as _e:\n    raise ValueError('倒角失败：所选边过短、相邻面过小或与相邻特征冲突，请减小倒角距离（当前 %s mm）') from _e") % (sel, call, cur)
     if k == "hole":
-        d, depth = g("d", 4.0), g("depth", 20.0)
+        d = max(0.5, g("d", 4.0))
         x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
         axis = str(p.get("axis") or "z").lower()
-        rot = {"z": "", "x": "Rot(0, 90, 0) * ", "y": "Rot(-90, 0, 0) * "}.get(axis, "")
-        return ("_tool = Pos(%s, %s, %s) * %sCylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
-                "result = result - _tool") % (_fmt(x), _fmt(y), _fmt(z), rot, _fmt(d / 2.0), _fmt(depth))
+        if axis not in ("x", "y", "z"):
+            axis = "z"
+        direction = -1 if g("dir", 1.0) < 0 else 1
+        rot = {
+            ("z", 1): "", ("z", -1): "Rot(180, 0, 0) * ",
+            ("x", 1): "Rot(0, 90, 0) * ", ("x", -1): "Rot(0, -90, 0) * ",
+            ("y", 1): "Rot(-90, 0, 0) * ", ("y", -1): "Rot(90, 0, 0) * ",
+        }.get((axis, direction), "")
+        htype = str(p.get("type") or "simple").lower()
+        thr = p.get("through")
+        through = (thr is True) or str(thr or "").lower() in ("yes", "true", "1", "through")
+        pitch = max(0.25, g("pitch", 1.25))
+        comment = ""
+        if htype == "thread":
+            tap = max(0.5, d - pitch)
+            comment = "# 螺纹孔 M%s×%s：按底孔直径 %s mm 建模\n" % (_fmt(d), _fmt(pitch), _fmt(tap))
+            d = tap
+        r = d / 2.0
+        if through:
+            lines = ["_L = max(result.bounding_box().size) * 2 + 10"]
+        else:
+            lines = ["_L = %s" % _fmt(max(0.5, g("depth", 10.0)))]
+        tools = ["Pos(0, 0, -1) * Cylinder(%s, _L + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))" % _fmt(r)]
+        if htype == "counterbore":
+            cb_r = max(r + 0.05, g("cb_d", d * 1.6) / 2.0)
+            cb_dp = max(0.2, g("cb_depth", 3.0))
+            tools.append("Pos(0, 0, -1) * Cylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))" % (
+                _fmt(cb_r), _fmt(cb_dp + 1.0)))
+        elif htype == "countersink":
+            cs_r = max(r + 0.05, g("cs_d", d * 1.6) / 2.0)
+            ang = min(170.0, max(30.0, g("cs_angle", 90.0)))
+            h_cs = (cs_r - r) / math.tan(math.radians(ang / 2.0))
+            if h_cs > 0.05:
+                tools.append("Cone(%s, %s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))" % (
+                    _fmt(r), _fmt(cs_r), _fmt(h_cs)))
+        tools_src = ",\n    ".join(tools)
+        lines.append("_tool = Pos(%s, %s, %s) * %sCompound(children=[\n    %s,\n])" % (
+            _fmt(x), _fmt(y), _fmt(z), rot, tools_src))
+        lines.append("result = result - _tool")
+        return comment + "\n".join(lines)
     if k == "shell":
         t = g("t", 2.0)
         opening = str(p.get("opening") or "top").lower()
+        shell_err = "抽壳失败：当前实体无法按壁厚 %s mm 向内偏置（实体已有薄壁/柱体或形状过小），请减小壁厚" % _fmt(t)
         lines = [
             "_bb = result.bounding_box()",
-            "_inner = offset(result, amount=-%s)" % _fmt(t),
-            "if _inner is None:\n    raise ValueError('抽壳失败：壁厚可能大于实体尺寸')",
+            "try:\n    _inner = offset(result, amount=-%s)\nexcept Exception as _e:\n    raise ValueError('%s') from _e" % (_fmt(t), shell_err),
+            "if _inner is None:\n    raise ValueError('%s')" % shell_err,
             "result = result - _inner",
         ]
         if opening in ("top", "bottom", "both"):
@@ -539,6 +593,20 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
                         _fmt(t + 0.5), _fmt(cap_h), _fmt(2 * t), _fmt(2 * t), _fmt(cap_h)),
                     "result = result - _cap",
                 ]
+        elif opening == "pick":
+            x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+            nrm = vec3("nrm")
+            _n = ("Vector(%s, %s, %s)" % (_fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2]))) if nrm else None
+            pt = "Vector(%s, %s, %s)" % (_fmt(x), _fmt(y), _fmt(z))
+            if _n is None:
+                _n = "min(result.faces(), key=lambda _f: _f.distance_to(%s)).normal_at()" % pt
+            lines += [
+                "_S = max(result.bounding_box().size) * 2 + 20",
+                "_pt = %s" % pt,
+                "_pn = %s" % _n,
+                "_cap = Plane(origin=_pt, z_dir=_pn) * Box(_S, _S, %s)" % _fmt(2 * t + 2.0),
+                "result = result - _cap",
+            ]
         return "\n".join(lines)
     if k == "pattern_linear":
         dx, dy, dz = g("dx", 20.0), g("dy", 0.0), g("dz", 0.0)
@@ -556,8 +624,18 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
                 _fmt(cx), _fmt(cy), _fmt(ang), _fmt(-cx), _fmt(-cy)))
         return "_base = result\nresult = " + " + ".join(terms)
     if k == "mirror":
-        plane = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
-        return "result = result + mirror(result, about=%s)" % plane
+        keep_orig = str(p.get("keep_orig", "yes")).lower() not in ("no", "false", "0")
+        nrm = vec3("nrm")
+        if p.get("use_pick_plane") and nrm:
+            x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+            pl = "Plane(origin=Vector(%s, %s, %s), z_dir=Vector(%s, %s, %s))" % (
+                _fmt(x), _fmt(y), _fmt(z), _fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2]))
+        else:
+            plane = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
+            off = g("offset", 0.0)
+            pl = plane if abs(off) < 1e-9 else "%s.offset(%s)" % (plane, _fmt(off))
+        return ("_pl = %s\n_m = mirror(result, about=_pl)\nresult = result + _m if %s else _m") % (
+            pl, "True" if keep_orig else "False")
     if k == "boolean_box":
         mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
         return ("_tool = Pos(%s, %s, %s) * Box(%s, %s, %s)\n%s") % (
@@ -566,31 +644,171 @@ def op_snippet(kind: str, params: dict | None = None) -> str:
         mode = "result = result + _tool" if str(p.get("mode") or "subtract") == "add" else "result = result - _tool"
         return ("_tool = Pos(%s, %s, %s) * Cylinder(%s, %s, align=(Align.CENTER, Align.CENTER, Align.MIN))\n%s") % (
             _fmt(g("x", 0)), _fmt(g("y", 0)), _fmt(g("z", 0)), _fmt(g("d", 10) / 2.0), _fmt(g("h", 20)), mode)
-    if k == "push_pull":
+    if k in ("push_pull", "offset_face"):
         x, y, z = g("x", 0), g("y", 0), g("z", 0)
         delta = g("delta", 2.0)
+        if abs(delta) < 1e-9:
+            delta = 2.0
         return (
             "_pt = Vector(%s, %s, %s)\n"
-            "_face = min(result.faces(), key=lambda _f: (_f.center() - _pt).length)\n"
-            "_pad = extrude(_face, amount=%s)\n"
-            "_n = _face.normal_at()\n"
-            "if (_pad.bounding_box().center() - _face.center()).dot(_n) * %s < 0:\n"
-            "    _pad = extrude(_face, amount=%s)\n"
+            "_face = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "if _face.geom_type != GeomType.PLANE:\n"
+            "    raise ValueError('推拉面失败：请拾取平面（当前为曲面，可尝试整体偏置/加厚）')\n"
+            "try:\n"
+            "    _pad = extrude(_face, amount=%s if %s > 0 else -%s)\n"
+            "except Exception as _e:\n"
+            "    raise ValueError('推拉面失败：偏移量过大或与相邻特征冲突') from _e\n"
             "result = result + _pad if %s > 0 else result - _pad"
-        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(abs(delta)), _fmt(delta), _fmt(delta), _fmt(delta))
+        ) % (_fmt(x), _fmt(y), _fmt(z), _fmt(abs(delta)), _fmt(delta), _fmt(abs(delta)), _fmt(delta))
     if k == "explode":
         dx = g("dx", 30.0)
         return "_solids = list(result.solids())\nresult = Compound(children=[_s.translate((%s * i, 0, 0)) for i, _s in enumerate(_solids)])" % _fmt(dx)
     if k == "merge":
         return "_solids = list(result.solids())\nif len(_solids) > 1:\n    result = _solids[0]\n    for _s in _solids[1:]:\n        result = result + _s"
-    if k == "split":
-        plane = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
-        return "result = split(result, %s)" % plane
+    if k in ("split", "trim"):
+        keep_default = "top" if k == "trim" else "both"
+        keep_key = str(p.get("keep") or keep_default).lower()
+        keep_expr = {"both": "Keep.BOTH", "top": "Keep.TOP", "bottom": "Keep.BOTTOM"}.get(keep_key, "Keep.BOTH")
+        nrm = vec3("nrm")
+        if p.get("use_pick_plane") and nrm:
+            x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+            pl = "Plane(origin=Vector(%s, %s, %s), z_dir=Vector(%s, %s, %s))" % (
+                _fmt(x), _fmt(y), _fmt(z), _fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2]))
+        else:
+            base = {"xz": "Plane.XZ", "yz": "Plane.YZ", "xy": "Plane.XY"}.get(str(p.get("plane") or "xz").lower(), "Plane.XZ")
+            off = g("offset", 0.0)
+            pl = base if abs(off) < 1e-9 else "%s.offset(%s)" % (base, _fmt(off))
+        return (
+            "_pl = %s\n"
+            "try:\n"
+            "    result = split(result, _pl, keep=%s)\n"
+            "except Exception as _e:\n"
+            "    raise ValueError('分割/修剪失败：分割面未穿过实体或未能产生有效实体') from _e\n"
+            "if result is None or len(list(result.solids())) == 0:\n"
+            "    raise ValueError('分割/修剪失败：所选保留方向没有保留任何实体')"
+        ) % (pl, keep_expr)
     if k == "draft":
         angle = g("angle", 2.0)
-        sel = str(p.get("selector") or "vertical")
-        faces = "result.faces().filter_by(Axis.Z)" if sel == "side" else "result.faces()"
-        return "_neutral = result.faces().sort_by(Axis.Z)[0]\nresult = draft(%s, _neutral, angle=%s)" % (faces, _fmt(angle))
+        sel = str(p.get("selector") or "vertical").lower()
+        dirs = {"+z": (0, 0, 1), "-z": (0, 0, -1), "+x": (1, 0, 0), "-x": (-1, 0, 0),
+                "+y": (0, 1, 0), "-y": (0, -1, 0)}
+        dv = dirs.get(str(p.get("dir") or "+z").lower().replace(" ", ""), (0, 0, 1))
+        neutral = str(p.get("neutral") or "bottom").lower()
+        if neutral not in ("bottom", "top", "mid"):
+            neutral = "bottom"
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        nrm = vec3("nrm")
+        lines = [
+            "_dir = Vector(%s, %s, %s)" % (_fmt(dv[0]), _fmt(dv[1]), _fmt(dv[2])),
+            "_bb = result.bounding_box()",
+            "_proj = [Vector(_bb.min.X, _bb.min.Y, _bb.min.Z).dot(_dir), Vector(_bb.max.X, _bb.max.Y, _bb.max.Z).dot(_dir)]",
+            "_lo, _hi = min(_proj), max(_proj)",
+            "_pos = _lo if %r == 'bottom' else (_hi if %r == 'top' else (_lo + _hi) / 2)" % (neutral, neutral),
+            "_neutral = Plane(origin=_dir * _pos, z_dir=_dir)",
+            "_types = (GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE)",
+        ]
+        if sel == "pick":
+            lines += [
+                "_pt = Vector(%s, %s, %s)" % (_fmt(x), _fmt(y), _fmt(z)),
+                "_cand = [f for f in result.faces() if f.geom_type in _types]",
+            ]
+            if nrm:
+                lines += [
+                    "_pn = Vector(%s, %s, %s)" % (_fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2])),
+                    "_cand = [f for f in _cand if abs(f.normal_at().dot(_pn)) > 0.85]",
+                ]
+            lines += [
+                "_cand = sorted(_cand, key=lambda f: f.distance_to(_pt))",
+                "if not _cand:\n    raise ValueError('拔模失败：拾取的面不支持拔模（仅支持平面、圆柱面、圆锥面）')",
+                "_faces = [_cand[0]]",
+            ]
+        elif sel == "all":
+            lines += ["_faces = [f for f in result.faces() if f.geom_type in _types]"]
+        else:
+            lines += [
+                "_faces = [f for f in result.faces() if f.geom_type in _types and abs(f.normal_at().dot(_dir)) < 0.05]",
+                "if not _faces:\n    raise ValueError('拔模失败：没有找到可拔模的侧面')",
+            ]
+        lines += [
+            "try:\n    result = draft(_faces, _neutral, angle=%s)\n"
+            "except Exception as _e:\n    raise ValueError('拔模失败：角度过大或所选面无法按该方向和中性面拔模（请减小角度或检查拾取面）') from _e" % _fmt(angle),
+        ]
+        return "\n".join(lines)
+    if k in ("scale", "scale_body"):
+        sx, sy, sz = g("sx", 1.0), g("sy", 1.0), g("sz", 1.0)
+        if sx <= 0 or sy <= 0 or sz <= 0:
+            raise ValueError("缩放比例必须大于 0")
+        about = str(p.get("about") or "center").lower()
+        c = "Vector(0, 0, 0)" if about == "origin" else "result.bounding_box().center()"
+        return ("_c = %s\n"
+                "try:\n    result = scale(result, by=(%s, %s, %s), about=_c)\n"
+                "except Exception as _e:\n    raise ValueError('缩放失败：请检查缩放比例') from _e") % (
+            c, _fmt(sx), _fmt(sy), _fmt(sz))
+    if k in ("offset_body", "thicken"):
+        delta = g("delta", 2.0)
+        if abs(delta) < 1e-9:
+            delta = 2.0
+        return ("try:\n    result = offset(result, amount=%s)\n"
+                "except Exception as _e:\n    raise ValueError('整体偏置失败：偏移量过大或几何不支持（负值不能超过最小壁厚/尺寸）') from _e") % _fmt(delta)
+    if k == "replace_face":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        axis = str(p.get("axis") or "x").lower()
+        if axis not in ("x", "y", "z"):
+            axis = "x"
+        comp = {"x": "X", "y": "Y", "z": "Z"}[axis]
+        base_v = {"x": "(%s, 0, 0)", "y": "(0, %s, 0)", "z": "(0, 0, %s)"}[axis]
+        coord = {"x": x, "y": y, "z": z}[axis]
+        val = g("offset", coord)
+        nrm = vec3("nrm")
+        nline = ("_n = Vector(%s, %s, %s)" % (_fmt(nrm[0]), _fmt(nrm[1]), _fmt(nrm[2]))) if nrm else "_n = _f.normal_at()"
+        w_s = "Vector" + base_v.replace("%s", _fmt(1))
+        q_s = "Vector" + base_v.replace("%s", _fmt(val))
+        return (
+            "_pt = Vector(%s, %s, %s)\n"
+            "_f = min(result.faces(), key=lambda _f: _f.distance_to(_pt))\n"
+            "%s\n"
+            "_sgn = 1.0 if _n.%s >= 0 else -1.0\n"
+            "_w = %s * _sgn\n"
+            "_q = %s\n"
+            "_d = (_q - _f.center()).dot(_w)\n"
+            "if _d > 1e-6:\n"
+            "    if _f.geom_type != GeomType.PLANE:\n        raise ValueError('替换面失败：向外延伸时拾取面必须是平面')\n"
+            "    try:\n        result = result + extrude(_f, amount=_d)\n"
+            "    except Exception as _e:\n        raise ValueError('替换面延伸失败：请确认拾取面为平面') from _e\n"
+            "else:\n"
+            "    _S = max(result.bounding_box().size) * 2 + 100\n"
+            "    _half = Plane(origin=_q, z_dir=_w) * Box(_S, _S, _S, align=(Align.CENTER, Align.CENTER, Align.MAX))\n"
+            "    _r = result & _half\n"
+            "    if _r is None or len(list(_r.solids())) == 0:\n        raise ValueError('替换面失败：目标平面位置使实体被完全切除')\n"
+            "    result = _r"
+        ) % (_fmt(x), _fmt(y), _fmt(z), nline, comp, w_s, q_s)
+    if k in ("move_body", "translate"):
+        dx, dy, dz = g("dx", 0.0), g("dy", 0.0), g("dz", 0.0)
+        return "result = Pos(%s, %s, %s) * result" % (_fmt(dx), _fmt(dy), _fmt(dz))
+    if k == "rotate_body":
+        axis = str(p.get("axis") or "z").lower()
+        ang = g("angle", 90.0)
+        px, py, pz = g("px", 0.0), g("py", 0.0), g("pz", 0.0)
+        if axis == "x":
+            rot = "Rot(%s, 0, 0)" % _fmt(ang)
+        elif axis == "y":
+            rot = "Rot(0, %s, 0)" % _fmt(ang)
+        else:
+            rot = "Rot(0, 0, %s)" % _fmt(ang)
+        return "result = Pos(%s, %s, %s) * %s * Pos(%s, %s, %s) * result" % (
+            _fmt(px), _fmt(py), _fmt(pz), rot, _fmt(-px), _fmt(-py), _fmt(-pz))
+    if k == "rib":
+        x, y, z = g("x", 0.0), g("y", 0.0), g("z", 0.0)
+        L, H, W = g("length", 20.0), g("height", 10.0), g("width", 4.0)
+        axis = str(p.get("axis") or "x").lower()
+        mode = "result = result - _tool" if str(p.get("mode") or "add").lower() == "subtract" else "result = result + _tool"
+        plane = "Plane.YZ" if axis == "y" else "Plane.XZ"
+        return (
+            "_rib = extrude(%s * make_face(Polyline((0, 0), (%s, 0), (0, %s), close=True)), amount=%s / 2, both=True)\n"
+            "_tool = Pos(%s, %s, %s) * _rib\n%s"
+        ) % (plane, _fmt(L), _fmt(H), _fmt(W), _fmt(x), _fmt(y), _fmt(z), mode)
+    if k == "clean":
+        return "try:\n    result = result.clean()\nexcept Exception:\n    pass"
     raise ValueError("不支持的特征类型：%s" % kind)
 
 

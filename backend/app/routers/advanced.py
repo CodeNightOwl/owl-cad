@@ -366,6 +366,10 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
     prm.setdefault("z", cz)
     kind = (data.kind or "").lower()
     meta = pick.get("meta") if isinstance(pick.get("meta"), dict) else {}
+    pick_type = str(pick.get("type") or "").lower()
+    face_t = str(meta.get("t") or "").lower()
+    nrm = meta.get("nrm") if isinstance(meta.get("nrm"), (list, tuple)) and len(meta.get("nrm")) >= 3 else None
+    nrm_v = [float(nrm[i]) for i in range(3)] if nrm is not None else None
     if kind in ("fillet", "chamfer"):
         # 优先精确定位到拾取的边（或点面时附带的最近边）：只选离目标最近的那一条边，
         # 避免容差范围把相邻/相交的其它边一并选入导致倒圆/倒角失败。
@@ -383,25 +387,63 @@ def pick_op(pid: str, data: PickOpIn, user: User = Depends(get_current_user), db
         prm["x"], prm["y"], prm["z"] = cx, cy, cz
         prm.setdefault("tol", 1.5)
     elif kind == "hole":
+        if pick_type == "edge" or (face_t and face_t != "plane"):
+            raise HTTPException(status_code=400, detail="打孔需要拾取平面：请点击模型上的平面表面")
         # 从拾取面向实体内部钻孔：法向沿轴正向则沿 -轴钻，反向则沿 +轴钻
         axis = str(prm.get("axis", "z") or "z").lower()
-        depth = max(0.5, float(prm.get("depth", 10) or 10))
+        if axis not in ("x", "y", "z"):
+            axis = "z"
         prm["axis"] = axis
-        sign = 1.0
-        nrm = meta.get("nrm") if meta else None
-        if isinstance(nrm, (list, tuple)) and len(nrm) >= 3:
+        inward = -1.0
+        if nrm_v is not None:
             try:
-                sign = -1.0 if float(nrm[{"x": 0, "y": 1, "z": 2}.get(axis, 2)]) < 0 else 1.0
+                inward = -1.0 if float(nrm_v[{"x": 0, "y": 1, "z": 2}[axis]]) > 0 else 1.0
             except (TypeError, ValueError):
-                sign = 1.0
-        start = depth if sign > 0 else 0.0
-        if axis == "x":
-            prm["x"] = cx - start
-        elif axis == "y":
-            prm["y"] = cy - start
-        else:
-            prm["z"] = cz - start
-    snippet = script_edit.op_snippet(kind, prm)
+                inward = -1.0
+            prm["nrm"] = nrm_v
+        prm["dir"] = inward
+        thr = prm.get("through")
+        if thr is True or str(thr or "").lower() in ("yes", "true", "1", "through"):
+            prm["depth"] = 1000.0
+    elif kind == "shell":
+        # 拾取面开口：按拾取面法向切掉该侧壁面，保留其余封闭壳体
+        if pick_type == "face" and nrm_v is not None:
+            prm["opening"] = "pick"
+            prm["nrm"] = nrm_v
+    elif kind == "draft":
+        if pick_type == "face":
+            prm["selector"] = "pick"
+            if nrm_v is not None:
+                prm["nrm"] = nrm_v
+    elif kind == "replace_face":
+        if pick_type != "face" or (face_t and face_t != "plane"):
+            raise HTTPException(status_code=400, detail="替换面需要拾取平面：请点击模型上的平面表面")
+        if nrm_v is not None:
+            prm["nrm"] = nrm_v
+        axis = str(prm.get("axis") or "").lower()
+        if axis not in ("x", "y", "z"):
+            if nrm_v is not None:
+                axis = "xyz"[max(range(3), key=lambda i: abs(nrm_v[i]))]
+            else:
+                axis = "z"
+            prm["axis"] = axis
+        if prm.get("offset") in (None, ""):
+            prm["offset"] = (cx, cy, cz)[{"x": 0, "y": 1, "z": 2}[axis]]
+    elif kind == "mirror":
+        if pick_type == "face":
+            if face_t and face_t != "plane":
+                raise HTTPException(status_code=400, detail="镜像需要拾取平面：请点击模型上的平面作为镜像面")
+            if nrm_v is not None:
+                prm["use_pick_plane"] = True
+                prm["nrm"] = nrm_v
+    elif kind in ("split", "trim"):
+        if pick_type == "face" and nrm_v is not None:
+            prm["use_pick_plane"] = True
+            prm["nrm"] = nrm_v
+    try:
+        snippet = script_edit.op_snippet(kind, prm)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     line = data.after_line
     if line is None:
         # 默认追加到脚本最后（在所有造型语句之后）

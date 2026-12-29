@@ -493,7 +493,7 @@ The **Edit** button in the workspace top bar opens the full-screen **Advanced Ed
 |---|---|---|
 | Features | Edit feature parameters directly, suppress / unsuppress, reorder, roll back to any feature, insert a new feature at any position | `GET /features`, `POST /features/edit\|insert\|reorder\|rollback` |
 | Variables | Edit top-level dimension variables of the script (e.g. `L = 120`) and rebuild with every reference updated | `GET/POST /variables` |
-| Direct edit | Fillet, chamfer, hole, shell, push/pull, delete face, boolean add/subtract/intersect on the face or edge picked in 3D, or enter geometric parameters manually | `POST /pick-op`, `POST /direct-op` |
+| Direct edit (UG-style) | On a face/edge picked in 3D or with manually entered parameters: fillet, symmetric/asymmetric chamfer, simple/counterbore/countersink/threaded holes (blind or through), shell (top/bottom/both/closed/opened at the picked face), push/pull, draft (picked face or all side faces, selectable pull direction and neutral plane), replace face, mirror (keep or drop the original), split/trim body, scale, offset/thicken body, move, rotate, rib, linear/circular pattern, boolean box/cylinder, explode, merge, clean coplanar faces; unsupported picks (e.g. a hole on a curved face) return a clear message | `POST /pick-op`, `POST /direct-op` |
 | Configurations | Store multiple variable configurations, apply one to build, compare two configurations, rebuild all in batch, export CSV | `GET/POST/PATCH/DELETE /configs`, `/configs/{cid}/apply\|compare`, `/configs/rebuild-all`, `/configs/export.csv` |
 | Sketch (UG-style modeling) | Click "草图建模" in the workspace or open the Sketch page in the studio: polyline / rectangle / circle / arc / slot / regular polygon / point, snapping to existing points and the origin, wheel zoom, middle-button pan, undo/redo, live dimensions, automatic horizontal/vertical/width/height/radius constraints plus horizontal, vertical, coincident, parallel, tangent, equal, concentric and angle constraints; select a sketch plane XY/XZ/YZ with offset. Extrude supports one/reverse/both directions, taper and boolean add/cut/intersect; revolve maps its axis to the chosen plane; sweep supports line/helix/circle paths and custom guide paths drawn as polylines and arcs in a guide canvas | `GET/PUT /sketch`, `POST /sketch/solve\|build`, `POST /sketch/project` (project an existing face into a sketch) |
 | Assembly | Combine parts from multiple projects, define coaxial / coincident / distance / angle mates, run silent interference checks, preview the assembly STL and exploded views | `GET/PUT /assembly`, `/assembly/mates/apply\|explode\|preview`, `preview.stl` |
@@ -507,7 +507,7 @@ The **Edit** button in the workspace top bar opens the full-screen **Advanced Ed
 Notes:
 
 - Preview models (`/previews/{token}/…`) and mesh processing outputs (`/mesh/file/{token}.stl`) use one-time tokens validated against project ownership, so paths cannot be guessed.
-- After picking a face or edge in 3D, a quick-action bar appears in the top-right of the viewport: fillet / chamfer / hole / direct edit / Ask AI. "Ask AI" attaches the picked element's type, labels and centre coordinates to the chat request as context (the `context` and `selected` fields of `/chat`).
+- After picking a face or edge in 3D, a quick-action bar appears in the top-right of the viewport: edge → fillet / chamfer; planar face → hole / push-pull / replace face / mirror; any face → shell, plus draft on vertical side faces and curved faces (cylinder/cone); and direct edit / Ask AI. "Ask AI" attaches the picked element's type, labels and centre coordinates to the chat request as context (the `context` and `selected` fields of `/chat`).
 - Every script-producing action (AI preview, sketch extrude, assembly, direct edit, …) still runs through the same restricted worker sandbox: no writes outside the working directory, no network access, no child processes.
 
 ---
@@ -551,7 +551,7 @@ Notes:
 | Template library | Category filter + "My templates" + export/import template pack (`.owlpack`) + new code template; template cards show parameter count and description |
 | Calc page | 6 engineering calculators: group filter, dynamic form, verdict / results / steps / notes, reset defaults |
 | Workspace · top | Project name, Edit (advanced editing studio), 2D drawing, DXF, flat pattern, STL, STEP, Script, Share, Compare, More, version switcher |
-| Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom; picking a face/edge shows the quick-action bar (fillet / chamfer / hole / direct edit / Ask AI) in the top-right |
+| Workspace · 3D | StlViewer: reset / wireframe / edges / annotations / auto-rotate / screenshot / fullscreen + preset views; operation hints at the bottom; picking a face/edge shows the quick-action bar (edge: fillet / chamfer; planar face: hole / push-pull / replace face / mirror; face: shell; side/curved face: draft; direct edit / Ask AI) in the top-right |
 | Workspace · left | Floating feature tree (expand / collapse / collapse all / clear highlight / re-parse); legend: add / cut / modify / base·part |
 | Workspace · right | Chat / Versions / Parameters / Analysis / Specs tabs |
 
@@ -777,7 +777,7 @@ All endpoints are prefixed with `/api`. Except for `/api/health`, `/api/categori
 | | `GET/POST /api/webhooks` `DELETE /api/webhooks/{wid}` `POST /api/webhooks/{wid}/test` | Webhook management, deletion and test delivery |
 | Advanced edit | `GET /api/projects/{pid}/features` `POST …/features/edit\|insert\|reorder\|rollback` | Direct feature parameter edits, suppress/unsuppress, reorder, rollback, insert |
 | | `GET/POST /api/projects/{pid}/variables` | Dimension variable read / update |
-| | `POST /api/projects/{pid}/pick-op` `POST …/direct-op` | Face/edge pick operations (fillet / chamfer / hole / shell / push-pull / boolean) |
+| | `POST /api/projects/{pid}/pick-op` `POST …/direct-op` | Face/edge pick operations (fillet / asymmetric chamfer / hole (counterbore/countersink/thread) / shell / push-pull / draft / replace face / mirror / split / trim / scale / offset / move / rotate / rib / clean / boolean) |
 | | `GET/POST/PATCH/DELETE /api/projects/{pid}/configs…` `POST …/configs/compare` `…/rebuild-all` `GET …/configs/export.csv` | Configuration table management and batch rebuild |
 | | `GET/PUT /api/projects/{pid}/sketch` `POST …/sketch/solve\|build` `GET /api/sketch/default` `POST /api/sketch/project` | Constrained sketch save, solve, solid generation and face projection |
 | | `GET/PUT /api/projects/{pid}/assembly` `POST …/assembly/mates/apply\|explode\|preview` `GET …/assembly/preview.stl` | Assembly, mates, interference, explode and preview |
