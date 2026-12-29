@@ -18,6 +18,25 @@ from .service import load_json, version_dir
 
 # ─────────────────────────── 工程图 DXF / PDF ───────────────────────────
 
+def name_stamp(cache: Path) -> Path:
+    """工程图缓存对应的项目名称标记文件（项目重命名后自动失效重绘）。"""
+    return cache.with_name(cache.name + ".name")
+
+
+def stamp_matches(cache: Path, name: str) -> bool:
+    try:
+        return name_stamp(cache).read_text(encoding="utf-8") == (name or "")
+    except OSError:
+        return False
+
+
+def write_stamp(cache: Path, name: str) -> None:
+    try:
+        name_stamp(cache).write_text(name or "", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _render_dxf(p, v: Version, proj_path: Path) -> str:
     from .drawing_dxf import render_drawing_dxf
 
@@ -26,7 +45,8 @@ def _render_dxf(p, v: Version, proj_path: Path) -> str:
     spec = load_json(v.spec, None) or load_json(p.spec, None) or {}
     cat = get_category(p.category)
     doc_no = "CF-%s-V%d" % (p.id[:6].upper(), v.version)
-    return render_drawing_dxf(proj, meta, spec=spec, product=spec.get("product") or p.name,
+    # 图纸标题栏统一使用项目名称，与工作台 / 3D 视区保持一致（忽略旧的外观方案产品名）
+    return render_drawing_dxf(proj, meta, spec=spec, product=p.name,
                               doc_no=doc_no, category_name=cat["name"])
 
 
@@ -39,13 +59,14 @@ def ensure_drawing_dxf(pid: str, version: int, p, v: Version) -> Path | None:
     need = True
     if cache.is_file():
         try:
-            need = cache.stat().st_mtime < proj_path.stat().st_mtime
+            need = cache.stat().st_mtime < proj_path.stat().st_mtime or not stamp_matches(cache, p.name)
         except OSError:
             need = True
     if need:
         content = _render_dxf(p, v, proj_path)
         try:
             cache.write_text(content, encoding="utf-8")
+            write_stamp(cache, p.name)
         except OSError:
             pass
     return cache if cache.is_file() else None
@@ -121,7 +142,8 @@ def ensure_drawing_svg(pid: str, version: int, p, v: Version) -> Path | None:
         return None
     cache = d / "drawing.svg"
     try:
-        if cache.is_file() and cache.stat().st_mtime >= proj_path.stat().st_mtime and cache.stat().st_size > 100:
+        if (cache.is_file() and cache.stat().st_mtime >= proj_path.stat().st_mtime and cache.stat().st_size > 100
+                and stamp_matches(cache, p.name)):
             return cache
     except OSError:
         pass
@@ -133,9 +155,10 @@ def ensure_drawing_svg(pid: str, version: int, p, v: Version) -> Path | None:
         spec = load_json(v.spec, None) or load_json(p.spec, None) or {}
         cat = get_category(p.category)
         doc_no = "CF-%s-V%d" % (p.id[:6].upper(), v.version)
-        svg, _name = render_drawing_svg(proj, meta, spec=spec, product=spec.get("product") or p.name,
+        svg, _name = render_drawing_svg(proj, meta, spec=spec, product=p.name,
                                         doc_no=doc_no, category_name=cat["name"], sheet_pill="AI 生成 · 尺寸以模型为准")
         cache.write_text(svg, encoding="utf-8")
+        write_stamp(cache, p.name)
         return cache
     except Exception:  # noqa: BLE001
         return None
