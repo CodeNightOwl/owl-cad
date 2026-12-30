@@ -6,15 +6,16 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from datetime import date
 
 import numpy as np
 
-# 视图定义：(由物体指向相机的方向, 上方向)
+# 视图定义：(由物体指向相机的方向, 上方向)。right 视图的实际方向取决于投影法（见 resolve_view_defs）。
 VIEW_DEFS = {
     "front": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
     "top": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
-    "right": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "right": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
     "iso": ((1.0, -1.0, 0.8), (0.0, 0.0, 1.0)),
 }
 VIEW_NAMES = {"front": "主视图", "top": "俯视图", "right": "左视图", "iso": "轴测图"}
@@ -34,6 +35,55 @@ def _round_scale(s: float) -> float:
         if k <= s + 1e-9:
             best = k
     return best
+
+
+def _fit_scale(s: float) -> float:
+    """在不超过 s 的前提下取标准比例；小于最小标准比例时按实际比例绘制。"""
+    s = float(s)
+    if not math.isfinite(s) or s <= 0:
+        return STD_SCALES[0]
+    if s >= STD_SCALES[-1]:
+        return STD_SCALES[-1]
+    if s < STD_SCALES[0]:
+        return s
+    return _round_scale(s)
+
+
+def _is_first_angle(projection) -> bool:
+    s = str(projection or "first").strip().lower()
+    return not (s.startswith("t") or "第三" in s or "third" in s)
+
+
+def resolve_view_defs(projection="first") -> dict:
+    """按投影法返回视图方向：第一角为左视图（从 -X 看，放主视图右侧）；第三角为右视图（从 +X 看）。"""
+    d = dict(VIEW_DEFS)
+    d["right"] = ((-1.0, 0.0, 0.0) if _is_first_angle(projection) else (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    return d
+
+
+def resolve_view_names(projection="first") -> dict:
+    n = dict(VIEW_NAMES)
+    n["right"] = "左视图" if _is_first_angle(projection) else "右视图"
+    return n
+
+
+def _density_for(material, category: str = "") -> float:
+    """根据材料名 / 项目类别取密度（g/cm³），无法识别时回落默认材料。"""
+    try:
+        from . import materials as _mats
+    except Exception:  # noqa: BLE001
+        return 1.24
+    s = str(material or "").strip().lower()
+    if s:
+        tokens = re.findall(r"[a-z]*\d+[a-z0-9]*|[a-z]{2,}", s)
+        for m in _mats.MATERIALS:
+            mn, mk = str(m["name"]).lower(), str(m["key"]).lower()
+            if s == mk or s in mn or mn in s or any(len(t) >= 2 and (t in mk or t in mn) for t in tokens):
+                return float(m["density"])
+    try:
+        return float(_mats.pick_material(None, category)["density"])
+    except Exception:  # noqa: BLE001
+        return 1.24
 
 
 # ═══════════════════════ 特征边与视图 ═══════════════════════
@@ -81,11 +131,11 @@ def feature_edges(tris: np.ndarray, angle_deg: float = 28.0, limit: int = 7000) 
     return arr
 
 
-def make_view(edges3: np.ndarray, tris: np.ndarray, name: str) -> dict:
+def make_view(edges3: np.ndarray, tris: np.ndarray, name: str, vdefs: dict | None = None) -> dict:
     """正交投影 + 射线遮挡判定虚实线。返回 2D 线段（u,v）与包围盒。"""
     from .dfm_mold import _occluded_mask
 
-    d, up = VIEW_DEFS[name]
+    d, up = (vdefs or VIEW_DEFS)[name]
     d = _unit(d)
     up = _unit(up)
     au = _unit(np.cross(up, d))
@@ -153,7 +203,8 @@ def auto_dims(view: dict, max_stops: int = 4) -> dict:
                 acc.append(((a[axis] + c[axis]) / 2.0, L))
         return acc
 
-    segs = [(tuple(a), tuple(c)) for a, c in (view.get("visible") or [])]
+    # 可见边 + 隐藏边都参与台阶提取：被遮挡的台阶（如左视图背面的阶梯）同样需要标注
+    segs = [(tuple(a), tuple(c)) for a, c in ((view.get("visible") or []) + (view.get("hidden") or []))]
     vx = _cluster_stations(extract(segs, 0, h), max(tol, 0.02 * w))
     vy = _cluster_stations(extract(segs, 1, w), max(tol, 0.02 * h))
     # 去掉与包围盒边界重合的站位
@@ -571,9 +622,10 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
         bbox = [round(float(x), 3) for x in meta["bbox"]]
     edges3 = feature_edges(tris)
     views_wanted = [v for v in (sp.get("views") or ["front", "top", "right", "iso"]) if v in VIEW_DEFS]
+    vdefs = resolve_view_defs(sp.get("projection"))
     views = {}
     for vn in views_wanted:
-        views[vn] = make_view(edges3, tris, vn)
+        views[vn] = make_view(edges3, tris, vn, vdefs)
         if vn in ("front", "top", "right"):
             views[vn]["auto_dims"] = auto_dims(views[vn])
     # 剖视
@@ -627,12 +679,23 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
                       "hole_d": round(float(big.get("d") or 0), 2), "hole_axis": str(big.get("axis") or ""),
                       "through": bool(big.get("through"))}
     gdt = auto_gdt(meta, rows, sp)
+    mat_name = str(sp.get("material") or meta.get("material") or "").strip()
+    vol_mm3 = float(meta.get("volume") or 0)
+    if vol_mm3 <= 0 and tris is not None and len(tris) > 0:
+        try:  # 有向四面体体积之和（闭合网格）
+            vv = np.asarray(tris, float)
+            vol_mm3 = abs(float(np.einsum("ij,ij->i", vv[:, 0], np.cross(vv[:, 1], vv[:, 2])).sum())) / 6.0
+        except Exception:  # noqa: BLE001
+            vol_mm3 = 0.0
+    mass_g = float(meta.get("mass_g") or 0)
+    if mass_g <= 0 and vol_mm3 > 0:
+        mass_g = vol_mm3 / 1000.0 * _density_for(mat_name, str(meta.get("category") or ""))
     title = {
         "title": sp.get("title") or "零件图", "doc_no": sp.get("doc_no") or ("OWL-%s-001" % date.today().strftime("%Y%m%d")),
-        "material": sp.get("material") or str(meta.get("material") or "—"), "designer": sp.get("designer") or "—",
+        "material": mat_name or "—", "designer": sp.get("designer") or "—",
         "company": sp.get("company") or "Owl-cad", "date": sp.get("date") or date.today().isoformat(),
-        "projection": "第一角" if str(sp.get("projection", "first")).startswith("f") else "第三角",
-        "scale": 1.0, "weight_g": round(float(meta.get("mass_g") or 0), 1), "volume_cm3": round(float(meta.get("volume") or 0) / 1000.0, 2),
+        "projection": "第一角" if _is_first_angle(sp.get("projection")) else "第三角",
+        "scale": 1.0, "weight_g": round(mass_g, 1), "volume_cm3": round(vol_mm3 / 1000.0, 2),
         "notes": sp.get("notes") or [], "bom_title": sp.get("bom_title") or "明细表",
     }
     auto_dim_map = {vn: views[vn]["auto_dims"] for vn in views if views[vn].get("auto_dims") and (views[vn]["auto_dims"]["x"] or views[vn]["auto_dims"]["y"])}
@@ -688,6 +751,26 @@ def _clip_seg(a, b, box):
     return a, b
 
 
+def _clip_seg_circle(a, b, c, r):
+    """线段对圆（圆心 c，半径 r）的精确裁剪，返回圆内子段或 None。"""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    fx, fy = a[0] - c[0], a[1] - c[1]
+    A = dx * dx + dy * dy
+    if A < 1e-12:
+        return None
+    B = 2.0 * (fx * dx + fy * dy)
+    C = fx * fx + fy * fy - r * r
+    disc = B * B - 4.0 * A * C
+    if disc <= 0.0:
+        return (a, b) if C <= 0.0 else None
+    sq = math.sqrt(disc)
+    t1 = max(0.0, (-B - sq) / (2.0 * A))
+    t2 = min(1.0, (-B + sq) / (2.0 * A))
+    if t2 - t1 < 1e-6:
+        return None
+    return ((a[0] + dx * t1, a[1] + dy * t1), (a[0] + dx * t2, a[1] + dy * t2))
+
+
 def _dimfmt(v: float) -> str:
     v = abs(float(v))
     if v >= 10:
@@ -695,13 +778,15 @@ def _dimfmt(v: float) -> str:
     return ("%.2f" % v).rstrip("0").rstrip(".") or "0"
 
 
-def _draw_chain_dims(prims, view, P):
-    """内部台阶链式尺寸：x 站位标在下方，y 站位标在左侧。"""
+def _draw_chain_dims(prims, view, P, scale=1.0):
+    """内部台阶链式尺寸：x 站位标在下方，y 站位标在左侧。
+    图面间距过小的链（缩尺后相邻站位 < 6mm）直接省略，避免数字重叠。"""
     ad = view.get("auto_dims") or {}
     b = view["bounds"]
     x0, y0, x1, y1 = b
+    sc = max(float(scale or 1.0), 1e-6)
     xs = ad.get("x") or []
-    if len(xs) >= 3:
+    if len(xs) >= 3 and (xs[-1] - xs[0]) * sc >= 24.0 and all((c - a) * sc >= 6.0 for a, c in zip(xs[:-1], xs[1:])):
         base_y = P(x0, y0)[1]
         dy = 16.5
         yy = base_y + dy
@@ -716,7 +801,7 @@ def _draw_chain_dims(prims, view, P):
             prims.append(_txt(_dimfmt(c - a), mx, yy - 1.0, 2.6, "DIM", "middle"))
         prims.append(_line((pts[-1], yy - 1.3), (pts[-1], yy + 1.3), "DIM"))
     ys = ad.get("y") or []
-    if len(ys) >= 3:
+    if len(ys) >= 3 and (ys[-1] - ys[0]) * sc >= 24.0 and all((c - a) * sc >= 6.0 for a, c in zip(ys[:-1], ys[1:])):
         base_x = P(x0, y0)[0]
         dx = 16.5
         xx = base_x - dx
@@ -743,9 +828,9 @@ def _draw_hole_callouts(prims, P, box, callouts):
                 prims.append(_line((px - 1.6, py), (px + 1.6, py), "DIM"))
                 prims.append(_line((px, py - 1.6), (px, py + 1.6), "DIM"))
         # 引线向右上方 45° 引出后水平
-        sx, sy = cx + 9.0, cy - 11.0
+        sx, sy = cx + 9.0, max(box[1] + 3.0, cy - 11.0)
         if sx > box[2] - 2.0:
-            sx, sy = cx - 9.0, cy - 11.0
+            sx, sy = cx - 9.0, max(box[1] + 3.0, cy - 11.0)
         ex = min(box[2] - 1.0, sx + max(22.0, 2.6 * len(co["text"])))
         if sx < cx:
             ex0 = sx
@@ -759,7 +844,7 @@ def _draw_hole_callouts(prims, P, box, callouts):
             prims.append(_txt(co["text"], (sx + ex) / 2.0, sy - 1.0, 2.7, "DIM", "middle"))
 
 
-def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=True, chains=False):
+def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=True, chains=False, projection="first"):
     for kind, layer in (("hidden", "HIDDEN"), ("visible", "VISIBLE")):
         for a, b in view.get(kind) or []:
             pa, pb = P(*a), P(*b)
@@ -769,7 +854,8 @@ def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=Tru
                     continue
             prims.append(_line(pa, pb, layer))
     if label:
-        prims.append(_txt(VIEW_NAMES.get(view["name"], view["name"]), (box[0] + box[2]) / 2.0, box[3] + 5.5, 3.4, "TEXT", "middle"))
+        vnames = resolve_view_names(projection)
+        prims.append(_txt(vnames.get(view["name"], view["name"]), (box[0] + box[2]) / 2.0, box[3] + 5.5, 3.4, "TEXT", "middle"))
     if not with_dims:
         return
     b = view["bounds"]
@@ -789,7 +875,7 @@ def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=Tru
     midy = (pa[1] + pb[1]) / 2.0
     prims.append({"t": "text", "s": "%.1f" % (y1 - y0), "x": pa[0] - dx - 1.5, "y": midy, "h": 3.0, "layer": "DIM", "anchor": "middle", "bold": False, "rot": -90})
     if chains:
-        _draw_chain_dims(prims, view, P)
+        _draw_chain_dims(prims, view, P, scale)
 
 
 def compose_sheets(dw: dict) -> list[dict]:
@@ -801,30 +887,40 @@ def compose_sheets(dw: dict) -> list[dict]:
     bbox = dw["bbox"]
 
     # ── 第 1 页：零件图（四视图 + 总尺寸 + 标题栏 + 技术要求 + GD&T）──
+    sp = dw.get("spec") or {}
+    first = _is_first_angle(sp.get("projection"))
     prims: list[dict] = [_rect((10, 10), (PAGE_W - 10, PAGE_H - 10), "BORDER")]
-    boxes = {"front": (24, 22, 136, 128), "top": (24, 146, 136, 236), "right": (146, 22, 252, 128), "iso": (146, 146, 252, 236)}
-    # 全局比例
+    if first:
+        # 第一角：俯视图在主视图下方，左视图在主视图右侧
+        boxes = {"front": (24, 22, 136, 128), "top": (24, 146, 136, 236), "right": (146, 22, 252, 128), "iso": (146, 146, 252, 236)}
+    else:
+        # 第三角：俯视图在主视图上方，右视图在主视图右侧
+        boxes = {"top": (24, 22, 136, 128), "front": (24, 146, 136, 236), "right": (146, 146, 252, 236), "iso": (146, 22, 252, 128)}
+    # 全局比例：带尺寸标注的视图需在其左侧/下方预留尺寸与视图名称的位置
     s_cap = 99.0
     for vn in order:
         b = views[vn]["bounds"]
         bx = boxes[vn]
         ew, eh = max(1e-6, b[2] - b[0]), max(1e-6, b[3] - b[1])
-        s_cap = min(s_cap, (bx[2] - bx[0]) * 0.80 / ew, (bx[3] - bx[1]) * 0.78 / eh)
-    sc = _round_scale(min(s_cap, 6.0))
+        ann = vn in ("front", "top", "right")
+        aw = max(20.0, (bx[2] - bx[0]) - (22.0 if ann else 0.0))
+        ah = max(20.0, (bx[3] - bx[1]) - (20.0 if ann else 0.0))
+        s_cap = min(s_cap, aw * 0.94 / ew, ah * 0.94 / eh)
+    sc = _fit_scale(min(s_cap, 6.0))
     title["scale"] = sc
     for vn in order:
         v = views[vn]
         b = v["bounds"]
         cu, cv = (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0
         bx = boxes[vn]
-        cx, cy = (bx[0] + bx[2]) / 2.0, (bx[1] + bx[3]) / 2.0
-        if vn in ("front", "top", "right"):
-            cy += 4.0          # 给下方标题/尺寸留空间
+        ann = vn in ("front", "top", "right")
+        cx = (bx[0] + bx[2]) / 2.0 + (9.0 if ann else 0.0)
+        cy = (bx[1] + bx[3]) / 2.0 - (5.0 if ann else 0.0)
 
         def P(u, v_, cu=cu, cv=cv, cx=cx, cy=cy, sc=sc):
             return (cx + (u - cu) * sc, cy - (v_ - cv) * sc)
 
-        _draw_view(prims, v, P, bx, sc, label=True, with_dims=vn in ("front", "right", "top"), chains=True)
+        _draw_view(prims, v, P, bx, sc, label=True, with_dims=ann, chains=True, projection=sp.get("projection"))
         if vn == "top" and dw.get("hole_callouts"):
             _draw_hole_callouts(prims, P, bx, dw["hole_callouts"])
     # 右列：技术要求 + GD&T + 属性摘要
@@ -833,33 +929,35 @@ def compose_sheets(dw: dict) -> list[dict]:
     prims.append(_txt("技术要求", rx0, y, 4.0, "TEXT", "start", True))
     y += 6.0
     for i, note in enumerate(title["notes"]):
-        prims.append(_txt("%d. %s" % (i + 1, note), rx0, y, 3.0, "TEXT"))
+        prims.append(_txt("%d. %s" % (i + 1, str(note)[:48]), rx0, y, 3.0, "TEXT"))
         y += 5.0
     y += 3.0
     prims.append(_txt("几何公差（GD&T）", rx0, y, 4.0, "TEXT", "start", True))
     y += 3.0
-    cw = [0, 34.0, 22.0, 20.0, rx1 - rx0]
-    hdr = ["特征", "公差类型", "公差值", "基准"]
-    ry = y
-    prims.append(_rect((rx0, ry), (rx1, ry + 6), "TABLE"))
-    for k in range(1, 4):
-        prims.append(_line((rx0 + cw[k], ry), (rx0 + cw[k], ry + 6), "TABLE"))
-    xx = rx0
-    for k, hname in enumerate(hdr):
-        prims.append(_txt(hname, xx + cw[k] / 2.0 + (2 if k == 0 else 0), ry + 4.2, 2.7, "TEXT", "start" if k == 0 else "middle"))
-        xx += cw[k]
-    ry += 6.0
+    gcols = [("特征", 42.0), ("公差类型", 26.0), ("公差值", 22.0), ("基准", max(24.0, rx1 - rx0 - 90.0))]
+    gy0 = y
+    ry = y + 6.0
+    prims.append(_line((rx0, ry), (rx1, ry), "TABLE"))
+    x = rx0
+    for hname, w in gcols:
+        prims.append(_txt(hname, x + w / 2.0, gy0 + 4.2, 2.7, "TEXT", "middle"))
+        x += w
     for g in dw["gdt"][:9]:
         prims.append(_line((rx0, ry), (rx1, ry), "TABLE"))
-        prims.append(_line((rx0 + cw[1], ry), (rx0 + cw[1], ry + 6), "TABLE"))
-        prims.append(_line((rx0 + cw[2], ry), (rx0 + cw[2], ry + 6), "TABLE"))
-        prims.append(_line((rx0 + cw[3], ry), (rx0 + cw[3], ry + 6), "TABLE"))
-        prims.append(_txt(g.get("feature", "")[:14], rx0 + 1.5, ry + 4.2, 2.7, "TEXT"))
-        prims.append(_txt(g.get("symbol", ""), rx0 + cw[1] + (cw[2] - cw[1]) / 2.0, ry + 4.2, 2.7, "TEXT", "middle"))
-        prims.append(_txt(g.get("tol", ""), rx0 + cw[2] + (cw[3] - cw[2]) / 2.0, ry + 4.2, 2.7, "TEXT", "middle"))
-        prims.append(_txt(g.get("datum", ""), rx0 + cw[3] + (cw[4] - cw[3]) / 2.0, ry + 4.2, 2.7, "TEXT", "middle"))
+        vals = [str(g.get("feature", ""))[:16], str(g.get("symbol", "")), str(g.get("tol", "")), str(g.get("datum", ""))]
+        x = rx0
+        for (hname, w), val in zip(gcols, vals):
+            if hname == "特征":
+                prims.append(_txt(val, x + 1.5, ry + 4.2, 2.7, "TEXT"))
+            else:
+                prims.append(_txt(val, x + w / 2.0, ry + 4.2, 2.7, "TEXT", "middle"))
+            x += w
         ry += 6.0
-    prims.append(_rect((rx0, y), (rx1, ry), "TABLE"))
+    prims.append(_rect((rx0, gy0), (rx1, ry), "TABLE"))
+    gx = rx0
+    for _hname, w in gcols[:-1]:
+        gx += w
+        prims.append(_line((gx, gy0), (gx, ry), "TABLE"))
     y = ry + 9.0
     prims.append(_txt("基本参数", rx0, y, 4.0, "TEXT", "start", True))
     y += 5.5
@@ -870,25 +968,27 @@ def compose_sheets(dw: dict) -> list[dict]:
     for k, v in info:
         prims.append(_txt("%s：%s" % (k, v), rx0, y, 3.0, "TEXT"))
         y += 5.0
-    # 标题栏
+    # 标题栏（第 1 页）
+    pages_total = 2 + (1 if dw["bom"] else 0)
     tx0, tx1, ty0, ty1 = 240.0, PAGE_W - 10.0, PAGE_H - 46.0, PAGE_H - 10.0
     prims.append(_rect((tx0, ty0), (tx1, ty1), "TITLE"))
     prims.append(_line((tx0, ty0 + 12), (tx1, ty0 + 12), "TITLE"))
     prims.append(_txt(title["title"][:22], (tx0 + tx1) / 2.0, ty0 + 8.2, 5.2, "TEXT", "middle", True))
-    rows = [("图号", title["doc_no"], "比例", "1:%g" % (1.0 / sc) if sc < 1 else "%g:1" % sc),
+    rows = [("图号", title["doc_no"], "比例", _scale_txt(sc)),
             ("材料", title["material"], "投影", title["projection"]),
             ("设计", title["designer"], "日期", title["date"]),
-            ("质量 %.1fg" % title["weight_g"], title["company"], "第 1 页", "共 %d 页" % (2 + (1 if dw["bom"] else 0)))]
+            ("质量", "%.1f g" % title["weight_g"], "第 1 页", "共 %d 页 · %s" % (pages_total, title["company"]))]
+    cx1, cx2, cx3 = tx0 + 18.0, tx0 + 90.0, tx0 + 110.0
     rh = (ty1 - ty0 - 12.0) / 4.0
     for i, (a, b, c, d) in enumerate(rows):
         yy = ty0 + 12.0 + i * rh
         if i > 0:
             prims.append(_line((tx0, yy), (tx1, yy), "TITLE"))
         prims.append(_txt(a, tx0 + 2.0, yy + rh * 0.68, 2.6, "TEXT"))
-        prims.append(_txt(b, tx0 + 16.0, yy + rh * 0.68, 2.6, "TEXT"))
-        prims.append(_txt(c, tx0 + 92.0, yy + rh * 0.68, 2.6, "TEXT"))
-        prims.append(_txt(d, tx0 + 110.0, yy + rh * 0.68, 2.6, "TEXT"))
-    for xv in (tx0 + 14.0, tx0 + 90.0, tx0 + 108.0):
+        prims.append(_txt(b, cx1 + 2.0, yy + rh * 0.68, 2.6, "TEXT"))
+        prims.append(_txt(c, cx2 + 2.0, yy + rh * 0.68, 2.6, "TEXT"))
+        prims.append(_txt(d, cx3 + 2.0, yy + rh * 0.68, 2.6, "TEXT"))
+    for xv in (cx1, cx2, cx3):
         prims.append(_line((xv, ty0 + 12), (xv, ty1), "TITLE"))
     sheets.append({"index": 1, "title": "零件图（四视图）", "prims": prims})
 
@@ -901,7 +1001,7 @@ def compose_sheets(dw: dict) -> list[dict]:
     if sec:
         b = sec["bounds"]
         ew, eh = max(1e-6, b[2] - b[0]), max(1e-6, b[3] - b[1])
-        s2 = _round_scale(min((sbox[2] - sbox[0]) * 0.8 / ew, (sbox[3] - sbox[1]) * 0.8 / eh, 8.0))
+        s2 = _fit_scale(min((sbox[2] - sbox[0]) * 0.8 / ew, (sbox[3] - sbox[1]) * 0.8 / eh, 8.0))
         cu, cv = (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0
         cx, cy = (sbox[0] + sbox[2]) / 2.0, (sbox[1] + sbox[3]) / 2.0
 
@@ -911,9 +1011,9 @@ def compose_sheets(dw: dict) -> list[dict]:
         pl = sec.get("plane_label") or PLANE_LABELS.get(sec["axis"], "")
         if sec.get("axis") == "n":
             nrm = sec.get("normal") or [0, 0, 1]
-            cap = "A—A 剖视图（法向 (%.2f, %.2f, %.2f)，偏移 %.2f mm）  比例 %g:1" % (nrm[0], nrm[1], nrm[2], sec["pos"], s2)
+            cap = "A—A 剖视图（法向 (%.2f, %.2f, %.2f)，偏移 %.2f mm）  比例 %s" % (nrm[0], nrm[1], nrm[2], sec["pos"], _scale_txt(s2))
         else:
-            cap = "A—A 剖视图（%s，%s = %.1f mm）  比例 %g:1" % (pl, sec.get("plane", "X"), sec["pos"], s2)
+            cap = "A—A 剖视图（%s，%s = %.1f mm）  比例 %s" % (pl, sec.get("plane", "X"), sec["pos"], _scale_txt(s2))
         p2.append(_txt(cap, sbox[0], sbox[1] - 4, 3.4, "SECTION"))
         for a, b2 in sec["segments"]:
             p2.append(_line(PS(*a), PS(*b2), "SECTION"))
@@ -932,35 +1032,38 @@ def compose_sheets(dw: dict) -> list[dict]:
         p2.append(_txt("%.1f" % (b[2] - b[0]), (pa[0] + pb[0]) / 2.0, pa[1] + dy + 10.0, 3.0, "DIM", "middle"))
     else:
         p2.append(_txt("当前模型未生成剖视图：%s" % (dw.get("section_error") or "剖切平面为空或已关闭"), sbox[0], sbox[1] + 10, 3.2, "TEXT"))
-    # 局部放大
+    # 局部放大：按标准比例取 k，并以图形圆精确裁剪（避免线段越出圆外/页面）
     det = dw.get("detail")
     dbox = (256.0, 34.0, 404.0, 150.0)
     if det and "top" in views:
         top = views["top"]
         cu, cv = det["center"]
-        r = det["radius"]
-        cx, cy = (dbox[0] + dbox[2]) / 2.0 - 6.0, (dbox[1] + dbox[3]) / 2.0 + 4.0
-        rr = min((dbox[2] - dbox[0]) / 2.0 - 14.0, (dbox[3] - dbox[1]) / 2.0 - 14.0)
-        k = rr / max(r, 1e-6)
-        p2.append(_txt("局部放大 %s（%g:1）" % (det["label"], round(det["scale"], 2)), dbox[0], dbox[1] - 4, 3.4, "SECTION"))
-        p2.append(_circle((cx, cy), rr, "BORDER"))
+        r = max(float(det["radius"] or 1e-6), 1e-6)
+        cx, cy = (dbox[0] + dbox[2]) / 2.0, (dbox[1] + dbox[3]) / 2.0 + 1.0
+        rmax = min((dbox[2] - dbox[0]) / 2.0 - 12.0, (dbox[3] - dbox[1]) / 2.0 - 12.0)
+        k = _fit_scale(min(rmax / r, STD_SCALES[-1]))
+        ring = min(rmax, r * k)
+        det["scale"] = k
+        p2.append(_txt("局部放大 %s（%s）" % (det["label"], _scale_txt(k)), dbox[0], dbox[1] - 4, 3.4, "SECTION"))
+        p2.append(_circle((cx, cy), ring, "BORDER"))
         for kind, layer in (("hidden", "HIDDEN"), ("visible", "VISIBLE")):
             for a, b3 in top.get(kind) or []:
                 pa = (cx + (a[0] - cu) * k, cy - (a[1] - cv) * k)
                 pb = (cx + (b3[0] - cu) * k, cy - (b3[1] - cv) * k)
-                if max(pa[0], pb[0]) < cx - rr or min(pa[0], pb[0]) > cx + rr or max(pa[1], pb[1]) < cy - rr or min(pa[1], pb[1]) > cy + rr:
+                seg = _clip_seg_circle(pa, pb, (cx, cy), ring)
+                if seg is None:
                     continue
-                p2.append(_line(pa, pb, layer))
+                p2.append(_line(seg[0], seg[1], layer))
         p2.append(_txt("放大区域：俯视图 (%.1f, %.1f) 半径 %.1f mm" % (cu, cv, r), dbox[0], dbox[3] + 8, 2.8, "TEXT"))
         if det.get("hole_d"):
-            p2.append(_txt("Ø%.2f %s孔" % (det["hole_d"], "通" if det.get("through") else "盲"), cx, cy - rr - 3, 3.0, "DIM", "middle"))
+            p2.append(_txt("Ø%.2f %s孔" % (det["hole_d"], "通" if det.get("through") else "盲"), cx, cy - ring - 3, 3.0, "DIM", "middle"))
     else:
         p2.append(_txt("无局部放大特征（模型中未检测到圆柱孔）", dbox[0], dbox[1] + 10, 3.2, "TEXT"))
     # 孔表
     rows = dw.get("holes") or []
-    ty = 212.0
-    p2.append(_txt("孔表", 26, ty - 3, 4.2, "TEXT", "start", True))
-    cols = [("序号", 14), ("规格", 34), ("数量", 16), ("轴向", 16), ("通/盲", 18), ("位置 (X, Y, Z)", 150)]
+    ty = 208.0
+    p2.append(_txt("孔表（共 %d 种规格）" % len(rows) if len(rows) > 10 else "孔表", 26, ty - 3, 4.2, "TEXT", "start", True))
+    cols = [("序号", 14), ("规格", 34), ("数量", 16), ("轴向", 16), ("通/盲", 18), ("位置 (X, Y, Z)", 112)]
     widths = [c[1] for c in cols]
     tw = sum(widths)
     p2.append(_rect((26, ty), (26 + tw, ty + 7), "TABLE"))
@@ -969,11 +1072,11 @@ def compose_sheets(dw: dict) -> list[dict]:
         p2.append(_txt(name, xx + w / 2.0, ty + 4.8, 2.8, "TEXT", "middle"))
         xx += w
     yy = ty + 7.0
-    rh = 6.2
+    rh = 6.0
     if not rows:
         p2.append(_txt("（未检测到贯通/盲孔圆柱特征）", 28, yy + 4.5, 2.8, "TEXT"))
         yy += rh
-    for r in rows[:14]:
+    for r in rows[:10]:
         pos = "；".join("(%.1f, %.1f, %.1f)" % tuple(p) for p in r["positions"][:2])
         if r["count"] > 2:
             pos += " 等 %d 处" % r["count"]
@@ -990,10 +1093,10 @@ def compose_sheets(dw: dict) -> list[dict]:
     for name, w in cols[:-1]:
         xx += w
         p2.append(_line((xx, ty), (xx, yy), "TABLE"))
-    # 第 2 页标题栏（简）
-    p2.append(_rect((240, PAGE_H - 30), (PAGE_W - 10, PAGE_H - 10), "TITLE"))
-    p2.append(_txt("%s  ·  %s" % (title["title"], title["doc_no"]), 246, PAGE_H - 18, 3.6, "TEXT", "start", True))
-    p2.append(_txt("第 2 页  共 %d 页   Owl-cad" % (2 + (1 if dw["bom"] else 0)), 246, PAGE_H - 12.5, 2.8, "TEXT"))
+    # 第 2 页标题栏（简）：24mm 高，两行文字间距 8.5mm 避免重叠
+    p2.append(_rect((240, PAGE_H - 34), (PAGE_W - 10, PAGE_H - 10), "TITLE"))
+    p2.append(_txt("%s  ·  %s" % (str(title["title"])[:22], title["doc_no"]), 246, PAGE_H - 22.0, 3.4, "TEXT", "start", True))
+    p2.append(_txt("第 2 页  共 %d 页   %s" % (pages_total, title["company"]), 246, PAGE_H - 14.5, 2.6, "TEXT"))
     sheets.append({"index": 2, "title": "剖视图与孔表", "prims": p2})
 
     # ── 第 3 页：BOM 明细表（有装配项时）──
@@ -1036,7 +1139,10 @@ def compose_sheets(dw: dict) -> list[dict]:
 # ═══════════════════════ 单页剖面图（3D → 2D 剖面） ═══════════════════════
 
 def _scale_txt(sc: float) -> str:
-    return ("1:%g" % (1.0 / sc)) if sc < 1 else ("%g:1" % sc)
+    sc = float(sc or 1.0)
+    if sc < 1:
+        return "1:%g" % round(1.0 / sc, 2)
+    return "%g:1" % round(sc, 2)
 
 
 def build_section_only(tris: np.ndarray, meta: dict | None = None, axis: str = "x", frac: float | None = None,
@@ -1200,7 +1306,7 @@ def drawing_svg(dw: dict, sheets: list[dict] | None = None) -> str:
                 size = max(6.0, p["h"] * px * 0.92)
                 anchor = p.get("anchor", "start")
                 wt = ' font-weight="600"' if p.get("bold") else ""
-                tr = ' transform="rotate(%.0f %.2f %.2f)"' % (-p["rot"], p["x"] * px, p["y"] * px) if p.get("rot") else ""
+                tr = ' transform="rotate(%.0f %.2f %.2f)"' % (p["rot"], p["x"] * px, p["y"] * px) if p.get("rot") else ""
                 fill = col if layer != "TEXT" else "#0f172a"
                 out.append('<text x="%.2f" y="%.2f" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="%.1f" fill="%s" text-anchor="%s"%s%s>%s</text>'
                            % (p["x"] * px, p["y"] * px, size, fill, anchor, wt, tr, s))
@@ -1213,25 +1319,46 @@ def drawing_svg(dw: dict, sheets: list[dict] | None = None) -> str:
 
 def drawing_dxf(dw: dict, sheets: list[dict] | None = None) -> str:
     import ezdxf
+    from ezdxf.enums import TextEntityAlignment
 
     sheets = sheets if sheets is not None else compose_sheets(dw)
-    doc = ezdxf.new("R2010")
+    # setup=True 写入标准线型表（含 DASHED）——缺少线型定义的 DXF 会被 AutoCAD 等判为无效图纸
+    doc = ezdxf.new("R2010", setup=True)
+    doc.header["$INSUNITS"] = 4      # 毫米
+    doc.header["$MEASUREMENT"] = 1   # 公制
+    doc.header["$LTSCALE"] = 2.5     # 页面单位 mm 下的虚线间距
+    doc.header["$LWDISPLAY"] = 1
+    doc.header["$TEXTSTYLE"] = "CJK"
     styles = doc.styles
     if "CJK" not in styles:
+        # SimSun 覆盖 Ø / ² / ³ 等符号（SimHei 缺少这些字形，CAD 中会显示为方框）；PDF 渲染时若本机无此字体会自动回退
         try:
-            styles.add("CJK", font="simhei.ttf")
+            styles.add("CJK", font="simsun.ttc")
         except Exception:  # noqa: BLE001
             styles.add("CJK")
-    layers = {"VISIBLE": (7, "Continuous"), "HIDDEN": (8, "DASHED"), "DIM": (5, "Continuous"), "SECTION": (7, "Continuous"),
-              "HATCH": (9, "Continuous"), "BORDER": (7, "Continuous"), "TITLE": (7, "Continuous"), "TABLE": (4, "Continuous"),
-              "TEXT": (7, "Continuous")}
-    for name, (color, lt) in layers.items():
-        if name not in doc.layers:
-            try:
-                doc.layers.add(name, color=color, linetype=lt)
-            except Exception:  # noqa: BLE001
-                doc.layers.add(name, color=color)
+    layers = {"VISIBLE": (7, "Continuous", 50), "HIDDEN": (8, "DASHED", 25), "DIM": (5, "Continuous", 18),
+              "SECTION": (7, "Continuous", 50), "HATCH": (9, "Continuous", 13), "BORDER": (7, "Continuous", 50),
+              "TITLE": (7, "Continuous", 25), "TABLE": (4, "Continuous", 18), "TEXT": (7, "Continuous", 18)}
+    for name, (color, lt, lw) in layers.items():
+        if name in doc.layers:
+            continue
+        if lt not in doc.linetypes:
+            lt = "Continuous"
+        try:
+            doc.layers.add(name, color=color, linetype=lt, lineweight=lw)
+        except Exception:  # noqa: BLE001
+            doc.layers.add(name, color=color)
     msp = doc.modelspace()
+    xmin = ymin = float("inf")
+    xmax = ymax = float("-inf")
+
+    def track(pt):
+        nonlocal xmin, ymin, xmax, ymax
+        x, y = float(pt[0]), float(pt[1])
+        xmin, xmax = min(xmin, x), max(xmax, x)
+        ymin, ymax = min(ymin, y), max(ymax, y)
+
+    align_map = {"middle": TextEntityAlignment.CENTER, "end": TextEntityAlignment.RIGHT}
     gx = 0.0
     for sh in sheets:
         ox, oy = gx, 0.0
@@ -1246,15 +1373,27 @@ def drawing_dxf(dw: dict, sheets: list[dict] | None = None) -> str:
             att = {"layer": layer}
             t = p["t"]
             if t == "line":
-                msp.add_line(T(p["a"]), T(p["b"]), dxfattribs=att)
+                a, b = T(p["a"]), T(p["b"])
+                msp.add_line(a, b, dxfattribs=att)
+                track(a)
+                track(b)
             elif t == "rect":
                 a, b = p["a"], p["b"]
                 pts = [T((a[0], a[1])), T((b[0], a[1])), T((b[0], b[1])), T((a[0], b[1]))]
                 msp.add_lwpolyline(pts, close=True, dxfattribs=att)
+                for q in pts:
+                    track(q)
             elif t == "circle":
-                msp.add_circle(T(p["c"]), p["r"], dxfattribs=att)
+                c = T(p["c"])
+                r = float(p["r"])
+                msp.add_circle(c, r, dxfattribs=att)
+                track((c[0] - r, c[1] - r))
+                track((c[0] + r, c[1] + r))
             elif t == "poly":
-                msp.add_lwpolyline([T(q) for q in p["pts"]], close=bool(p.get("close")), dxfattribs=att)
+                pts = [T(q) for q in p["pts"]]
+                msp.add_lwpolyline(pts, close=bool(p.get("close")), dxfattribs=att)
+                for q in pts:
+                    track(q)
             elif t == "text":
                 s = str(p["s"]).replace("\n", " ")
                 h = max(1.6, p["h"] * 0.92)
@@ -1265,11 +1404,22 @@ def drawing_dxf(dw: dict, sheets: list[dict] | None = None) -> str:
                 anchor = p.get("anchor", "start")
                 if p.get("rot"):
                     te.dxf.rotation = 90.0 if p["rot"] < 0 else float(p["rot"])
-                try:
-                    te.set_placement((tx, ty), align=2 if anchor == "middle" else 0)  # 2=MIDDLE_CENTER, 0=LEFT
-                except Exception:  # noqa: BLE001
-                    te.set_placement((tx, ty))
+                # 必须使用 TextEntityAlignment 枚举：CENTER = 水平居中 + 基线对齐（与 SVG text-anchor:middle 一致）
+                te.set_placement((tx, ty), align=align_map.get(anchor, TextEntityAlignment.LEFT))
+                track((tx - h, ty - h))
+                track((tx + h, ty + h))
         gx += PAGE_W + 40.0
+    if xmax > xmin:
+        # 写导出范围必须落在 MODEL_SPACE 布局上：ezdxf 导出时会用 msp.dxf.extmin/extmax 覆盖 header，
+        # 否则 $EXTMIN/$EXTMAX 仍是 ±1e20，部分 CAD 打开后缩放到“全图”会一片空白。
+        msp.dxf.extmin = (xmin - 5.0, ymin - 5.0, 0.0)
+        msp.dxf.extmax = (xmax + 5.0, ymax + 5.0, 0.0)
+        msp.dxf.limmin = (xmin, ymin)
+        msp.dxf.limmax = (xmax, ymax)
+        doc.header["$EXTMIN"] = msp.dxf.extmin
+        doc.header["$EXTMAX"] = msp.dxf.extmax
+        doc.header["$LIMMIN"] = msp.dxf.limmin
+        doc.header["$LIMMAX"] = msp.dxf.limmax
     buf = io.StringIO()
     doc.write(buf)
     return buf.getvalue()

@@ -93,6 +93,21 @@ def dxf_to_pdf(dxf_path, pdf_path) -> bool:
         plt.rcParams["axes.unicode_minus"] = False
 
         doc = ezdxf.readfile(str(dxf_path))
+        # 字体回退：DXF 样式里引用的 TTF 本机缺失（如服务器无 simsun.ttc）时，替换为可用的中文矢量字体，
+        # 且优先选覆盖 Ø / ² / ³ 等符号的字体，避免渲染成方框（不修改原始 DXF 文件）。
+        try:
+            from ezdxf.fonts import fonts as ezfonts
+            fm = ezfonts.font_manager
+            cjk_fonts = ["wqy-zenhei.ttc", "msyh.ttc", "simsun.ttc", "NotoSansCJK-Regular.ttc",
+                         "NotoSansCJKsc-Regular.otf", "NotoSansSC-Regular.otf", "DroidSansFallbackFull.ttf"]
+            fallback = next((f for f in cjk_fonts if fm.has_font(f)), None)
+            if fallback:
+                for st in doc.styles:
+                    fname = str(st.dxf.get("font", "") or "")
+                    if fname.lower().endswith((".ttf", ".ttc", ".otf")) and not fm.has_font(fname):
+                        st.dxf.font = fallback
+        except Exception:  # noqa: BLE001
+            pass
         msp = doc.modelspace()
         ext = ezbbox.extents(msp)
         if not ext.has_data:

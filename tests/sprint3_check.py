@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import numpy as np  # noqa: E402
 from app.assembly import mass_props  # noqa: E402
-from app.drawing_adv import build_drawing, drawing_svg  # noqa: E402
+from app.drawing_adv import PAGE_W, PAGE_H, build_drawing, compose_sheets, drawing_dxf, drawing_svg  # noqa: E402
 
 FAILS = []
 
@@ -195,10 +195,66 @@ def test_drawing():
     check(dw2.get("ok") and (dw2.get("hole_callouts") or []) == [], "plain box drawing ok without callouts")
 
 
+def test_drawing_dxf():
+    print("[drawing: DXF output / sheets layout]")
+    import ezdxf
+
+    prof = [(0, 0), (60, 0), (60, 10), (20, 10), (20, 20), (0, 20)]
+    tris = prism_xz(prof, [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)], 0, 40)
+    meta = {"name": "阶梯块", "material": "6061-T6", "category": "cnc",
+            "cyl": [{"kind": "hole", "d": 10, "through": True, "axis": "Z", "c": [40, 20, 10]}]}
+    # 不传 mass_g：应按体积 × 密度回退估算质量
+    dw = build_drawing(tris, meta)
+    check(float((dw.get("title") or {}).get("weight_g") or 0) > 0, "mass fallback from density: %s" % dw["title"].get("weight_g"))
+    sheets = compose_sheets(dw)
+    check(len(sheets) == 2, "detail/section sheets composed: %d" % len(sheets))
+    # 每页图元必须落在页面内（局部放大裁剪失效时会跑出页面）
+    for sh in sheets:
+        xs, ys = [], []
+        for pr in sh["prims"]:
+            t = pr["t"]
+            if t == "line":
+                xs += [pr["a"][0], pr["b"][0]]; ys += [pr["a"][1], pr["b"][1]]
+            elif t == "rect":
+                xs += [pr["a"][0], pr["b"][0]]; ys += [pr["a"][1], pr["b"][1]]
+            elif t == "circle":
+                xs += [pr["c"][0] - pr["r"], pr["c"][0] + pr["r"]]; ys += [pr["c"][1] - pr["r"], pr["c"][1] + pr["r"]]
+            elif t == "poly":
+                xs += [q[0] for q in pr["pts"]]; ys += [q[1] for q in pr["pts"]]
+            elif t == "text":
+                xs += [pr["x"], pr["x"]]; ys += [pr["y"] - pr["h"], pr["y"]]
+        check(min(xs) >= 0 and max(xs) <= PAGE_W and min(ys) >= 0 and max(ys) <= PAGE_H,
+              "sheet %s inside page bounds: x %.1f..%.1f y %.1f..%.1f" % (sh["index"], min(xs), max(xs), min(ys), max(ys)))
+
+    dxf = drawing_dxf(dw, sheets)
+    tmp = os.path.join(TMP, "adv.dxf")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(dxf)
+    doc = ezdxf.readfile(tmp)
+    aud = doc.audit()
+    check(len(aud.errors) == 0 and len(aud.fixes) == 0, "dxf audit clean: %d errors, %d fixes" % (len(aud.errors), len(aud.fixes)))
+    msp = doc.modelspace()
+    n_ent = len(list(msp))
+    check(n_ent > 100, "dxf has entities in modelspace: %d" % n_ent)
+    ext = (doc.header["$EXTMIN"], doc.header["$EXTMAX"])
+    check(-1 <= ext[0][0] and ext[1][0] <= 2 * PAGE_W + 40 + 5 and -1 <= ext[0][1] and ext[1][1] <= PAGE_H + 5,
+          "dxf header extents bounded (not ±1e20): %s .. %s" % (ext[0], ext[1]))
+    check(doc.header["$INSUNITS"] == 4 and doc.header["$MEASUREMENT"] == 1, "dxf units mm / metric")
+    hidden = doc.layers.get("HIDDEN") if "HIDDEN" in doc.layers else None
+    check(hidden is not None and hidden.dxf.linetype in doc.linetypes, "HIDDEN layer linetype defined: %s" % (hidden.dxf.linetype if hidden is not None else None))
+    st = doc.styles.get("CJK")
+    check(st is not None and st.dxf.font == "simsun.ttc", "CJK text style font: %s" % (st.dxf.font if st is not None else None))
+    from collections import Counter
+    al = Counter((e.dxf.halign, e.dxf.valign) for e in msp.query("TEXT"))
+    check(al.get((1, 0), 0) > 0 and al.get((1, 0), 0) + al.get((0, 0), 0) == sum(al.values()),
+          "centered text uses halign=1 (not fallback LEFT): %s" % dict(al))
+
+
 def main():
     test_mass_props()
     test_assembly_router()
     test_drawing()
+    test_drawing_dxf()
     print("\n=== %s ===" % ("ALL PASSED" if not FAILS else "%d FAILED" % len(FAILS)))
     for f in FAILS:
         print("  -", f)

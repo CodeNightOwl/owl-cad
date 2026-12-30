@@ -924,10 +924,11 @@ def ai_image_to_model(pid: str, data: AiImageIn, user: User = Depends(get_curren
 def _dw_inputs(db, p: Project, version):
     ver, path = _current_stl(db, p, version)
     tris = _read_ver_tris(p, ver, path)
-    meta = _vmeta(p.id, ver, db)
+    meta = dict(_vmeta(p.id, ver, db) or {})
     if not meta.get("name"):
-        meta = dict(meta)
         meta["name"] = p.name
+    if not meta.get("category"):
+        meta["category"] = p.category
     return ver, tris, meta
 
 
@@ -961,7 +962,7 @@ def drawing_adv_get(pid: str, version: int | None = None, user: User = Depends(g
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "spec": spec, "default": drawing_adv.default_spec(p.name),
-            "views": [{"key": k, "name": v} for k, v in drawing_adv.VIEW_NAMES.items()],
+            "views": [{"key": k, "name": v} for k, v in drawing_adv.resolve_view_names((spec or {}).get("projection")).items()],
             "scales": drawing_adv.STD_SCALES, "version": ver, "ranges": ranges}
 
 
