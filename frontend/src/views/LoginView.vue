@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { ApiError } from '../api'
 import Icon from '../components/Icon.vue'
-import LangToggle from '../components/LangToggle.vue'
+import LangSelect from '../components/LangSelect.vue'
 import { lang, tr } from '../i18n'
 
 const auth = useAuthStore()
@@ -65,7 +65,7 @@ function switchMode(m: 'login' | 'register') {
 
 <template>
   <div class="login-page">
-    <div class="login-lang"><LangToggle /></div>
+    <div class="login-lang"><LangSelect /></div>
     <div class="login-left">
       <div class="brand">
         <div class="logo"><Icon name="cube" :size="30" /></div>

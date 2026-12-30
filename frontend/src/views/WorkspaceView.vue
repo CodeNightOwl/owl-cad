@@ -20,7 +20,7 @@ import AnalysisPanel from '../components/AnalysisPanel.vue'
 import ShareModal from '../components/ShareModal.vue'
 import CompareModal from '../components/CompareModal.vue'
 import EditStudioModal from '../components/studio/EditStudioModal.vue'
-import LangToggle from '../components/LangToggle.vue'
+import LangSelect from '../components/LangSelect.vue'
 import { tr } from '../i18n'
 import type { StudioPreview } from '../components/studio/ctx'
 
@@ -707,68 +707,109 @@ onMounted(initialLoad)
     </div>
 
     <template v-else>
-      <!-- 顶栏 -->
+      <!-- 顶栏：标题栏 + 类 SolidWorks / UG 功能区（Ribbon） -->
       <header class="ws-head">
-        <button class="btn btn-ghost btn-icon btn-sm" :title="tr('返回项目列表', 'Back to projects')" @click="router.push('/')"><Icon name="back" :size="18" /></button>
-        <span class="cat-ic" :style="{ background: cat.color + '26', color: cat.color, border: '1px solid ' + cat.color + '44' }"><Icon :name="cat.icon" :size="18" /></span>
-        <div class="title-wrap">
-          <template v-if="editingName">
-            <input ref="nameInput" v-model="nameDraft" class="input name-input" maxlength="120" @keydown.enter="saveName" @keydown.esc="editingName = false" @blur="saveName" />
-          </template>
-          <template v-else>
-            <h1 class="pname ellipsis" :title="tr('双击重命名', 'Double-click to rename')" @dblclick="startEditName">{{ proj.name }}</h1>
-            <button class="btn btn-ghost btn-sm btn-icon" :title="tr('重命名', 'Rename')" @click="startEditName"><Icon name="edit" :size="14" /></button>
-          </template>
+        <div class="ws-titlebar">
+          <button class="ws-back" :title="tr('返回项目列表', 'Back to projects')" @click="router.push('/')"><Icon name="back" :size="18" /></button>
+          <span class="cat-ic" :style="{ background: cat.color + '26', color: cat.color, border: '1px solid ' + cat.color + '44' }"><Icon :name="cat.icon" :size="17" /></span>
+          <div class="title-wrap">
+            <template v-if="editingName">
+              <input ref="nameInput" v-model="nameDraft" class="input name-input" maxlength="120" @keydown.enter="saveName" @keydown.esc="editingName = false" @blur="saveName" />
+            </template>
+            <template v-else>
+              <h1 class="pname ellipsis" :title="tr('双击重命名', 'Double-click to rename')" @dblclick="startEditName">{{ proj.name }}</h1>
+              <button class="ws-rename" :title="tr('重命名', 'Rename')" @click="startEditName"><Icon name="edit" :size="13" /></button>
+            </template>
+          </div>
+          <span class="badge cat-badge" :style="{ background: cat.color + '1f', borderColor: cat.color + '55', color: cat.color }">{{ cat.name }}</span>
+          <span class="badge badge-brand">v{{ proj.current_version }}</span>
+          <span v-if="meta.flat" class="badge badge-warn">{{ tr('含展开图', 'Has flat pattern') }}</span>
+          <div class="grow"></div>
+          <LangSelect compact />
         </div>
-        <span class="badge cat-badge" :style="{ background: cat.color + '1f', borderColor: cat.color + '55', color: cat.color }">{{ cat.name }}</span>
-        <span class="badge badge-brand">v{{ proj.current_version }}</span>
-        <span v-if="meta.flat" class="badge badge-warn">{{ tr('含展开图', 'Has flat pattern') }}</span>
 
-        <div class="grow"></div>
-        <LangToggle compact />
+        <div class="ws-ribbon" role="toolbar" :aria-label="tr('建模与导出工具', 'Modeling and export tools')">
+          <div class="rb-group">
+            <div class="rb-items">
+              <button class="rb-btn rb-primary" :title="tr('高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观', 'Advanced edit: features / variables / direct edit / configurations / sketch / assembly / sheet metal / mesh / collaboration / drawing / AI preview / appearance')" @click="openStudio()">
+                <span class="rb-ic"><Icon name="wrench" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('编辑', 'Edit') }}</span>
+              </button>
+              <button class="rb-btn rb-accent" :title="tr('草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（沿直线/螺旋/圆/自定义引导线，可多截面）/ 放样混合（多截面），支持加料/减料/相交', 'Sketch modeling: draw a sketch (rectangle/circle/arc/slot/polygon/polyline) → extrude / revolve / sweep (along line/helix/circle/custom guide, multi-section) / loft blend (multi-section); add, cut or intersect')" @click="openStudio('sketch')">
+                <span class="rb-ic"><Icon name="ruler" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('草图建模', 'Sketch') }}</span>
+              </button>
+            </div>
+            <div class="rb-cap">{{ tr('建模', 'Model') }}</div>
+          </div>
 
-        <div class="hactions">
-          <button class="btn btn-sm btn-studio" :title="tr('高级编辑：特征 / 变量 / 直接编辑 / 配置表 / 草图 / 装配 / 钣金 / 网格 / 协作 / 工程图 / AI 预览 / 外观', 'Advanced edit: features / variables / direct edit / configurations / sketch / assembly / sheet metal / mesh / collaboration / drawing / AI preview / appearance')" @click="openStudio()">
-            <Icon name="wrench" :size="15" /><span>{{ tr('编辑', 'Edit') }}</span>
-          </button>
-          <button class="btn btn-sm btn-primary" :title="tr('草图建模：绘制草图（矩形/圆/圆弧/槽口/多边形/连续线）→ 拉伸 / 旋转 / 扫掠（沿直线/螺旋/圆/自定义引导线，可多截面）/ 放样混合（多截面），支持加料/减料/相交', 'Sketch modeling: draw a sketch (rectangle/circle/arc/slot/polygon/polyline) → extrude / revolve / sweep (along line/helix/circle/custom guide, multi-section) / loft blend (multi-section); add, cut or intersect')" @click="openStudio('sketch')">
-            <Icon name="ruler" :size="15" /><span>{{ tr('草图建模', 'Sketch') }}</span>
-          </button>
-          <button class="btn btn-sm" :disabled="!curVersion?.drawing_url" :title="tr('查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）', 'View/download the dimensioned 2D drawing (DXF for CAD, or SVG preview)')" @click="modal = 'drawing'">
-            <Icon name="ruler" :size="15" /><span>{{ tr('2D 工程图', '2D Drawing') }}</span>
-          </button>
-          <button class="btn btn-sm btn-dxf" :disabled="!curVersion?.drawing_dxf_url || dlKey === 'dxf'" :title="tr('导出 2D 工程图 DXF（AutoCAD / 中望 / 浩辰 / SolidWorks 可直接打开并另存为 DWG）', 'Export 2D drawing DXF (opens directly in AutoCAD / ZWCAD / GstarCAD / SolidWorks and can be saved as DWG)')" @click="downloadDrawingDxf">
-            <Icon :name="dlKey === 'dxf' ? 'refresh' : 'download'" :size="15" :class="{ spin: dlKey === 'dxf' }" /><span>DXF (CAD)</span>
-          </button>
-          <button class="btn btn-sm" :disabled="!curVersion?.files?.stl" :title="tr('剖面图：沿 X/Y/Z 平面（或 3D 剖切当前位置）精确剖切模型，生成带 45° 剖面线、尺寸与标题栏的 2D 剖面图，可下载 SVG / DXF / PDF', 'Section view: cut the model precisely along X/Y/Z planes (or the current 3D section position) and generate a 2D section view with 45° hatching, dimensions and title block; download as SVG / DXF / PDF')" @click="modal = 'section'">
-            <Icon name="layers" :size="15" /><span>{{ tr('剖面图', 'Section') }}</span>
-          </button>
-          <button class="btn btn-sm" :title="tr('UG 制图式 3D→2D 高级工程图：四视图 / 剖视图 / 局部放大 / 孔表 / 形位公差 / 明细栏 BOM，多页 SVG / DXF / PDF', 'UG-style 3D→2D advanced drawing: four views / sections / detail views / hole table / GD&T / BOM, multi-page SVG / DXF / PDF')" @click="openStudio('drawingadv')">
-            <Icon name="doc" :size="15" /><span>{{ tr('高级工程图', 'Adv. Drawing') }}</span>
-          </button>
-          <button class="btn btn-sm" :disabled="!hasFlat" :title="tr('查看/下载钣金展开图', 'View/download sheet metal flat pattern')" @click="modal = 'flat'">
-            <Icon name="layers" :size="15" /><span>{{ tr('展开图', 'Flat Pattern') }}</span>
-          </button>
-          <span class="vsep"></span>
-          <button class="btn btn-sm" :disabled="!curVersion?.files?.stl || dlKey === 'stl'" :title="tr('下载 STL 模型', 'Download STL model')" @click="downloadModel('stl')">
-            <Icon :name="dlKey === 'stl' ? 'refresh' : 'download'" :size="15" :class="{ spin: dlKey === 'stl' }" /><span>STL</span>
-          </button>
-          <button class="btn btn-sm" :disabled="!curVersion?.files?.step || dlKey === 'step'" :title="tr('下载 STEP 模型（可导入 SolidWorks / UG / Fusion 等）', 'Download STEP model (imports into SolidWorks / UG / Fusion, etc.)')" @click="downloadModel('step')">
-            <Icon :name="dlKey === 'step' ? 'refresh' : 'download'" :size="15" :class="{ spin: dlKey === 'step' }" /><span>STEP</span>
-          </button>
-          <button class="btn btn-sm" :title="tr('查看/编辑参数化脚本', 'View/edit the parametric script')" @click="modal = 'code'">
-            <Icon name="code" :size="15" /><span>{{ tr('脚本', 'Script') }}</span>
-          </button>
-          <span class="vsep"></span>
-          <button class="btn btn-sm" :title="tr('生成只读分享链接 / 二维码，把当前版本发给同事或客户查看', 'Create a read-only share link / QR code to send this version to colleagues or clients')" @click="openShare">
-            <Icon name="share" :size="15" /><span>{{ tr('分享', 'Share') }}</span>
-          </button>
-          <button class="btn btn-sm" :disabled="proj.versions.length < 2" :title="tr('对比任意两个版本的尺寸、孔位与脚本差异', 'Compare dimensions, hole positions and script differences between any two versions')" @click="openCompare()">
-            <Icon name="compare" :size="15" /><span>{{ tr('对比', 'Compare') }}</span>
-          </button>
-          <button class="btn btn-sm btn-more" :class="{ on: moreOpen }" :title="tr('更多导出与操作', 'More exports and actions')" @click="openMore">
-            <Icon name="more" :size="15" /><span>{{ tr('更多', 'More') }}</span><Icon name="chevron" :size="12" style="transform: rotate(90deg)" />
-          </button>
+          <span class="rb-sep"></span>
+
+          <div class="rb-group">
+            <div class="rb-items">
+              <button class="rb-btn" :disabled="!curVersion?.drawing_url" :title="tr('查看/下载 2D 带尺寸标注工程图（可下载 DXF 在 CAD 中打开，或 SVG 预览）', 'View/download the dimensioned 2D drawing (DXF for CAD, or SVG preview)')" @click="modal = 'drawing'">
+                <span class="rb-ic"><Icon name="ruler" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('2D 工程图', '2D Drawing') }}</span>
+              </button>
+              <button class="rb-btn rb-indigo" :disabled="!curVersion?.drawing_dxf_url || dlKey === 'dxf'" :title="tr('导出 2D 工程图 DXF（AutoCAD / 中望 / 浩辰 / SolidWorks 可直接打开并另存为 DWG）', 'Export 2D drawing DXF (opens directly in AutoCAD / ZWCAD / GstarCAD / SolidWorks and can be saved as DWG)')" @click="downloadDrawingDxf">
+                <span class="rb-ic"><Icon :name="dlKey === 'dxf' ? 'refresh' : 'download'" :size="18" :class="{ spin: dlKey === 'dxf' }" /></span>
+                <span class="rb-lbl">DXF (CAD)</span>
+              </button>
+              <button class="rb-btn" :disabled="!curVersion?.files?.stl" :title="tr('剖面图：沿 X/Y/Z 平面（或 3D 剖切当前位置）精确剖切模型，生成带 45° 剖面线、尺寸与标题栏的 2D 剖面图，可下载 SVG / DXF / PDF', 'Section view: cut the model precisely along X/Y/Z planes (or the current 3D section position) and generate a 2D section view with 45° hatching, dimensions and title block; download as SVG / DXF / PDF')" @click="modal = 'section'">
+                <span class="rb-ic"><Icon name="layers" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('剖面图', 'Section') }}</span>
+              </button>
+              <button class="rb-btn" :title="tr('UG 制图式 3D→2D 高级工程图：四视图 / 剖视图 / 局部放大 / 孔表 / 形位公差 / 明细栏 BOM，多页 SVG / DXF / PDF', 'UG-style 3D→2D advanced drawing: four views / sections / detail views / hole table / GD&T / BOM, multi-page SVG / DXF / PDF')" @click="openStudio('drawingadv')">
+                <span class="rb-ic"><Icon name="doc" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('高级工程图', 'Adv. Drawing') }}</span>
+              </button>
+              <button class="rb-btn" :disabled="!hasFlat" :title="tr('查看/下载钣金展开图', 'View/download sheet metal flat pattern')" @click="modal = 'flat'">
+                <span class="rb-ic"><Icon name="layers" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('展开图', 'Flat Pattern') }}</span>
+              </button>
+            </div>
+            <div class="rb-cap">{{ tr('工程图', 'Drawing') }}</div>
+          </div>
+
+          <span class="rb-sep"></span>
+
+          <div class="rb-group">
+            <div class="rb-items">
+              <button class="rb-btn" :disabled="!curVersion?.files?.stl || dlKey === 'stl'" :title="tr('下载 STL 模型', 'Download STL model')" @click="downloadModel('stl')">
+                <span class="rb-ic"><Icon :name="dlKey === 'stl' ? 'refresh' : 'download'" :size="18" :class="{ spin: dlKey === 'stl' }" /></span>
+                <span class="rb-lbl">STL</span>
+              </button>
+              <button class="rb-btn" :disabled="!curVersion?.files?.step || dlKey === 'step'" :title="tr('下载 STEP 模型（可导入 SolidWorks / UG / Fusion 等）', 'Download STEP model (imports into SolidWorks / UG / Fusion, etc.)')" @click="downloadModel('step')">
+                <span class="rb-ic"><Icon :name="dlKey === 'step' ? 'refresh' : 'download'" :size="18" :class="{ spin: dlKey === 'step' }" /></span>
+                <span class="rb-lbl">STEP</span>
+              </button>
+              <button class="rb-btn" :title="tr('查看/编辑参数化脚本', 'View/edit the parametric script')" @click="modal = 'code'">
+                <span class="rb-ic"><Icon name="code" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('脚本', 'Script') }}</span>
+              </button>
+            </div>
+            <div class="rb-cap">{{ tr('导出', 'Export') }}</div>
+          </div>
+
+          <span class="rb-sep"></span>
+
+          <div class="rb-group">
+            <div class="rb-items">
+              <button class="rb-btn" :title="tr('生成只读分享链接 / 二维码，把当前版本发给同事或客户查看', 'Create a read-only share link / QR code to send this version to colleagues or clients')" @click="openShare">
+                <span class="rb-ic"><Icon name="share" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('分享', 'Share') }}</span>
+              </button>
+              <button class="rb-btn" :disabled="proj.versions.length < 2" :title="tr('对比任意两个版本的尺寸、孔位与脚本差异', 'Compare dimensions, hole positions and script differences between any two versions')" @click="openCompare()">
+                <span class="rb-ic"><Icon name="compare" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('对比', 'Compare') }}</span>
+              </button>
+              <button class="rb-btn rb-more" :class="{ on: moreOpen }" :title="tr('更多导出与操作', 'More exports and actions')" @click="openMore">
+                <span class="rb-ic"><Icon name="more" :size="18" /></span>
+                <span class="rb-lbl">{{ tr('更多', 'More') }}<Icon name="down" :size="11" /></span>
+              </button>
+            </div>
+            <div class="rb-cap">{{ tr('协作与更多', 'Tools') }}</div>
+          </div>
         </div>
       </header>
 
@@ -1142,19 +1183,61 @@ onMounted(initialLoad)
 .ws-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); font-size: 14px; }
 .ws-state.err { color: var(--err); }
 
-.ws-head { display: flex; align-items: center; gap: 8px; height: 58px; padding: 0 16px; background: var(--glass); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; z-index: 5; }
-.cat-ic { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.title-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 340px; }
-.pname { font-size: 16px; cursor: text; }
-.name-input { height: 32px; width: 260px; font-size: 15px; font-weight: 600; padding: 0 8px; }
+/* 顶栏：标题栏 + Ribbon 功能区 */
+.ws-head {
+  flex-shrink: 0; position: relative; z-index: 5;
+  background: linear-gradient(180deg, rgba(14, 21, 40, 0.92) 0%, rgba(8, 12, 24, 0.86) 100%);
+  backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+.ws-head::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--brand-line) 18%, var(--brand-2) 50%, var(--brand-line) 82%, transparent);
+  opacity: 0.45;
+}
+.ws-titlebar { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; }
+.ws-back { width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid transparent; background: transparent; color: var(--text-2); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
+.ws-back:hover { background: rgba(148, 163, 184, 0.12); border-color: var(--border); color: #fff; }
+.cat-ic { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.title-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 360px; }
+.pname { font-size: 15.5px; font-weight: 700; cursor: text; letter-spacing: 0.1px; }
+.name-input { height: 30px; width: 260px; font-size: 14.5px; font-weight: 600; padding: 0 8px; }
+.ws-rename { width: 26px; height: 26px; border-radius: 7px; border: 0; background: transparent; color: var(--text-3); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; opacity: 0; transition: opacity 0.15s, background 0.15s, color 0.15s; }
+.title-wrap:hover .ws-rename, .ws-rename:focus-visible { opacity: 1; }
+.ws-rename:hover { background: rgba(148, 163, 184, 0.14); color: var(--text); }
 .cat-badge { font-weight: 600; }
-.hactions { display: flex; align-items: center; gap: 6px; }
-.vsep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
-.btn-dxf { background: rgba(99, 102, 241, 0.18); border-color: rgba(129, 140, 248, 0.55); color: #c7d2fe; }
-.btn-dxf:hover:not(:disabled) { background: rgba(99, 102, 241, 0.32); border-color: rgba(129, 140, 248, 0.8); color: #fff; }
-.btn-studio { background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(129, 140, 248, 0.24)); border-color: rgba(125, 211, 252, 0.5); color: #dbeafe; font-weight: 600; }
-.btn-studio:hover:not(:disabled) { background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(129, 140, 248, 0.4)); border-color: rgba(125, 211, 252, 0.85); color: #fff; }
-.btn-studio :deep(svg) { color: #7dd3fc; }
+
+.ws-ribbon { display: flex; align-items: stretch; padding: 5px 10px 4px; border-top: 1px solid rgba(148, 163, 184, 0.09); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.ws-ribbon::-webkit-scrollbar { display: none; }
+.rb-group { display: flex; flex-direction: column; align-items: stretch; padding: 0 8px; flex-shrink: 0; }
+.rb-items { display: flex; align-items: stretch; gap: 3px; flex: 1 1 auto; }
+.rb-cap { text-align: center; font-size: 9.5px; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); opacity: 0.8; margin-top: 2px; line-height: 1.2; white-space: nowrap; }
+.rb-sep { width: 1px; align-self: stretch; margin: 4px 4px 16px; background: linear-gradient(180deg, transparent, var(--border-strong), transparent); flex-shrink: 0; }
+.rb-btn {
+  position: relative; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 62px; height: 42px; padding: 0 8px; border-radius: 10px;
+  border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-size: 11px; font-weight: 600; line-height: 1.15; cursor: pointer; white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+.rb-ic { display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); transition: color 0.15s, transform 0.15s; }
+.rb-lbl { display: inline-flex; align-items: center; gap: 2px; }
+.rb-btn:hover:not(:disabled) { background: rgba(148, 163, 184, 0.11); border-color: var(--border); color: #fff; }
+.rb-btn:hover:not(:disabled) .rb-ic { color: var(--brand-2); transform: translateY(-1px); }
+.rb-btn:active:not(:disabled) { transform: translateY(1px); }
+.rb-btn:disabled { opacity: 0.34; cursor: not-allowed; }
+.rb-btn:focus-visible { outline: none; border-color: var(--brand-line); box-shadow: 0 0 0 3px var(--brand-soft); }
+.rb-btn.rb-primary { background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(129, 140, 248, 0.26)); border-color: rgba(125, 211, 252, 0.45); color: #e0ecff; }
+.rb-btn.rb-primary .rb-ic { color: #7dd3fc; }
+.rb-btn.rb-primary:hover:not(:disabled) { background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(129, 140, 248, 0.42)); border-color: rgba(125, 211, 252, 0.85); color: #fff; }
+.rb-btn.rb-primary:hover:not(:disabled) .rb-ic { color: #bae6fd; }
+.rb-btn.rb-accent .rb-ic { color: var(--brand-2); }
+.rb-btn.rb-indigo { background: rgba(99, 102, 241, 0.16); border-color: rgba(129, 140, 248, 0.45); color: #c7d2fe; }
+.rb-btn.rb-indigo .rb-ic { color: #a5b4fc; }
+.rb-btn.rb-indigo:hover:not(:disabled) { background: rgba(99, 102, 241, 0.3); border-color: rgba(129, 140, 248, 0.8); color: #fff; }
+.rb-btn.rb-indigo:hover:not(:disabled) .rb-ic { color: #c7d2fe; }
+.rb-btn.rb-more.on { background: var(--brand-soft); border-color: var(--brand-line); color: #fff; }
 
 /* 拾取动作条（3D 视区右上角） */
 .pick-bar { position: absolute; right: 12px; top: 12px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; max-width: calc(100% - 300px); padding: 5px 6px; border-radius: 12px; background: rgba(10, 15, 29, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(251, 191, 36, 0.4); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4); }
@@ -1206,8 +1289,6 @@ onMounted(initialLoad)
 .pv-flag { position: absolute; right: 12px; top: 12px; z-index: 7; display: inline-flex; align-items: center; gap: 5px; max-width: calc(100% - 300px); height: 30px; padding: 0 10px; border-radius: 10px; font-size: 12px; color: #fde68a; background: rgba(10, 15, 29, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(251, 191, 36, 0.42); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pv-flag b { font-weight: 650; flex-shrink: 0; }
 .pv-flag span { overflow: hidden; text-overflow: ellipsis; color: #fef3c7; }
-.btn-more { display: inline-flex; align-items: center; gap: 4px; }
-.btn-more.on { background: var(--brand-soft); border-color: var(--brand-line); color: #fff; }
 .more-mask { position: fixed; inset: 0; z-index: 90; }
 .more-menu { position: fixed; z-index: 91; width: 300px; max-width: calc(100vw - 16px); padding: 8px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(129, 140, 248, 0.25); background: linear-gradient(180deg, rgba(24, 34, 62, 0.98), rgba(12, 18, 34, 0.99)); border-radius: 14px; }
 .mm-title { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; color: var(--text-3); letter-spacing: 0.04em; padding: 4px 8px 6px; }
@@ -1263,35 +1344,28 @@ onMounted(initialLoad)
 
 @media (max-width: 1024px) {
   .ws { height: auto; min-height: 100vh; overflow: visible; }
-  .ws-head { flex-wrap: wrap; height: auto; padding: 8px 10px; }
   .ws-body { flex-direction: column; }
   .viewer-card { height: 52vh; flex: none; }
   .side { width: 100%; height: 74vh; }
-  .hactions { flex-wrap: wrap; }
 }
 /* 手机：整页固定高度，3D 模型 / 对话面板通过 m-switch 切换，不再上下堆叠 */
 @media (max-width: 720px) {
   .ws { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
-  .ws-head {
-    flex-wrap: wrap; height: auto; gap: 4px; padding: 6px 10px;
-    padding-left: calc(10px + env(safe-area-inset-left));
-    padding-right: calc(10px + env(safe-area-inset-right));
+  .ws-titlebar {
+    height: 48px; gap: 6px; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));
   }
-  .ws-head > .grow { display: none; }
-  .ws-head > .badge { flex-shrink: 0; }
+  .ws-titlebar > .badge { flex-shrink: 0; }
   .cat-ic { display: none; }
   .cat-badge { display: none; }
   .title-wrap { flex: 1 1 0; max-width: none; }
   .pname { font-size: 15px; }
-  .name-input { width: 100%; min-width: 0; height: 36px; font-size: 16px; }
-  .hactions {
-    order: 10; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; gap: 6px;
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
-    margin: 2px -10px 0; padding: 0 10px 2px;
-  }
-  .hactions::-webkit-scrollbar { display: none; }
-  .hactions .btn { flex-shrink: 0; }
-  .vsep { display: none; }
+  .name-input { width: 100%; min-width: 0; height: 34px; font-size: 16px; }
+  .ws-rename { opacity: 1; }
+  .ws-ribbon { padding: 4px 6px 4px; }
+  .rb-group { padding: 0 4px; }
+  .rb-cap { display: none; }
+  .rb-sep { margin: 4px 2px; }
+  .rb-btn { height: 44px; min-width: 58px; padding: 0 9px; font-size: 11.5px; }
 
   .m-switch {
     display: flex; gap: 4px; flex-shrink: 0; padding: 6px 8px;

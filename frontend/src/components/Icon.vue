@@ -35,6 +35,8 @@ const PATHS: Record<string, string> = {
   warn: 'M12 3l10 18H2L12 3zm0 7v5m0 3h.01',
   refresh: 'M20 12a8 8 0 10-8 8M20 5v5h-5',
   chevron: 'M9 6l6 6-6 6',
+  down: 'M6 9l6 6 6-6',
+  globe: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c2.5 2.4 3.8 5.4 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.4-3.8-9S9.5 5.4 12 3z',
   upload: 'M12 16V5m0 0l-4 4m4-4l4 4M4 20h16',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   ruler: 'M3 17L17 3l4 4L7 21l-4-4zm4-4l2 2m2-6l2 2m2-6l2 2',

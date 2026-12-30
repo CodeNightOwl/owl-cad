@@ -223,6 +223,10 @@ const whSecret = ref('')
 const whBusy = ref(false)
 const whTesting = ref(0)
 
+// 功能详细说明弹窗（API Token / Webhook）
+const helpDoc = ref<'token' | 'webhook' | null>(null)
+const apiOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://your-host'
+
 async function loadWebhooks() {
   whLoading.value = true
   try {
@@ -603,7 +607,7 @@ onMounted(() => {
       <div v-if="tokOpen" class="modal-mask" @click.self="tokOpen = false">
         <div class="modal" style="width: 600px">
           <div class="modal-head">
-            <h3><Icon name="key" :size="17" style="margin-right: 6px" />API Token</h3>
+            <h3><Icon name="key" :size="17" style="margin-right: 6px" />API Token<button class="help-ic" :title="tr('查看 API Token 功能详细说明', 'View detailed API Token guide')" @click="helpDoc = 'token'"><Icon name="info" :size="15" /></button></h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="tokOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
@@ -695,7 +699,7 @@ onMounted(() => {
       <div v-if="whOpen" class="modal-mask" @click.self="whOpen = false">
         <div class="modal" style="width: 640px">
           <div class="modal-head">
-            <h3><Icon name="link" :size="17" style="margin-right: 6px" />Webhook</h3>
+            <h3><Icon name="link" :size="17" style="margin-right: 6px" />Webhook<button class="help-ic" :title="tr('查看 Webhook 功能详细说明', 'View detailed Webhook guide')" @click="helpDoc = 'webhook'"><Icon name="info" :size="15" /></button></h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="whOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
@@ -732,6 +736,156 @@ onMounted(() => {
           </div>
           <div class="modal-foot">
             <button class="btn btn-primary" @click="whOpen = false">{{ tr('完成', 'Done') }}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- API Token / Webhook 功能详细说明 -->
+      <div v-if="helpDoc" class="modal-mask" @click.self="helpDoc = null">
+        <div class="modal help-modal" style="width: 720px">
+          <div class="modal-head">
+            <h3>
+              <Icon :name="helpDoc === 'token' ? 'key' : 'link'" :size="17" style="margin-right: 6px" />
+              {{ helpDoc === 'token' ? 'API Token' : 'Webhook' }} · {{ tr('功能详细说明', 'Feature Guide') }}
+            </h3>
+            <button class="btn btn-ghost btn-icon btn-sm" @click="helpDoc = null"><Icon name="close" :size="16" /></button>
+          </div>
+          <div class="modal-body">
+            <div class="help-tabs">
+              <button class="help-tab" :class="{ on: helpDoc === 'token' }" @click="helpDoc = 'token'"><Icon name="key" :size="14" />API Token</button>
+              <button class="help-tab" :class="{ on: helpDoc === 'webhook' }" @click="helpDoc = 'webhook'"><Icon name="link" :size="14" />Webhook</button>
+            </div>
+
+            <template v-if="helpDoc === 'token'">
+              <p class="help-lead">
+                {{ tr('API Token 是一串以 ', 'An API Token is a credential starting with ') }}<code>cf_</code>{{ tr(' 开头的访问令牌，用于脚本、CLI、CI/CD 流水线或第三方系统调用 Owl-cad 的开放接口。它等同于你的登录态，但无需输入账号密码，也不会随登录过期。', ' used by scripts, CLIs, CI/CD pipelines or third-party systems to call the Owl-cad API. It is equivalent to your signed-in session, but needs no username/password and does not expire with your login.') }}
+              </p>
+
+              <div class="help-sec">
+                <h4><Icon name="bolt" :size="15" />{{ tr('它能做什么', 'What it can do') }}</h4>
+                <ul class="help-list">
+                  <li>{{ tr('以你的身份调用任意需要登录的 API（项目、版本、参数、模板、分享、导出、操作日志等），权限与网页登录完全一致。', 'Call any signed-in API (projects, versions, parameters, templates, sharing, export, activity log, etc.) as you — with exactly the same permissions as the web session.') }}</li>
+                  <li>{{ tr('适合自动化建模、批量生成、定时备份、对接内部系统或 MCP / AI 客户端。', 'Ideal for automated modeling, batch generation, scheduled backups, internal system integration, or MCP / AI clients.') }}</li>
+                  <li>{{ tr('可为不同脚本分别创建多个 Token，单独吊销，互不影响。', 'Create multiple tokens for different scripts and revoke them independently.') }}</li>
+                </ul>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="play" :size="15" />{{ tr('使用方法', 'How to use') }}</h4>
+                <ol class="help-list">
+                  <li>{{ tr('在上方输入名称（如「CI 构建」）并点击「生成 Token」。', 'Enter a name above (e.g. "CI build") and click "Generate Token".') }}</li>
+                  <li>{{ tr('立即复制明文 Token —— 它只显示这一次；服务器仅保存 SHA-256 哈希，关闭后无法找回，只能重新生成。', 'Copy the plaintext token immediately — it is shown only once. The server stores only a SHA-256 hash, so it cannot be recovered after closing; create a new one instead.') }}</li>
+                  <li>{{ tr('在请求头中携带 ', 'Send it in the request header: ') }}<code>Authorization: Bearer &lt;token&gt;</code>{{ tr(' 调用接口即可。', '.') }}</li>
+                </ol>
+                <pre class="help-pre">curl -H "Authorization: Bearer cf_xxxxxxxxxxxxxxxx" \
+     {{ apiOrigin }}/api/projects</pre>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="lock" :size="15" />{{ tr('列表与安全', 'List & security') }}</h4>
+                <ul class="help-list">
+                  <li>{{ tr('列表中仅显示 Token 名称、前缀（前 10 位）、创建时间与上次使用时间，不会显示完整明文。', 'The list shows only the token name, prefix (first 10 characters), creation time and last-used time — never the full plaintext.') }}</li>
+                  <li>{{ tr('点击「吊销」会立即永久删除该 Token，使用它的脚本或集成会马上失效，且无法恢复。', 'Clicking "Revoke" permanently deletes the token immediately; scripts or integrations using it stop working at once and it cannot be restored.') }}</li>
+                  <li>{{ tr('Token 本身不会自动过期，请像密码一样妥善保管：不要提交到公开仓库、不要发到聊天群；泄露后请第一时间吊销并重新生成。', 'Tokens do not expire automatically. Keep them like passwords: never commit them to public repositories or post them in chat groups; if leaked, revoke and regenerate immediately.') }}</li>
+                  <li>{{ tr('创建与吊销操作都会记录在「操作日志」中，方便审计。', 'Creation and revocation are recorded in the Activity Log for auditing.') }}</li>
+                </ul>
+              </div>
+            </template>
+
+            <template v-else>
+              <p class="help-lead">
+                {{ tr('Webhook 让 Owl-cad 在项目活动发生时，自动向你指定的地址发送 HTTP POST 请求（JSON 格式）。你可以用它把建模动态推送到飞书 / 钉钉 / 企业微信群机器人、n8n、Zapier 或自建服务。', 'Webhooks let Owl-cad automatically send an HTTP POST (JSON) to your URL whenever project activity happens. Use it to push modeling events to Feishu / DingTalk / WeCom bots, n8n, Zapier or your own service.') }}
+              </p>
+
+              <div class="help-sec">
+                <h4><Icon name="sliders" :size="15" />{{ tr('配置项说明', 'Configuration') }}</h4>
+                <ul class="help-list">
+                  <li><b>{{ tr('地址', 'URL') }}</b>：{{ tr('接收推送的完整 ', 'Full ') }}<code>http://</code> {{ tr('或', 'or ') }}<code>https://</code>{{ tr(' 地址，服务器会向它发送 POST 请求。', ' URL that receives the POST requests.') }}</li>
+                  <li><b>{{ tr('事件', 'Events') }}</b>：{{ tr('填 ', 'Use ') }}<code>*</code>{{ tr(' 表示订阅全部活动；也可填逗号分隔的类型列表，例如 ', ' for all activity, or a comma-separated list such as ') }}<code>create,param,export</code>{{ tr('，只推送匹配的类型（不区分大小写）。', ' to receive only matching kinds (case-insensitive).') }}</li>
+                  <li><b>{{ tr('签名密钥', 'Signing secret') }}</b>：{{ tr('可选。填写后每次推送都会带 HMAC-SHA256 签名头，用于接收方校验请求确实来自 Owl-cad 且内容未被篡改。密钥保存在服务端，不会回传明文。', 'Optional. When set, every push carries an HMAC-SHA256 signature header so the receiver can verify the request came from Owl-cad and was not tampered with. The secret is stored server-side and never returned.') }}</li>
+                  <li><b>{{ tr('测试', 'Test') }}</b>：{{ tr('点击「测试」会立即向该地址发送一条 ', 'Click "Test" to immediately send a test event with ') }}<code>event: "test"</code>{{ tr('，并显示对方返回的 HTTP 状态码，建议添加后先测试。', ' and show the HTTP status returned — test right after adding.') }}</li>
+                  <li><b>{{ tr('删除', 'Delete') }}</b>：{{ tr('移除后不再推送。', 'Removes the webhook; no more pushes will be sent.') }}</li>
+                </ul>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="activity" :size="15" />{{ tr('可订阅的事件类型（kind）', 'Event kinds') }}</h4>
+                <div class="help-events">
+                  <span class="help-ev"><code>create</code>{{ tr('新建项目', 'New project') }}</span>
+                  <span class="help-ev"><code>param</code>{{ tr('参数调整', 'Parameter change') }}</span>
+                  <span class="help-ev"><code>run</code>{{ tr('运行脚本', 'Run script') }}</span>
+                  <span class="help-ev"><code>edit</code>{{ tr('应用代码', 'Apply code') }}</span>
+                  <span class="help-ev"><code>feature</code>{{ tr('特征编辑', 'Feature edit') }}</span>
+                  <span class="help-ev"><code>variable</code>{{ tr('修改变量', 'Variable change') }}</span>
+                  <span class="help-ev"><code>sketch</code>{{ tr('草图建模', 'Sketch') }}</span>
+                  <span class="help-ev"><code>config</code>{{ tr('参数配置', 'Preset config') }}</span>
+                  <span class="help-ev"><code>export</code>{{ tr('导出 / 备份', 'Export / backup') }}</span>
+                  <span class="help-ev"><code>import</code>{{ tr('导入', 'Import') }}</span>
+                  <span class="help-ev"><code>share</code>{{ tr('分享链接', 'Share link') }}</span>
+                  <span class="help-ev"><code>review</code>{{ tr('审图报告', 'Design review') }}</span>
+                  <span class="help-ev"><code>process</code>{{ tr('工艺单', 'Process doc') }}</span>
+                  <span class="help-ev"><code>drawing</code>{{ tr('工程图', 'Drawing') }}</span>
+                  <span class="help-ev"><code>template</code>{{ tr('模板', 'Template') }}</span>
+                  <span class="help-ev"><code>delete</code>{{ tr('删除项目', 'Delete project') }}</span>
+                  <span class="help-ev"><code>branch</code>{{ tr('分支操作', 'Branch') }}</span>
+                  <span class="help-ev"><code>snapshot</code>{{ tr('快照', 'Snapshot') }}</span>
+                  <span class="help-ev"><code>mesh</code>{{ tr('网格处理', 'Mesh') }}</span>
+                  <span class="help-ev"><code>appearance</code>{{ tr('外观材料', 'Appearance') }}</span>
+                  <span class="help-ev"><code>chat / agent / concept</code>{{ tr('AI 生成', 'AI generation') }}</span>
+                </div>
+                <p class="help-p">{{ tr('以上为常见类型，实际以操作日志中的 kind 为准；填写未列出的 kind 也可以精确订阅。', 'These are the common kinds; any kind present in the activity log can be subscribed to.') }}</p>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="send" :size="15" />{{ tr('推送请求格式', 'Request format') }}</h4>
+                <ul class="help-list">
+                  <li>{{ tr('方法：', 'Method: ') }}<code>POST</code>，{{ tr('请求体为 UTF-8 JSON；每次只推送一个事件。', 'body is UTF-8 JSON; one event per request.') }}</li>
+                  <li>{{ tr('固定请求头：', 'Fixed headers: ') }}<code>X-OwlCAD-Event: activity</code>{{ tr('；配置密钥时额外附带 ', '; when a secret is configured, also ') }}<code>X-OwlCAD-Signature: sha256=&lt;hex&gt;</code>{{ tr('。', '.') }}</li>
+                </ul>
+                <pre class="help-pre">POST /your-webhook HTTP/1.1
+Content-Type: application/json; charset=utf-8
+User-Agent: Owl-cad-Webhook/1.0
+X-OwlCAD-Event: activity
+X-OwlCAD-Signature: sha256=&lt;hex&gt;
+
+{
+  "event": "activity",
+  "kind": "param",
+  "text": "{{ tr('参数调整：外壳（v3）', 'Parameter change: enclosure (v3)') }}",
+  "project_id": "12",
+  "timestamp": "2026-01-01T08:00:00+00:00"
+}</pre>
+                <p class="help-p" style="margin-top: 8px">{{ tr('字段含义：event 固定为 activity（测试消息为 test）；kind 事件类型；text 人类可读的描述；project_id 关联项目 ID（无关联时为空字符串）；timestamp UTC 时间（ISO 8601）。', 'Fields: event is always activity (test for test messages); kind is the event type; text is a human-readable description; project_id is the related project ID (empty if none); timestamp is UTC in ISO 8601.') }}</p>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="lock" :size="15" />{{ tr('签名校验（配置密钥时）', 'Verifying the signature (when a secret is set)') }}</h4>
+                <p class="help-p">{{ tr('用相同的密钥对「原始请求体字节」计算 HMAC-SHA256，十六进制编码后加上 ', 'Compute HMAC-SHA256 over the raw request body bytes with the same secret, hex-encode it, prefix with ') }}<code>sha256=</code>{{ tr('，再与请求头做恒定时间比较：', ' and compare in constant time against the header:') }}</p>
+                <pre class="help-pre">import hashlib, hmac
+
+secret = "your-signing-secret"
+body = raw_request_body   # {{ tr('原始字节，不要先解析再序列化', 'raw bytes; do not parse and re-serialize') }}
+expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(expected, request.headers.get("X-OwlCAD-Signature", ""))</pre>
+              </div>
+
+              <div class="help-sec">
+                <h4><Icon name="clock" :size="15" />{{ tr('投递规则与注意事项', 'Delivery rules & notes') }}</h4>
+                <ul class="help-list">
+                  <li>{{ tr('事件在后台线程异步推送，不阻塞你的操作；单次请求超时 5 秒，请让接收端尽快返回 2xx。', 'Events are delivered asynchronously in a background thread so your work is never blocked. Each request times out after 5 seconds — make your endpoint return 2xx quickly.') }}</li>
+                  <li>{{ tr('推送失败（超时、非 2xx、网络错误）只记录服务端日志，不会自动重试，也不会影响主流程；建议在接收端做幂等与补偿。', 'Failed deliveries (timeout, non-2xx, network error) are only logged server-side; there is no automatic retry and the main flow is unaffected. Make your receiver idempotent and add your own compensation if needed.') }}</li>
+                  <li>{{ tr('添加 / 删除 Webhook 本身（kind webhook）不会触发推送，避免循环。', 'Adding/deleting a webhook itself (kind webhook) does not trigger a push, preventing loops.') }}</li>
+                  <li>{{ tr('生产环境请使用 HTTPS 地址；签名密钥只保存在服务端且不回显，若怀疑泄露可删除后重新添加。', 'Use HTTPS in production. Signing secrets are stored server-side and never echoed back; if leaked, delete and re-add the webhook.') }}</li>
+                </ul>
+                <div class="help-callout">
+                  <Icon name="warn" :size="15" class="ic" />
+                  <span>{{ tr('Webhook 推送的是你的项目动态摘要，请只配置可信的接收地址，避免把项目信息发送给未经授权的第三方。', 'Webhooks send summaries of your project activity — only point them at trusted endpoints so project details are not sent to unauthorized third parties.') }}</span>
+                </div>
+              </div>
+            </template>
+          </div>
+          <div class="modal-foot">
+            <button class="btn btn-primary" @click="helpDoc = null">{{ tr('我知道了', 'Got it') }}</button>
           </div>
         </div>
       </div>
@@ -818,6 +972,26 @@ onMounted(() => {
 .wh-form .input[type='password'] { grid-column: 1 / 2; }
 .wh-form .btn { grid-column: 2 / 3; justify-content: center; }
 .tok-item .btn { flex-shrink: 0; }
+.help-ic { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: 8px; border-radius: 999px; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.08); color: var(--text-2); cursor: pointer; vertical-align: middle; transition: all 0.15s; }
+.help-ic:hover { color: var(--text); border-color: var(--brand-line); background: var(--brand-soft, rgba(109, 124, 255, 0.16)); }
+.help-tabs { display: flex; gap: 6px; margin-bottom: 16px; padding: 4px; border-radius: 12px; background: rgba(148, 163, 184, 0.06); border: 1px solid var(--border); }
+.help-tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+.help-tab:hover { color: var(--text); }
+.help-tab.on { background: var(--brand-soft, rgba(109, 124, 255, 0.16)); border-color: var(--brand-line); color: var(--text); }
+.help-lead { font-size: 13.5px; color: var(--text-2); line-height: 1.7; margin: 0 0 4px; }
+.help-lead code, .help-list code, .help-p code, .help-ev code, .help-callout code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; padding: 1px 5px; border-radius: 5px; background: rgba(148, 163, 184, 0.14); color: var(--text); }
+.help-sec { margin-top: 18px; }
+.help-sec h4 { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; color: var(--text); margin: 0 0 8px; }
+.help-sec h4 svg { color: var(--brand, #818cf8); flex-shrink: 0; }
+.help-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); line-height: 1.65; }
+.help-list b { color: var(--text); font-weight: 600; }
+.help-p { font-size: 13px; color: var(--text-2); line-height: 1.65; margin: 0 0 8px; }
+.help-pre { margin: 8px 0 0; padding: 11px 13px; border-radius: 11px; background: rgba(6, 10, 20, 0.62); border: 1px solid var(--border); overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.65; color: var(--text); white-space: pre; }
+.help-events { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.help-ev { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.05); font-size: 12px; color: var(--text-2); }
+.help-ev code { padding: 0; background: transparent; color: var(--brand, #818cf8); font-weight: 600; }
+.help-callout { margin-top: 14px; padding: 10px 12px; border-radius: 11px; background: rgba(251, 191, 36, 0.07); border: 1px solid rgba(251, 191, 36, 0.28); font-size: 12.5px; color: var(--text-2); line-height: 1.6; display: flex; gap: 8px; align-items: flex-start; }
+.help-callout .ic { color: #fbbf24; flex-shrink: 0; margin-top: 2px; }
 
 @media (max-width: 720px) {
   .main {

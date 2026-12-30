@@ -6,7 +6,7 @@ import { api, ApiError } from '../api'
 import { THEMES, applyTheme, themeState } from '../themes'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
-import LangToggle from './LangToggle.vue'
+import LangSelect from './LangSelect.vue'
 import { tr } from '../i18n'
 
 defineProps<{ active?: string }>()
@@ -95,17 +95,20 @@ function initial(s: string) {
       <span class="ver">v1.5</span>
     </router-link>
     <nav class="nav">
-      <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />{{ tr('项目', 'Projects') }}</router-link>
-      <router-link to="/templates" :class="{ on: active === 'templates' }"><Icon name="template" :size="16" />{{ tr('模板库', 'Templates') }}</router-link>
-      <router-link to="/calc" :class="{ on: active === 'calc' }"><Icon name="flask" :size="16" />{{ tr('计算', 'Calculator') }}</router-link>
+      <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" /><span class="nav-lbl">{{ tr('项目', 'Projects') }}</span></router-link>
+      <router-link to="/templates" :class="{ on: active === 'templates' }"><Icon name="template" :size="16" /><span class="nav-lbl">{{ tr('模板库', 'Templates') }}</span></router-link>
+      <router-link to="/calc" :class="{ on: active === 'calc' }"><Icon name="flask" :size="16" /><span class="nav-lbl">{{ tr('计算', 'Calculator') }}</span></router-link>
     </nav>
     <div class="grow"></div>
-    <button class="tool-btn pal-btn" :title="tr('命令面板：快速跳转项目 / 切换主题（Ctrl / ⌘ + K）', 'Command palette: jump to projects / switch theme (Ctrl / ⌘ + K)')" @click="openPalette">
-      <Icon name="zoom" :size="15" /><span class="tb-label">{{ tr('命令', 'Commands') }}</span><kbd class="tb-kbd">Ctrl K</kbd>
+    <button class="cmd-search" type="button" :title="tr('命令面板：快速跳转项目 / 切换主题（Ctrl / ⌘ + K）', 'Command palette: jump to projects / switch theme (Ctrl / ⌘ + K)')" @click="openPalette">
+      <Icon name="zoom" :size="15" class="cs-ic" />
+      <span class="cs-text">{{ tr('搜索或运行命令…', 'Search or run a command…') }}</span>
+      <kbd class="cs-kbd">Ctrl K</kbd>
     </button>
     <div class="theme-wrap">
       <button class="tool-btn" :class="{ on: themeOpen }" :title="tr('切换界面主题', 'Switch UI theme')" @click="toggleThemeMenu">
-        <Icon name="palette" :size="15" /><span class="tb-label">{{ themeName }}</span>
+        <Icon name="palette" :size="16" /><span class="tb-label">{{ themeName }}</span>
+        <Icon name="down" :size="11" class="tb-chev" :class="{ flip: themeOpen }" />
       </button>
       <div v-if="themeOpen" class="tmenu card" @click.stop>
         <div class="tmenu-title"><Icon name="palette" :size="13" />{{ tr('界面主题', 'UI Theme') }}</div>
@@ -116,14 +119,14 @@ function initial(s: string) {
         </button>
       </div>
     </div>
-    <LangToggle />
-    <a class="tool-btn gh-link" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer" :title="tr('GitHub 开源仓库：https://github.com/CodeNightOwl/owl-cad', 'GitHub repository: https://github.com/CodeNightOwl/owl-cad')">
-      <Icon name="share" :size="15" /><span class="tb-label">GitHub</span>
+    <LangSelect />
+    <a class="tool-btn tool-sq gh-link" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer" :title="tr('GitHub 开源仓库：https://github.com/CodeNightOwl/owl-cad', 'GitHub repository: https://github.com/CodeNightOwl/owl-cad')" :aria-label="tr('GitHub 开源仓库', 'GitHub repository')">
+      <Icon name="share" :size="16" />
     </a>
     <div class="user" @click="toggleUserMenu">
       <span class="avatar">{{ initial(auth.user?.display_name || auth.user?.username || '') }}</span>
       <span class="uname">{{ auth.user?.display_name || auth.user?.username }}</span>
-      <Icon name="chevron" :size="14" class="u-chev" style="transform: rotate(90deg)" />
+      <Icon name="down" :size="12" class="u-chev" :class="{ flip: menuOpen }" />
       <div v-if="menuOpen" class="menu card" @click.stop>
         <div class="menu-info">
           <b>{{ auth.user?.display_name }}</b>
@@ -157,41 +160,100 @@ function initial(s: string) {
 
 <style scoped>
 .topbar {
-  height: 60px; background: rgba(8, 12, 24, 0.72); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  border-bottom: 1px solid var(--border); display: flex; align-items: center;
-  padding: 0 24px; gap: 24px; position: sticky; top: 0; z-index: 100;
+  height: 58px; display: flex; align-items: center; gap: 14px;
+  padding: 0 22px; position: sticky; top: 0; z-index: 100;
+  background: linear-gradient(180deg, rgba(14, 21, 40, 0.92) 0%, rgba(7, 11, 22, 0.84) 100%);
+  backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.24);
 }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); }
+.topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--brand-line) 18%, var(--brand-2) 50%, var(--brand-line) 82%, transparent);
+  opacity: 0.5;
+}
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); flex-shrink: 0; }
 .brand:hover { text-decoration: none; }
 .logo {
   width: 34px; height: 34px; border-radius: 10px; background: var(--grad); color: #fff;
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 6px 18px rgba(99, 102, 241, 0.5);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
+.brand:hover .logo { transform: translateY(-1px) rotate(-3deg); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 10px 24px rgba(99, 102, 241, 0.62); }
 .name { font-size: 18px; font-weight: 780; letter-spacing: 0.2px; background: linear-gradient(90deg, #ffffff 30%, #b9c3ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.nav { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(148, 163, 184, 0.07); border: 1px solid var(--border); }
-.nav a { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 9px; color: var(--text-2); font-weight: 600; font-size: 14px; transition: background 0.16s, color 0.16s; }
-.nav a:hover { background: rgba(255, 255, 255, 0.06); text-decoration: none; color: var(--text); }
-.nav a.on { background: var(--grad); color: #fff; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 4px 14px rgba(79, 108, 255, 0.4); }
-.user { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 10px 4px 5px; border-radius: 999px; position: relative; user-select: none; border: 1px solid transparent; transition: background 0.16s, border-color 0.16s; }
-.user:hover { background: rgba(148, 163, 184, 0.1); border-color: var(--border); }
-.avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--grad); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12); }
-.uname { font-weight: 600; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu { position: absolute; right: 0; top: 48px; width: 210px; padding: 6px; z-index: 120; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-lg); }
+.ver { font-size: 10.5px; font-weight: 650; color: var(--brand-2); background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 6px; padding: 1px 5px; line-height: 1.4; letter-spacing: 0.02em; }
+
+/* 主导航：类似 CAD 菜单标签，底部渐变指示条 */
+.nav { display: flex; align-items: center; gap: 2px; height: 100%; margin-left: 4px; }
+.nav a {
+  position: relative; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 13px;
+  border-radius: 9px; color: var(--text-2); font-weight: 600; font-size: 14px;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+.nav a:hover { background: rgba(148, 163, 184, 0.09); color: var(--text); text-decoration: none; }
+.nav a.on {
+  color: #fff; background: linear-gradient(180deg, rgba(109, 124, 255, 0.24), rgba(109, 124, 255, 0.08));
+  box-shadow: inset 0 0 0 1px var(--brand-line);
+}
+.nav a.on :deep(svg) { color: var(--brand-2); }
+.nav a.on::after {
+  content: ''; position: absolute; left: 14px; right: 14px; bottom: -11px; height: 2px; border-radius: 2px;
+  background: var(--grad); box-shadow: 0 0 12px var(--brand);
+}
+
+.tool-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: rgba(148, 163, 184, 0.07); color: var(--text-2);
+  font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: border-color 0.15s, color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.tool-btn:hover, .tool-btn.on { border-color: var(--brand-line); color: var(--text); background: rgba(148, 163, 184, 0.13); }
+.tool-btn.on { box-shadow: 0 0 0 3px var(--brand-soft); }
+.tool-sq { width: 34px; padding: 0; justify-content: center; }
+.tb-chev { opacity: 0.6; transition: transform 0.18s ease; }
+.tb-chev.flip, .u-chev.flip { transform: rotate(180deg); }
+.u-chev { opacity: 0.65; transition: transform 0.18s ease; }
+.gh-link { text-decoration: none; }
+.gh-link:hover { text-decoration: none; }
+
+/* 命令搜索框 */
+.cmd-search {
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; min-width: 220px; max-width: 280px;
+  padding: 0 6px 0 11px; border-radius: 11px; border: 1px solid var(--border);
+  background: rgba(6, 10, 20, 0.55); color: var(--text-3); font-size: 13px; font-weight: 500;
+  cursor: pointer; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.cmd-search:hover { border-color: var(--brand-line); color: var(--text-2); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--brand-soft); }
+.cs-ic { color: var(--text-3); flex-shrink: 0; transition: color 0.15s; }
+.cmd-search:hover .cs-ic { color: var(--brand-2); }
+.cs-text { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs-kbd {
+  flex-shrink: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px;
+  color: var(--text-3); border: 1px solid var(--border-strong); border-radius: 5px; padding: 1px 5px; line-height: 1.45;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.user {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 10px 4px 5px; border-radius: 999px;
+  position: relative; user-select: none; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.05);
+  transition: background 0.16s, border-color 0.16s;
+  flex-shrink: 0;
+}
+.user:hover { background: rgba(148, 163, 184, 0.12); border-color: var(--border-strong); }
+.avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--grad); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12); }
+.uname { font-weight: 600; font-size: 13.5px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu { position: absolute; right: 0; top: 46px; width: 210px; padding: 6px; z-index: 120; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-lg); }
 .menu-info { padding: 8px 10px 10px; border-bottom: 1px solid var(--border); margin-bottom: 4px; display: flex; flex-direction: column; font-size: 13px; }
 .menu button { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border: 0; background: transparent; border-radius: 8px; cursor: pointer; text-align: left; font-size: 13.5px; color: var(--text); }
 .menu button:hover { background: rgba(255, 255, 255, 0.07); }
 .menu button.danger { color: #fca5a5; }
 .menu button.danger:hover { background: rgba(239, 68, 68, 0.14); }
 .mask { position: fixed; inset: 0; z-index: 110; }
-.ver { font-size: 10.5px; font-weight: 650; color: var(--brand-2); background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 6px; padding: 1px 5px; line-height: 1.4; letter-spacing: 0.02em; }
-.tool-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(148, 163, 184, 0.07); color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color 0.15s, color 0.15s, background 0.15s; }
-.tool-btn:hover, .tool-btn.on { border-color: var(--brand-line); color: var(--text); background: rgba(148, 163, 184, 0.13); }
-.gh-link { text-decoration: none; }
-.gh-link:hover { text-decoration: none; }
-.tb-kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 4px; line-height: 1.5; background: rgba(6, 10, 20, 0.5); }
+
 .theme-wrap { position: relative; }
-.tmenu { position: absolute; right: 0; top: 44px; width: 246px; padding: 6px; z-index: 120; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-lg); background: linear-gradient(180deg, rgba(24, 34, 62, 0.98), rgba(12, 18, 34, 0.99)); }
+.tmenu { position: absolute; right: 0; top: 46px; width: 250px; padding: 6px; z-index: 120; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-lg); background: linear-gradient(180deg, rgba(24, 34, 62, 0.98), rgba(12, 18, 34, 0.99)); }
 .tmenu-title { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; color: var(--text-3); padding: 5px 8px 6px; letter-spacing: 0.04em; }
 .titem { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); cursor: pointer; text-align: left; transition: background 0.14s, border-color 0.14s; }
 .titem:hover { background: rgba(148, 163, 184, 0.11); }
@@ -203,26 +265,39 @@ function initial(s: string) {
 .tinfo em { font-style: normal; font-size: 11px; color: var(--text-3); }
 .tok { color: var(--brand-2); flex-shrink: 0; }
 
+@media (max-width: 1180px) {
+  .cmd-search { min-width: 0; width: 190px; }
+  .theme-wrap .tb-label { display: none; }
+}
+@media (max-width: 980px) {
+  .cmd-search { width: auto; padding: 0 9px; }
+  .cs-text, .cs-kbd { display: none; }
+}
+@media (max-width: 860px) {
+  .nav-lbl { display: none; }
+  .nav a { padding: 0 10px; }
+}
 @media (max-width: 720px) {
-  .ver { display: none; }
-  .tool-btn { height: 38px; padding: 0 9px; }
-  .tb-label, .tb-kbd { display: none; }
-  .tmenu { position: fixed; right: 10px; top: calc(48px + env(safe-area-inset-top)); width: 230px; }
-  .titem { padding: 10px 8px; }
   .topbar {
     height: calc(52px + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));
     gap: 6px;
   }
-  .pal-btn { display: none; }
-  .u-chev { display: none; }
+  .ver { display: none; }
+  .tool-btn { height: 36px; padding: 0 9px; }
+  .tool-sq { width: 36px; padding: 0; }
+  .gh-link { display: none; }
+  .tmenu { position: fixed; right: 10px; top: calc(52px + env(safe-area-inset-top)); width: 240px; }
+  .titem { padding: 10px 8px; }
   .brand { gap: 7px; }
   .logo { width: 30px; height: 30px; border-radius: 8px; }
   .name { font-size: 15px; }
-  .nav { gap: 2px; }
+  .nav { gap: 0; margin-left: 0; }
   .nav a { height: 38px; padding: 0 8px; font-size: 13.5px; gap: 4px; white-space: nowrap; }
+  .nav a.on::after { bottom: -6px; left: 10px; right: 10px; }
+  .nav-lbl { display: none; }
   .uname { display: none; }
-  .user { padding: 3px; gap: 4px; }
+  .user { padding: 3px 6px 3px 3px; gap: 4px; }
   .menu { top: 44px; width: 190px; }
   .menu button { height: 42px; font-size: 14px; }
 }
