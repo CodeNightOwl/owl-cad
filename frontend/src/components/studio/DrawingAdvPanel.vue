@@ -109,6 +109,15 @@ async function load() {
   }
 }
 
+function viewLabel(v: { key: string; name: string }) {
+  const first = spec.projection !== 'third'
+  if (v.key === 'front') return tr('主视图', 'Front')
+  if (v.key === 'top') return tr('俯视图', 'Top')
+  if (v.key === 'right') return first ? tr('左视图', 'Left') : tr('右视图', 'Right')
+  if (v.key === 'iso') return tr('轴测图', 'Isometric')
+  return v.name
+}
+
 const importingBom = ref(false)
 async function importBomFromAssembly() {
   if (importingBom.value) return
@@ -237,7 +246,7 @@ onMounted(load)
         <span>{{ tr('视图（至少选 1 个）', 'Views (select at least 1)') }}</span>
         <div class="st-row" style="flex-wrap: wrap; gap: 6px">
           <label v-for="v in views" :key="v.key" class="st-row" style="gap: 4px; font-size: 12.5px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer">
-            <input type="checkbox" :checked="spec.views.includes(v.key)" @change="toggleView(v.key)" /> {{ v.name }}
+            <input type="checkbox" :checked="spec.views.includes(v.key)" @change="toggleView(v.key)" /> {{ viewLabel(v) }}
           </label>
         </div>
       </label>

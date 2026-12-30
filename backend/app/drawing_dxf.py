@@ -377,10 +377,18 @@ def render_drawing_dxf(proj, meta, spec=None, product=None, doc_no=None, categor
         doc.set_modelspace_vport(height=(fy1 - fy0) * 1.06, center=((fx0 + fx1) / 2, (fy0 + fy1) / 2))
     except Exception:  # noqa: BLE001
         pass
-    doc.header["$EXTMIN"] = (fx0, fy0, 0.0)
-    doc.header["$EXTMAX"] = (fx1, fy1, 0.0)
-    doc.header["$LIMMIN"] = (fx0, fy0)
-    doc.header["$LIMMAX"] = (fx1, fy1)
+    # ezdxf 写入时会用 modelspace 的 extmin/extmax/limmin/limmax 覆盖 header 中的默认 ±1e20
+    try:
+        msp.dxf.extmin = (fx0 - 5.0, fy0 - 5.0, 0.0)
+        msp.dxf.extmax = (fx1 + 5.0, fy1 + 5.0, 0.0)
+        msp.dxf.limmin = (fx0, fy0)
+        msp.dxf.limmax = (fx1, fy1)
+        doc.header["$EXTMIN"] = msp.dxf.extmin
+        doc.header["$EXTMAX"] = msp.dxf.extmax
+        doc.header["$LIMMIN"] = msp.dxf.limmin
+        doc.header["$LIMMAX"] = msp.dxf.limmax
+    except Exception:  # noqa: BLE001
+        pass
 
     stream = io.StringIO()
     doc.write(stream)

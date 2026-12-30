@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Sprint 3 检查：转动惯量/质心/子装配分组 + 工程图自动链式尺寸与孔标注。"""
+import io
 import math
 import os
 import sys
@@ -250,11 +251,47 @@ def test_drawing_dxf():
           "centered text uses halign=1 (not fallback LEFT): %s" % dict(al))
 
 
+def test_drawing_extras():
+    print("[drawing: option gating / overflow / legacy DXF extents]")
+    import ezdxf
+    tris = box_tris(0, 60, 0, 40, 0, 20)
+    # 局部放大只针对俯视图中呈圆的 Z 向孔
+    mz = {"name": "块", "material": "6061-T6", "cyl": [{"kind": "hole", "d": 10, "through": True, "axis": "Z", "c": [30, 20, 10]}]}
+    dwz = build_drawing(tris, mz)
+    check(dwz["detail"] is not None and dwz["detail"]["scale"] > 0, "detail uses Z-axis hole")
+    mx = {"name": "块", "cyl": [{"kind": "hole", "d": 10, "through": True, "axis": "X", "c": [30, 20, 10]}]}
+    dwx = build_drawing(tris, mx)
+    check(dwx["detail"] is None, "no detail view for non-Z hole (not circular in top view)")
+    # 孔表开关：关闭后第 2 页不再输出孔表
+    s_no = compose_sheets(build_drawing(tris, mz, {"holes_table": False}))
+    s_no_txt = [pr["s"] for pr in s_no[1]["prims"] if pr["t"] == "text"]
+    check(s_no[1]["title"] == "剖视图与局部放大" and not any(t.startswith("孔表") for t in s_no_txt),
+          "holes_table=False hides hole table: %s" % s_no[1]["title"])
+    # 技术要求在 16 条后截断并提示
+    many_notes = ["技术要求条目 %d" % i for i in range(20)]
+    s_notes = compose_sheets(build_drawing(tris, mz, {"notes": many_notes}))
+    check(any("其余 4 条" in pr["s"] for pr in s_notes[0]["prims"] if pr["t"] == "text"), "notes overflow marker shown")
+    # BOM > 18 项提示仅列出前 18
+    bom20 = [{"no": i + 1, "name": "零件%d" % i, "qty": 1, "material": "PLA", "mass_g": 10} for i in range(20)]
+    s_bom = compose_sheets(build_drawing(tris, mz, {"bom": bom20}))
+    check(len(s_bom) == 3 and any("其余 2 项" in pr["s"] for pr in s_bom[2]["prims"] if pr["t"] == "text"), "BOM overflow marker shown")
+    # 旧版 2D 工程图 DXF 的 header 范围不能被 ±1e20 覆盖
+    from app.drawing_dxf import render_drawing_dxf
+    proj = {k: {"visible": [[(0, 0), (100, 0), (100, 60), (0, 60), (0, 0)]], "hidden": []} for k in ("front", "top", "right", "iso")}
+    txt = render_drawing_dxf(proj, {"bbox": [100, 60, 30]}, product="测试件", doc_no="CF-TEST-V1")
+    d2 = ezdxf.read(io.StringIO(txt))
+    ext = (d2.header["$EXTMIN"], d2.header["$EXTMAX"])
+    check(abs(ext[0][0]) < 1e6 and abs(ext[1][0]) < 1e6 and ext[1][0] > ext[0][0] > -1000,
+          "legacy dxf header extents valid: %s .. %s" % (ext[0], ext[1]))
+    check(len(d2.audit().errors) == 0, "legacy dxf audit clean")
+
+
 def main():
     test_mass_props()
     test_assembly_router()
     test_drawing()
     test_drawing_dxf()
+    test_drawing_extras()
     print("\n=== %s ===" % ("ALL PASSED" if not FAILS else "%d FAILED" % len(FAILS)))
     for f in FAILS:
         print("  -", f)

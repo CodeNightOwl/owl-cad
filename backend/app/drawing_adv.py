@@ -670,7 +670,9 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
     if sp.get("detail") and "top" in views and rows:
         top = views["top"]
         b = top["bounds"]
-        big = max([c for c in (meta.get("cyl") or []) if isinstance(c, dict) and c.get("kind") == "hole"], key=lambda c: float(c.get("d") or 0), default=None)
+        # 俯视图中只有轴向为 Z 的孔显示为圆，局部放大以 Z 向孔为准
+        big = max([c for c in (meta.get("cyl") or []) if isinstance(c, dict) and c.get("kind") == "hole"
+                   and str(c.get("axis") or "Z").upper() == "Z"], key=lambda c: float(c.get("d") or 0), default=None)
         if big is not None:
             cu, cv = float(big["c"][0]), float(big["c"][1])
             rad = max(float(big["d"]) * 1.6, 0.12 * max(b[2] - b[0], b[3] - b[1]), 3.0)
@@ -928,8 +930,12 @@ def compose_sheets(dw: dict) -> list[dict]:
     y = 26.0
     prims.append(_txt("技术要求", rx0, y, 4.0, "TEXT", "start", True))
     y += 6.0
-    for i, note in enumerate(title["notes"]):
+    note_list = list(title["notes"])
+    for i, note in enumerate(note_list[:16]):
         prims.append(_txt("%d. %s" % (i + 1, str(note)[:48]), rx0, y, 3.0, "TEXT"))
+        y += 5.0
+    if len(note_list) > 16:
+        prims.append(_txt("…… 其余 %d 条略" % (len(note_list) - 16), rx0, y, 3.0, "TEXT"))
         y += 5.0
     y += 3.0
     prims.append(_txt("几何公差（GD&T）", rx0, y, 4.0, "TEXT", "start", True))
@@ -993,8 +999,10 @@ def compose_sheets(dw: dict) -> list[dict]:
     sheets.append({"index": 1, "title": "零件图（四视图）", "prims": prims})
 
     # ── 第 2 页：剖视图 + 局部放大 + 孔表 ──
+    show_holes = bool(sp.get("holes_table", True))
+    p2_title = "剖视图与孔表" if show_holes else "剖视图与局部放大"
     p2: list[dict] = [_rect((10, 10), (PAGE_W - 10, PAGE_H - 10), "BORDER")]
-    p2.append(_txt("第 2 页  剖视图与孔表", 16, 20, 4.6, "TEXT", "start", True))
+    p2.append(_txt("第 2 页  %s" % p2_title, 16, 20, 4.6, "TEXT", "start", True))
     # 剖视
     sec = dw.get("section")
     sbox = (26.0, 34.0, 240.0, 180.0)
@@ -1061,43 +1069,46 @@ def compose_sheets(dw: dict) -> list[dict]:
         p2.append(_txt("无局部放大特征（模型中未检测到圆柱孔）", dbox[0], dbox[1] + 10, 3.2, "TEXT"))
     # 孔表
     rows = dw.get("holes") or []
-    ty = 208.0
-    p2.append(_txt("孔表（共 %d 种规格）" % len(rows) if len(rows) > 10 else "孔表", 26, ty - 3, 4.2, "TEXT", "start", True))
-    cols = [("序号", 14), ("规格", 34), ("数量", 16), ("轴向", 16), ("通/盲", 18), ("位置 (X, Y, Z)", 112)]
-    widths = [c[1] for c in cols]
-    tw = sum(widths)
-    p2.append(_rect((26, ty), (26 + tw, ty + 7), "TABLE"))
-    xx = 26.0
-    for (name, w), _c in zip(cols, cols):
-        p2.append(_txt(name, xx + w / 2.0, ty + 4.8, 2.8, "TEXT", "middle"))
-        xx += w
-    yy = ty + 7.0
-    rh = 6.0
-    if not rows:
-        p2.append(_txt("（未检测到贯通/盲孔圆柱特征）", 28, yy + 4.5, 2.8, "TEXT"))
-        yy += rh
-    for r in rows[:10]:
-        pos = "；".join("(%.1f, %.1f, %.1f)" % tuple(p) for p in r["positions"][:2])
-        if r["count"] > 2:
-            pos += " 等 %d 处" % r["count"]
-        vals = [str(r["no"]), r["spec"], str(r["count"]), r["axis"], "通" if r["through"] else "盲", pos]
+    if show_holes:
+        ty = 208.0
+        p2.append(_txt("孔表（共 %d 种规格）" % len(rows) if len(rows) > 10 else "孔表", 26, ty - 3, 4.2, "TEXT", "start", True))
+        cols = [("序号", 14), ("规格", 34), ("数量", 16), ("轴向", 16), ("通/盲", 18), ("位置 (X, Y, Z)", 112)]
+        widths = [c[1] for c in cols]
+        tw = sum(widths)
+        p2.append(_rect((26, ty), (26 + tw, ty + 7), "TABLE"))
         xx = 26.0
-        p2.append(_line((26, yy), (26 + tw, yy), "TABLE"))
-        for (name, w), val in zip(cols, vals):
-            p2.append(_txt(val, xx + (w / 2.0 if name in ("序号", "数量", "轴向", "通/盲") else 2.0), yy + 4.4, 2.7, "TEXT",
-                            "middle" if name in ("序号", "数量", "轴向", "通/盲") else "start"))
+        for (name, w), _c in zip(cols, cols):
+            p2.append(_txt(name, xx + w / 2.0, ty + 4.8, 2.8, "TEXT", "middle"))
             xx += w
-        yy += rh
-    p2.append(_rect((26, ty), (26 + tw, yy), "TABLE"))
-    xx = 26.0
-    for name, w in cols[:-1]:
-        xx += w
-        p2.append(_line((xx, ty), (xx, yy), "TABLE"))
+        yy = ty + 7.0
+        rh = 6.0
+        if not rows:
+            p2.append(_txt("（未检测到贯通/盲孔圆柱特征）", 28, yy + 4.5, 2.8, "TEXT"))
+            yy += rh
+        for r in rows[:10]:
+            pos = "；".join("(%.1f, %.1f, %.1f)" % tuple(p) for p in r["positions"][:2])
+            if r["count"] > 2:
+                pos += " 等 %d 处" % r["count"]
+            vals = [str(r["no"]), r["spec"], str(r["count"]), r["axis"], "通" if r["through"] else "盲", pos]
+            xx = 26.0
+            p2.append(_line((26, yy), (26 + tw, yy), "TABLE"))
+            for (name, w), val in zip(cols, vals):
+                p2.append(_txt(val, xx + (w / 2.0 if name in ("序号", "数量", "轴向", "通/盲") else 2.0), yy + 4.4, 2.7, "TEXT",
+                                "middle" if name in ("序号", "数量", "轴向", "通/盲") else "start"))
+                xx += w
+            yy += rh
+        p2.append(_rect((26, ty), (26 + tw, yy), "TABLE"))
+        xx = 26.0
+        for name, w in cols[:-1]:
+            xx += w
+            p2.append(_line((xx, ty), (xx, yy), "TABLE"))
+        if len(rows) > 10:
+            p2.append(_txt("…… 其余 %d 种规格略（见俯视图孔标注）" % (len(rows) - 10), 26, yy + 4.4, 2.7, "TEXT"))
     # 第 2 页标题栏（简）：24mm 高，两行文字间距 8.5mm 避免重叠
     p2.append(_rect((240, PAGE_H - 34), (PAGE_W - 10, PAGE_H - 10), "TITLE"))
     p2.append(_txt("%s  ·  %s" % (str(title["title"])[:22], title["doc_no"]), 246, PAGE_H - 22.0, 3.4, "TEXT", "start", True))
     p2.append(_txt("第 2 页  共 %d 页   %s" % (pages_total, title["company"]), 246, PAGE_H - 14.5, 2.6, "TEXT"))
-    sheets.append({"index": 2, "title": "剖视图与孔表", "prims": p2})
+    sheets.append({"index": 2, "title": p2_title, "prims": p2})
 
     # ── 第 3 页：BOM 明细表（有装配项时）──
     bom = dw.get("bom") or []
@@ -1130,7 +1141,8 @@ def compose_sheets(dw: dict) -> list[dict]:
             xx += w
             p3.append(_line((xx, y0), (xx, yy), "TABLE"))
         tot = sum(float(b.get("mass_g") or 0) * float(b.get("qty") or 1) for b in bom)
-        p3.append(_txt("合计：%d 项，总重约 %.1f g" % (len(bom), tot), x0 + 2, yy + 8, 3.2, "TEXT"))
+        p3.append(_txt("合计：%d 项，总重约 %.1f g%s" % (len(bom), tot, ("（表中仅列出前 18 项，其余 %d 项略）" % (len(bom) - 18)) if len(bom) > 18 else ""),
+                       x0 + 2, yy + 8, 3.2, "TEXT"))
         p3.append(_txt("说明：装配明细由装配体各部件汇总，材料/单重来自项目估算（默认密度）", x0 + 2, yy + 15, 2.8, "TEXT"))
         sheets.append({"index": 3, "title": title["bom_title"], "prims": p3})
     return sheets
