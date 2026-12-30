@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, fmtNum, type ProjectDetail, type Sketch, type SketchConstraint, type SketchEntity } from '../../api'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { api, fmtNum, type ProjectDetail, type Sketch, type SketchConstraint, type SketchEntity, type SketchViolation } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText, clone } from './ctx'
@@ -13,7 +13,9 @@ const loading = ref(false)
 const error = ref('')
 const sketch = ref<Sketch>({ points: [], entities: [], constraints: [] })
 const busy = ref('')
-const solveInfo = ref<{ ok: boolean; max_residual?: number; iterations?: number; error?: string } | null>(null)
+const solveInfo = ref<{ ok: boolean; max_residual?: number; iterations?: number; error?: string; violations?: SketchViolation[] } | null>(null)
+const conflicts = ref<SketchViolation[]>([])
+const dragging = ref(false)
 const feature = ref<'extrude' | 'revolve' | 'sweep' | 'loft'>('extrude')
 const note = ref('')
 const height = ref('10')
@@ -59,6 +61,7 @@ async function load() {
     }))
     activeSec.value = 0
     solveInfo.value = null
+    conflicts.value = []
   } catch (e) {
     error.value = errText(e, tr('加载草图失败', 'Failed to load sketch'))
   } finally {
@@ -94,7 +97,11 @@ const CTYPES = computed<Array<{ value: string; label: string }>>(() => [
   { value: 'vertical', label: tr('竖直（直线）', 'Vertical (line)') },
   { value: 'coincident', label: tr('两点重合', 'Coincident points') },
   { value: 'fix_point', label: tr('固定点', 'Fix point') },
-  { value: 'fix_entity', label: tr('固定直线', 'Fix line') },
+  { value: 'fix_entity', label: tr('固定图元（直线 / 圆 / 圆弧）', 'Fix entity (line / circle / arc)') },
+  { value: 'midpoint', label: tr('中点（点在直线中点）', 'Midpoint (point at line midpoint)') },
+  { value: 'symmetric', label: tr('对称（两点关于直线对称）', 'Symmetric (two points about a line)') },
+  { value: 'point_on_line', label: tr('点在直线上', 'Point on line') },
+  { value: 'point_on_circle', label: tr('点在圆 / 圆弧上', 'Point on circle / arc') },
   { value: 'parallel', label: tr('平行（两直线）', 'Parallel (two lines)') },
   { value: 'perpendicular', label: tr('垂直（两直线）', 'Perpendicular (two lines)') },
   { value: 'equal', label: tr('等长 / 等半径', 'Equal length / radius') },
@@ -102,7 +109,11 @@ const CTYPES = computed<Array<{ value: string; label: string }>>(() => [
   { value: 'tangent', label: tr('相切', 'Tangent') },
   { value: 'distance_line', label: tr('直线长度 = 值', 'Line length = value') },
   { value: 'distance_pts', label: tr('两点距离 = 值', 'Point distance = value') },
+  { value: 'distance_x', label: tr('两点水平距离 ΔX = 值', 'Horizontal distance ΔX = value') },
+  { value: 'distance_y', label: tr('两点竖直距离 ΔY = 值', 'Vertical distance ΔY = value') },
+  { value: 'distance_pt_line', label: tr('点到直线距离 = 值', 'Point-to-line distance = value') },
   { value: 'radius', label: tr('半径 = 值', 'Radius = value') },
+  { value: 'diameter', label: tr('直径 = 值', 'Diameter = value') },
   { value: 'angle', label: tr('两直线夹角 = 值（度）', 'Angle between lines = value (deg)') },
 ])
 
@@ -122,6 +133,9 @@ function cLabel(c: SketchConstraint): string {
     coincident: tr('重合', 'Coincident'), parallel: tr('平行', 'Parallel'),
     perpendicular: tr('垂直', 'Perpendicular'), equal: tr('相等', 'Equal'), concentric: tr('同心', 'Concentric'),
     tangent: tr('相切', 'Tangent'), distance: tr('距离', 'Distance'), radius: tr('半径', 'Radius'), angle: tr('角度', 'Angle'),
+    midpoint: tr('中点', 'Midpoint'), symmetric: tr('对称', 'Symmetric'), point_on_line: tr('点在线上', 'Point on line'),
+    point_on_circle: tr('点在圆上', 'Point on circle'), distance_x: tr('水平距离', 'ΔX'), distance_y: tr('竖直距离', 'ΔY'),
+    diameter: tr('直径', 'Diameter'),
   }
   const head = names[t] || t
   if (t === 'fix') {
@@ -132,11 +146,17 @@ function cLabel(c: SketchConstraint): string {
   if (t === 'horizontal' || t === 'vertical') return tr(`${head}：${c.e}`, `${head}: ${c.e}`)
   if (t === 'coincident') return tr(`${head}：${c.p1} ↔ ${c.p2}`, `${head}: ${c.p1} ↔ ${c.p2}`)
   if (t === 'distance') {
-    return c.p1 && c.p2
-      ? tr(`${c.p1}–${c.p2} 距离 = ${c.value}`, `${c.p1}–${c.p2} distance = ${c.value}`)
-      : tr(`${c.e} 长度 = ${c.value}`, `${c.e} length = ${c.value}`)
+    if (c.p1 && c.p2) return tr(`${c.p1}–${c.p2} 距离 = ${c.value}`, `${c.p1}–${c.p2} distance = ${c.value}`)
+    if (c.p && c.e) return tr(`${c.p} 到 ${c.e} 距离 = ${c.value}`, `${c.p} to ${c.e} distance = ${c.value}`)
+    return tr(`${c.e} 长度 = ${c.value}`, `${c.e} length = ${c.value}`)
   }
+  if (t === 'distance_x' || t === 'distance_y') return tr(`${head}：${c.p1}→${c.p2} = ${c.value}`, `${head}: ${c.p1}→${c.p2} = ${c.value}`)
+  if (t === 'midpoint') return tr(`${head}：${c.p} = ${c.e} 中点`, `${head}: ${c.p} = midpoint of ${c.e}`)
+  if (t === 'point_on_line') return tr(`${head}：${c.p} ∈ ${c.e}`, `${head}: ${c.p} ∈ ${c.e}`)
+  if (t === 'point_on_circle') return tr(`${head}：${c.p} 在 ${c.e} 上`, `${head}: ${c.p} on ${c.e}`)
+  if (t === 'symmetric') return tr(`${head}：${c.p1} ↔ ${c.p2} 关于 ${c.e}`, `${head}: ${c.p1} ↔ ${c.p2} about ${c.e}`)
   if (t === 'radius') return tr(`${c.e} 半径 = ${c.value}`, `${c.e} radius = ${c.value}`)
+  if (t === 'diameter') return tr(`${c.e} 直径 = ${c.value}`, `${c.e} diameter = ${c.value}`)
   if (t === 'angle') return tr(`${head}：${c.e1} / ${c.e2} = ${c.value}°`, `${head}: ${c.e1} / ${c.e2} = ${c.value}°`)
   return tr(`${head}：${c.e1 || ''} / ${c.e2 || ''}`, `${head}: ${c.e1 || ''} / ${c.e2 || ''}`)
 }
@@ -156,8 +176,41 @@ function addConstraint() {
     if (!p) { toast(tr('请选择要固定的点', 'Select a point to fix'), 'info'); return }
     c.type = 'fix'; c.p = p.id; c.x = p.x; c.y = p.y
   } else if (t === 'fix_entity') {
-    if (!cf.e) { toast(tr('请选择直线', 'Select a line'), 'info'); return }
+    if (!cf.e) { toast(tr('请选择要固定的图元', 'Select an entity to fix'), 'info'); return }
     c.type = 'fix'; c.e = cf.e
+  } else if (t === 'midpoint' || t === 'point_on_line' || t === 'point_on_circle' || t === 'distance_pt_line') {
+    if (!cf.e || !cf.p) { toast(tr('请选择图元与点', 'Select an entity and a point'), 'info'); return }
+    if (t === 'point_on_circle' && !roundEnts.value.some((e) => e.id === cf.e)) { toast(tr('请选择圆或圆弧', 'Select a circle or arc'), 'info'); return }
+    if (t === 'distance_pt_line') {
+      if (cf.value === '' || !Number.isFinite(val)) { toast(tr('请填写距离', 'Enter a distance'), 'info'); return }
+      c.type = 'distance'; c.p = cf.p; c.e = cf.e; c.value = val
+    } else {
+      c.type = t; c.p = cf.p; c.e = cf.e
+    }
+  } else if (t === 'symmetric') {
+    if (!cf.e || !cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast(tr('请选择直线与两个不同的点', 'Select a line and two different points'), 'info'); return }
+    c.type = 'symmetric'; c.e = cf.e; c.p1 = cf.p1; c.p2 = cf.p2
+  } else if (t === 'distance_x' || t === 'distance_y') {
+    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast(tr('请选择两个不同的点', 'Select two different points'), 'info'); return }
+    let v = val
+    if (cf.value === '') {
+      const a = pts.value.find((x) => x.id === cf.p1), b = pts.value.find((x) => x.id === cf.p2)
+      v = a && b ? (t === 'distance_x' ? b.x - a.x : b.y - a.y) : NaN
+    }
+    if (!Number.isFinite(v)) { toast(tr('距离无效', 'Invalid distance'), 'info'); return }
+    c.type = t; c.p1 = cf.p1; c.p2 = cf.p2; c.value = Number(v.toFixed(3))
+  } else if (t === 'diameter') {
+    let v = val
+    if (cf.value === '') {
+      const e = roundEnts.value.find((x) => x.id === cf.e) as any
+      if (e?.type === 'circle') v = Number(e.r) * 2
+      else if (e?.type === 'arc') {
+        const ctr = pts.value.find((x) => x.id === e.center), q = pts.value.find((x) => x.id === e.p1)
+        if (ctr && q) v = Math.hypot(q.x - ctr.x, q.y - ctr.y) * 2
+      }
+    }
+    if (!cf.e || !Number.isFinite(v)) { toast(tr('请选择圆/圆弧并填写直径', 'Select a circle/arc and enter its diameter'), 'info'); return }
+    c.type = 'diameter'; c.e = cf.e; c.value = v
   } else if (t === 'parallel' || t === 'perpendicular' || t === 'angle') {
     if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast(tr('请选择两条不同的直线', 'Select two different lines'), 'info'); return }
     c.type = t; c.e1 = cf.e1; c.e2 = cf.e2
@@ -193,7 +246,97 @@ function addConstraint() {
 function removeConstraint(i: number) {
   sketch.value.constraints.splice(i, 1)
   solveInfo.value = null
+  conflicts.value = conflicts.value
+    .filter((c) => c.index !== i)
+    .map((c) => (c.index > i ? { ...c, index: c.index - 1 } : c))
 }
+
+// ── 拖动点实时求解（固定被拖动的点，rAF 节流，不打断当前交互） ──
+let dragReq: { id: string; x: number; y: number } | null = null
+let dragRaf = 0
+let dragBusy = false
+let dragSeq = 0
+
+function onCanvasChange() {
+  if (dragging.value) return
+  solveInfo.value = null
+  conflicts.value = []
+}
+
+function scheduleLiveSolve() {
+  if (dragRaf) return
+  dragRaf = requestAnimationFrame(() => {
+    dragRaf = 0
+    liveSolve()
+  })
+}
+
+async function liveSolve() {
+  if (!dragReq || dragBusy) return
+  const req = dragReq
+  dragReq = null
+  const sk = sketch.value
+  if (!(sk.constraints || []).length && !(sk.entities || []).some((e) => e.type === 'arc')) return
+  dragBusy = true
+  const seq = ++dragSeq
+  try {
+    const payload = clone(sk) as Sketch
+    payload.constraints = [...(payload.constraints || []), { type: 'fix', p: req.id, x: req.x, y: req.y }]
+    const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string; violations?: SketchViolation[] }>(
+      `/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: payload },
+    )
+    if (seq !== dragSeq || !dragging.value) return
+    if (r.sketch) {
+      sk.points = r.sketch.points || sk.points
+      sk.entities = r.sketch.entities || sk.entities
+      const latest = dragReq as { id: string; x: number; y: number } | null
+      if (latest && sk.points) {
+        const dp = sk.points.find((p) => p.id === req.id)
+        if (dp) { dp.x = latest.x; dp.y = latest.y }
+      }
+    }
+    conflicts.value = r.violations || []
+  } catch {
+    /* 实时求解失败时保持手动拖动 */
+  } finally {
+    dragBusy = false
+    if ((dragReq as unknown) && dragging.value) scheduleLiveSolve()
+  }
+}
+
+function onDragStart(p: { id: string; x: number; y: number }) {
+  dragging.value = true
+  solveInfo.value = null
+  dragReq = { ...p }
+  scheduleLiveSolve()
+}
+function onDragMove(p: { id: string; x: number; y: number }) {
+  if (!dragging.value) return
+  dragReq = { ...p }
+  scheduleLiveSolve()
+}
+function onDragEnd() {
+  dragging.value = false
+  dragReq = null
+  dragSeq++
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0 }
+  // 松手后做一次完整求解，确认约束结果与冲突
+  if ((sketch.value.constraints || []).length) {
+    solve()
+  } else {
+    conflicts.value = []
+  }
+}
+onBeforeUnmount(() => {
+  if (dragRaf) cancelAnimationFrame(dragRaf)
+  dragSeq++
+})
+
+const conflictMap = computed<Record<number, SketchViolation>>(() => {
+  const m: Record<number, SketchViolation> = {}
+  for (const c of conflicts.value) m[c.index] = c
+  return m
+})
 
 function syncExtras() {
   sketch.value.plane = plane.value
@@ -320,9 +463,10 @@ async function solve() {
   syncExtras()
   busy.value = 'solve'
   try {
-    const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
+    const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string; violations?: SketchViolation[] }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
     if (r.sketch) adoptSketch(r.sketch)
-    solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
+    solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error, violations: r.violations || [] }
+    conflicts.value = r.violations || []
     if (!r.ok) toast(r.error || tr('草图约束未收敛', 'Sketch constraints did not converge'), 'error', 5000)
   } catch (e) {
     toast(errText(e, tr('求解失败', 'Solve failed')), 'error', 5000)
@@ -462,11 +606,23 @@ async function saveAsProject() {
             <input v-model="offset" class="input" type="number" step="any" placeholder="0" />
           </div>
         </div>
-        <SketchCanvas :sketch="sketch" @change="solveInfo = null" />
+        <SketchCanvas
+          :sketch="sketch" :conflicts="conflicts.map((c) => c.index)"
+          @change="onCanvasChange" @drag-start="onDragStart" @drag-move="onDragMove" @drag-end="onDragEnd" @dim-edit="solve"
+        />
+        <div v-if="dragging" class="st-note" style="margin: 6px 0 0">{{ tr('实时求解中：拖动点的同时约束会即时更新…', 'Live solving: constraints update while you drag…') }}</div>
       </template>
       <div v-if="solveInfo" :class="solveInfo.ok ? 'st-ok' : 'st-err'">
         <template v-if="solveInfo.ok">{{ tr(`约束已收敛：最大残差 ${fmtNum(solveInfo.max_residual, 6)}，迭代 ${solveInfo.iterations} 次`, `Converged: max residual ${fmtNum(solveInfo.max_residual, 6)}, ${solveInfo.iterations} iterations`) }}</template>
         <template v-else>{{ tr(`约束未收敛：${solveInfo.error || '请检查约束是否冲突或过约束'}（残差 ${fmtNum(solveInfo.max_residual, 4)}）`, `Not converged: ${solveInfo.error || 'check for conflicting or redundant constraints'} (residual ${fmtNum(solveInfo.max_residual, 4)})`) }}</template>
+        <template v-if="conflicts.length">
+          <div style="margin-top: 4px">
+            {{ tr(`冲突约束 ${conflicts.length} 条：`, `${conflicts.length} conflicting constraint(s): `) }}
+            <span v-for="c in conflicts" :key="c.index" class="st-pill" style="margin-right: 4px; background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.5)">
+              #{{ c.index + 1 }} {{ cLabel(sketch.constraints[c.index] || { type: c.type }) }}（{{ tr(`残差 ${fmtNum(c.residual, 3)}`, `residual ${fmtNum(c.residual, 3)}`) }}）
+            </span>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -474,9 +630,10 @@ async function saveAsProject() {
       <h4><Icon name="lock" :size="15" />{{ tr('约束', 'Constraints') }} <span class="st-pill">{{ tr(`${sketch.constraints.length} 条`, `${sketch.constraints.length} constraints`) }}</span></h4>
       <div v-if="!sketch.constraints.length" class="st-empty">{{ tr('还没有约束。自由拖动点后，用下面的约束固定尺寸与关系。', 'No constraints yet. Drag points freely, then use the constraints below to lock dimensions and relationships.') }}</div>
       <div v-else class="sp-cons">
-        <div v-for="(c, i) in sketch.constraints" :key="i" class="sp-con">
+        <div v-for="(c, i) in sketch.constraints" :key="i" class="sp-con" :class="{ bad: !!conflictMap[i] }" :title="conflictMap[i] ? tr(`约束冲突，残差 ${fmtNum(conflictMap[i].residual, 4)}`, `Conflicting constraint, residual ${fmtNum(conflictMap[i].residual, 4)}`) : ''">
           <span class="st-pill">{{ c.type }}</span>
           <span class="mono ellipsis">{{ cLabel(c) }}</span>
+          <span v-if="conflictMap[i]" class="st-pill" style="background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.55)">⚠ {{ fmtNum(conflictMap[i].residual, 3) }}</span>
           <span class="grow"></span>
           <button class="btn btn-sm btn-icon btn-ghost" :title="tr('删除约束', 'Delete constraint')" @click="removeConstraint(i)"><Icon name="close" :size="12" /></button>
         </div>
@@ -489,11 +646,18 @@ async function saveAsProject() {
               <option v-for="t in CTYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
             </select>
           </div>
-          <div v-if="['horizontal', 'vertical', 'fix_entity', 'distance_line'].includes(cf.type)" class="st-field">
+          <div v-if="['horizontal', 'vertical', 'distance_line', 'midpoint', 'point_on_line', 'symmetric', 'distance_pt_line'].includes(cf.type)" class="st-field">
             <label>{{ tr('直线', 'Line') }}</label>
             <select v-model="cf.e" class="select">
               <option value="">{{ tr('选择直线…', 'Select line…') }}</option>
               <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
+            </select>
+          </div>
+          <div v-if="cf.type === 'fix_entity'" class="st-field">
+            <label>{{ tr('图元', 'Entity') }}</label>
+            <select v-model="cf.e" class="select">
+              <option value="">{{ tr('选择直线 / 圆 / 圆弧…', 'Select line / circle / arc…') }}</option>
+              <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
           <div v-if="['parallel', 'perpendicular', 'angle'].includes(cf.type)" class="st-field">
@@ -524,42 +688,42 @@ async function saveAsProject() {
               <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
-          <div v-if="cf.type === 'radius'" class="st-field">
+          <div v-if="['radius', 'diameter', 'point_on_circle'].includes(cf.type)" class="st-field">
             <label>{{ tr('圆 / 圆弧', 'Circle / Arc') }}</label>
             <select v-model="cf.e" class="select">
               <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in roundEnts" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
-          <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
+          <div v-if="['coincident', 'distance_pts', 'distance_x', 'distance_y', 'symmetric'].includes(cf.type)" class="st-field">
             <label>{{ tr('点 1', 'Point 1') }}</label>
             <select v-model="cf.p1" class="select">
               <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
-          <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
+          <div v-if="['coincident', 'distance_pts', 'distance_x', 'distance_y', 'symmetric'].includes(cf.type)" class="st-field">
             <label>{{ tr('点 2', 'Point 2') }}</label>
             <select v-model="cf.p2" class="select">
               <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
-          <div v-if="cf.type === 'fix_point'" class="st-field">
-            <label>{{ tr('固定点', 'Fix Point') }}</label>
+          <div v-if="['fix_point', 'midpoint', 'point_on_line', 'point_on_circle', 'distance_pt_line'].includes(cf.type)" class="st-field">
+            <label>{{ tr('点', 'Point') }}</label>
             <select v-model="cf.p" class="select">
               <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
-          <div v-if="['distance_line', 'distance_pts', 'radius', 'angle'].includes(cf.type)" class="st-field">
-            <label>{{ cf.type === 'angle' ? tr('角度（度）', 'Angle (deg)') : tr('数值 mm', 'Value mm') }}</label>
+          <div v-if="['distance_line', 'distance_pts', 'distance_x', 'distance_y', 'distance_pt_line', 'radius', 'diameter', 'angle'].includes(cf.type)" class="st-field">
+            <label>{{ cf.type === 'angle' ? tr('角度（度）', 'Angle (deg)') : (cf.type === 'diameter' ? tr('直径 mm', 'Diameter mm') : tr('数值 mm', 'Value mm')) }}</label>
             <input v-model="cf.value" class="input" type="number" step="any" :placeholder="cf.type === 'angle' ? '90' : tr('留空取当前值', 'Blank = current value')" />
           </div>
         </div>
         <div class="st-actions">
           <button class="btn btn-primary btn-sm" @click="addConstraint"><Icon name="plus" :size="13" />{{ tr('添加约束', 'Add Constraint') }}</button>
-          <span class="st-note" style="margin: 0">{{ tr('水平/竖直只用于直线；固定点会锁定当前坐标。', 'Horizontal/Vertical apply to lines only; fixed points lock their current coordinates.') }}</span>
+          <span class="st-note" style="margin: 0">{{ tr('水平/竖直只用于直线；固定点/固定图元会锁定当前坐标与半径；距离类数值留空时自动取当前值。', 'Horizontal/Vertical apply to lines only; fixed points/entities lock current coordinates and radius; distance values default to the current measurement when left blank.') }}</span>
         </div>
       </div>
     </div>
@@ -747,6 +911,7 @@ async function saveAsProject() {
 .sp-cons { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .sp-con { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 9px; background: rgba(148, 163, 184, 0.04); font-size: 12.5px; }
 .sp-con .grow { flex: 1; }
+.sp-con.bad { border-color: rgba(239, 68, 68, 0.65); background: rgba(127, 29, 29, 0.22); }
 .sp-add { padding: 10px 12px; }
 .sp-plane { margin-bottom: 8px; }
 .sp-path { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(148, 163, 184, 0.04); }

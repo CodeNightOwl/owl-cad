@@ -109,6 +109,38 @@ async function load() {
   }
 }
 
+const importingBom = ref(false)
+async function importBomFromAssembly() {
+  if (importingBom.value) return
+  importingBom.value = true
+  try {
+    const r = await api.get<any>(`/api/projects/${ctx.pid.value}/assembly`)
+    const rows = Array.isArray(r.bom) ? r.bom : []
+    if (!rows.length) {
+      toast(tr('装配为空或没有可见零件，请先在装配面板添加零件并填写图号/材料', 'Assembly is empty or has no visible parts. Add parts and fill in Part No. / Material in the Assembly panel first.'), 'info', 4500)
+      return
+    }
+    spec.bom = rows.map((b: any, i: number) => ({
+      no: b.no ?? i + 1,
+      part_no: b.part_no || '',
+      name: b.name || '',
+      qty: Number(b.qty) || 1,
+      material: b.material || '',
+      mass_g: b.unit_mass_g ?? b.mass_g ?? '',
+      remark: [b.part_no ? `图号 ${b.part_no}` : '', b.supplier || '', b.note || ''].filter(Boolean).join('；'),
+    }))
+    toast(tr(`已从装配导入 ${spec.bom.length} 行 BOM，点击「生成高级工程图」后输出到第 3 页`, `Imported ${spec.bom.length} BOM line(s) from assembly; click "Generate advanced drawing" to output page 3`), 'ok', 4500)
+  } catch (e) {
+    toast(errText(e, tr('导入装配 BOM 失败', 'Failed to import assembly BOM')), 'error', 5500)
+  } finally {
+    importingBom.value = false
+  }
+}
+
+function clearBom() {
+  spec.bom = []
+}
+
 function toggleView(k: string) {
   const i = spec.views.indexOf(k)
   if (i >= 0) { if (spec.views.length > 1) spec.views.splice(i, 1) } else spec.views.push(k)
@@ -269,8 +301,24 @@ onMounted(load)
       <button class="btn btn-primary btn-sm" :disabled="building || loading" @click="build">
         <Icon name="doc" :size="14" /> {{ building ? tr('生成中…', 'Generating…') : tr('生成高级工程图', 'Generate advanced drawing') }}
       </button>
+      <button class="btn btn-sm" :disabled="importingBom" :title="tr('读取本项目装配体的明细表（图号/名称/数量/材料/单重）并填入 BOM', 'Read this project\'s assembly BOM (Part No./Name/Qty/Material/Unit mass) into the drawing BOM')" @click="importBomFromAssembly">
+        <Icon :name="importingBom ? 'refresh' : 'package'" :size="14" :class="{ spin: importingBom }" /> {{ tr('从装配导入 BOM', 'Import BOM from assembly') }}
+      </button>
+      <button v-if="spec.bom.length" class="btn btn-sm btn-ghost" @click="clearBom">{{ tr(`清空 BOM（${spec.bom.length}）`, `Clear BOM (${spec.bom.length})`) }}</button>
       <button class="btn btn-sm btn-ghost" :disabled="loading" @click="load">{{ tr('重新载入已保存配置', 'Reload saved settings') }}</button>
       <span class="dim">{{ tr('基于当前版本', 'Based on current version') }} v{{ ctx.version.value }} · {{ projTxt }}</span>
+    </div>
+
+    <div v-if="spec.bom.length" class="st-table-wrap" style="margin-top: 8px">
+      <table class="st-table">
+        <thead><tr><th>{{ tr('序号', 'No.') }}</th><th>{{ tr('图号', 'Part No.') }}</th><th>{{ tr('名称', 'Name') }}</th><th>{{ tr('数量', 'Qty') }}</th><th>{{ tr('材料', 'Material') }}</th><th>{{ tr('单重 (g)', 'Unit mass (g)') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(b, i) in spec.bom" :key="i">
+            <td>{{ b.no ?? i + 1 }}</td><td class="mono">{{ b.part_no || '—' }}</td><td>{{ b.name }}</td>
+            <td class="mono">{{ b.qty }}</td><td>{{ b.material || '—' }}</td><td class="mono">{{ b.mass_g !== '' && b.mass_g != null ? fmtNum(b.mass_g, 2) : '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <template v-if="built">

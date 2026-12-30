@@ -14,9 +14,14 @@
     {"type": "horizontal"|"vertical", "e": "e1"},
     {"type": "coincident", "p1": "p1", "p2": "p2"},
     {"type": "parallel"|"perpendicular"|"equal"|"concentric"|"tangent", "e1": "...", "e2": "..."},
-    {"type": "distance", "p1": "...", "p2": "...", "value": 20} | {"type": "distance", "e": "e1", "value": 20},
-    {"type": "radius", "e": "c1", "value": 10},
-    {"type": "angle", "e1": "e1", "e2": "e2", "value": 45}
+    {"type": "distance", "p1": "...", "p2": "...", "value": 20} | {"type": "distance", "e": "e1", "value": 20}
+        | {"type": "distance", "p": "p1", "e": "e1", "value": 5},
+    {"type": "radius", "e": "c1", "value": 10} | {"type": "diameter", "e": "c1", "value": 20},
+    {"type": "angle", "e1": "e1", "e2": "e2", "value": 45},
+    {"type": "midpoint"|"point_on_line", "p": "p1", "e": "e1"},
+    {"type": "point_on_circle", "p": "p1", "e": "c1"},
+    {"type": "symmetric", "p1": "p1", "p2": "p2", "e": "e1"},
+    {"type": "distance_x"|"distance_y", "p1": "p1", "p2": "p2", "value": 20}
   ]
 }
 """
@@ -65,7 +70,7 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
     pidx = _pt_index(sk)
     em = _ent_map(sk)
     if not pts:
-        return {"ok": False, "error": "草图为空", "sketch": sk, "max_residual": 0, "iterations": 0}
+        return {"ok": False, "error": "草图为空", "sketch": sk, "max_residual": 0, "iterations": 0, "violations": []}
     # 变量：所有点 x,y；圆的 r 放在末尾
     n_pv = len(pts) * 2
     circles = [e for e in ents if e.get("type") == "circle"]
@@ -91,8 +96,11 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
             r = math.hypot(*P(x, e["p1"]) - np.array([cx, cy]))
         return np.array([cx, cy]), r
 
+    blocks: list[tuple[int, int, str]] = []
+
     def residuals(x):
         r = []
+        blocks.clear()
 
         def line_dir(eid):
             e = em[eid]
@@ -100,18 +108,35 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
             b = np.array(P(x, e["p2"]))
             return a, b, b - a
 
-        for c in cons:
+        for ci, c in enumerate(cons):
             t = (c.get("type") or "").lower()
+            r0 = len(r)
             try:
                 if t == "fix":
                     if "p" in c:
                         px, py = P(x, c["p"])
                         r += [px - float(c.get("x", pts[pidx[c["p"]]]["x"])), py - float(c.get("y", pts[pidx[c["p"]]]["y"]))]
                     elif "e" in c:
-                        a, b, _ = line_dir(c["e"])
-                        a0 = pts[pidx[em[c["e"]]["p1"]]]
-                        b0 = pts[pidx[em[c["e"]]["p2"]]]
-                        r += [a[0] - a0["x"], a[1] - a0["y"], b[0] - b0["x"], b[1] - b0["y"]]
+                        ent = em[c["e"]]
+                        et = ent.get("type")
+                        if et == "line":
+                            a, b, _ = line_dir(c["e"])
+                            a0 = pts[pidx[ent["p1"]]]
+                            b0 = pts[pidx[ent["p2"]]]
+                            r += [a[0] - a0["x"], a[1] - a0["y"], b[0] - b0["x"], b[1] - b0["y"]]
+                        elif et == "circle":
+                            cc, rr = C(x, c["e"])
+                            c0 = pts[pidx[ent["center"]]]
+                            r += [cc[0] - c0["x"], cc[1] - c0["y"], rr - float(ent.get("r", 10) or 10)]
+                        elif et == "arc":
+                            cc, _ = C(x, c["e"])
+                            c0 = pts[pidx[ent["center"]]]
+                            a = np.array(P(x, ent["p1"]))
+                            b = np.array(P(x, ent["p2"]))
+                            a0 = pts[pidx[ent["p1"]]]
+                            b0 = pts[pidx[ent["p2"]]]
+                            r += [cc[0] - c0["x"], cc[1] - c0["y"],
+                                  a[0] - a0["x"], a[1] - a0["y"], b[0] - b0["x"], b[1] - b0["y"]]
                 elif t == "horizontal":
                     a, b, _ = line_dir(c["e"])
                     r.append(b[1] - a[1])
@@ -168,14 +193,50 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
                         a = np.array(P(x, c["p1"]))
                         b = np.array(P(x, c["p2"]))
                         r.append(np.linalg.norm(b - a) - val)
+                    elif "p" in c and "e" in c:
+                        # 点到直线的（垂直）距离
+                        a, b, d = line_dir(c["e"])
+                        L = np.linalg.norm(d) + 1e-12
+                        pv = np.array(P(x, c["p"]))
+                        r.append(abs(d[0] * (pv[1] - a[1]) - d[1] * (pv[0] - a[0])) / L - val)
                     elif "e" in c:
                         _, _, d = line_dir(c["e"])
                         r.append(np.linalg.norm(d) - val)
-                    elif "p" in c and "e" in c:
-                        pass
+                elif t in ("distance_x", "distance_y"):
+                    a = np.array(P(x, c["p1"]))
+                    b = np.array(P(x, c["p2"]))
+                    k = 0 if t == "distance_x" else 1
+                    r.append((b[k] - a[k]) - float(c.get("value", 0)))
+                elif t == "midpoint":
+                    a, b, _ = line_dir(c["e"])
+                    pv = np.array(P(x, c["p"]))
+                    mid = (a + b) / 2.0
+                    r += [pv[0] - mid[0], pv[1] - mid[1]]
+                elif t == "point_on_line":
+                    a, b, d = line_dir(c["e"])
+                    L = np.linalg.norm(d) + 1e-12
+                    pv = np.array(P(x, c["p"]))
+                    r.append((d[0] * (pv[1] - a[1]) - d[1] * (pv[0] - a[0])) / L)
+                elif t == "point_on_circle":
+                    cc, rr = C(x, c["e"])
+                    pv = np.array(P(x, c["p"]))
+                    r.append(np.linalg.norm(pv - cc) - rr)
+                elif t == "symmetric":
+                    # 两点关于直线对称：中点在直线上，且连线垂直于直线
+                    a, b, d = line_dir(c["e"])
+                    L = np.linalg.norm(d) + 1e-12
+                    p1 = np.array(P(x, c["p1"]))
+                    p2 = np.array(P(x, c["p2"]))
+                    mid = (p1 + p2) / 2.0
+                    r.append((d[0] * (mid[1] - a[1]) - d[1] * (mid[0] - a[0])) / L)
+                    seg = p2 - p1
+                    r.append((d[0] * seg[0] + d[1] * seg[1]) / L)
                 elif t == "radius":
                     _, rr = C(x, c["e"])
                     r.append(rr - float(c.get("value", 0)))
+                elif t == "diameter":
+                    _, rr = C(x, c["e"])
+                    r.append(rr * 2.0 - float(c.get("value", 0)))
                 elif t == "angle":
                     _, _, d1 = line_dir(c["e1"])
                     _, _, d2 = line_dir(c["e2"])
@@ -188,6 +249,7 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
                     pass
             except Exception:  # noqa: BLE001
                 r.append(0.0)
+            blocks.append((ci, r0, len(r), t))
         # 圆弧两端到圆心等距（保持弧有效）
         for e in ents:
             if e.get("type") == "arc":
@@ -213,7 +275,7 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
         iters = int(sol.nfev)
         ok = bool(sol.success)
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": "求解失败：%s" % e, "sketch": sk, "max_residual": 0, "iterations": 0}
+        return {"ok": False, "error": "求解失败：%s" % e, "sketch": sk, "max_residual": 0, "iterations": 0, "violations": []}
     res = residuals(x) if len(cons) or any(e.get("type") == "arc" for e in ents) else np.zeros(0)
     max_res = float(np.max(np.abs(res))) if res.size else 0.0
     for i, p in enumerate(pts):
@@ -226,8 +288,18 @@ def solve(sketch: dict, max_nfev: int = 400) -> dict:
     n_eq = len(res)
     dof = max(0, len(pts) * 2 - n_eq)
     converged = max_res < 1e-2
+    # 逐条约束残差：残差最大的约束即冲突来源，供前端高亮
+    violations = []
+    for ci, a, b, t in blocks:
+        if b <= a:
+            continue
+        vr = float(np.max(np.abs(res[a:b])))
+        if vr > 1e-2:
+            violations.append({"index": ci, "type": t, "residual": round(vr, 4)})
+    violations.sort(key=lambda v: -v["residual"])
     return {"ok": converged and ok, "sketch": sk, "max_residual": round(max_res, 6), "iterations": iters,
-            "dof": dof, "error": None if converged and ok else ("约束冲突或过约束，最大残差 %.3f" % max_res)}
+            "dof": dof, "violations": violations,
+            "error": None if converged and ok else ("约束冲突或过约束，最大残差 %.3f" % max_res)}
 
 
 def _fmt(v: float) -> str:

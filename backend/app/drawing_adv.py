@@ -115,6 +115,67 @@ def make_view(edges3: np.ndarray, tris: np.ndarray, name: str) -> dict:
     return {"name": name, "visible": visible, "hidden": hidden, "bounds": bounds, "dir": d.tolist(), "u": au.tolist(), "v": av.tolist()}
 
 
+def _cluster_stations(vals: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
+    """[(coord, weight)] → 按 tol 合并邻近坐标，返回 [(加权中心, 权重)]。"""
+    vals = sorted(vals)
+    out: list[list[float]] = []
+    acc = 0.0
+    cnt = 0.0
+    for c, w in vals:
+        if out and (c - out[-1][0]) <= tol:
+            out[-1][0] = (out[-1][0] * out[-1][1] + c * w) / (out[-1][1] + w)
+            out[-1][1] += w
+        else:
+            out.append([c, w])
+    return [(a, b) for a, b in out]
+
+
+def auto_dims(view: dict, max_stops: int = 4) -> dict:
+    """从可见轮廓边自动提取内部台阶位置，生成链式尺寸标注站位。
+    返回 {"x": [x0, ..., x1] 或 [], "y": [y0, ..., y1] 或 [], "x_gaps": [...], "y_gaps": [...]}。"""
+    b = view.get("bounds") or [0, 0, 0, 0]
+    x0, y0, x1, y1 = [float(v) for v in b]
+    w, h = x1 - x0, y1 - y0
+    if w <= 1e-9 or h <= 1e-9:
+        return {"x": [], "y": [], "x_gaps": [], "y_gaps": []}
+    tol = max(0.05, 0.004 * max(w, h))
+
+    def extract(segs, axis: int, span_other: float):
+        # axis=0: 竖直边 → x 站位；axis=1: 水平边 → y 站位
+        acc: list[tuple[float, float]] = []
+        for a, c in segs:
+            du, dv = abs(c[0] - a[0]), abs(c[1] - a[1])
+            L = math.hypot(du, dv)
+            if L < 1e-9:
+                continue
+            perp = du if axis == 0 else dv
+            if perp <= 0.03 * L and L >= 0.15 * span_other:
+                acc.append(((a[axis] + c[axis]) / 2.0, L))
+        return acc
+
+    segs = [(tuple(a), tuple(c)) for a, c in (view.get("visible") or [])]
+    vx = _cluster_stations(extract(segs, 0, h), max(tol, 0.02 * w))
+    vy = _cluster_stations(extract(segs, 1, w), max(tol, 0.02 * h))
+    # 去掉与包围盒边界重合的站位
+    margin_x = max(tol, 0.02 * w)
+    margin_y = max(tol, 0.02 * h)
+    inner_x = [(c, wt) for c, wt in vx if (x0 + margin_x) < c < (x1 - margin_x)]
+    inner_y = [(c, wt) for c, wt in vy if (y0 + margin_y) < c < (y1 - margin_y)]
+    inner_x = sorted(sorted(inner_x, key=lambda t: -t[1])[:max_stops])
+    inner_y = sorted(sorted(inner_y, key=lambda t: -t[1])[:max_stops])
+
+    def build(inner, lo, hi):
+        if not inner:
+            return [], []
+        stops = [round(lo, 3)] + [round(c, 3) for c, _ in inner] + [round(hi, 3)]
+        gaps = [round(stops[i + 1] - stops[i], 3) for i in range(len(stops) - 1)]
+        return stops, gaps
+
+    xs, xg = build(inner_x, x0, x1)
+    ys, yg = build(inner_y, y0, y1)
+    return {"x": xs, "y": ys, "x_gaps": xg, "y_gaps": yg}
+
+
 # ═══════════════════════ 剖视图 ═══════════════════════
 
 PLANE_LABELS = {"x": "YZ 平面", "y": "XZ 平面", "z": "XY 平面"}
@@ -513,6 +574,8 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
     views = {}
     for vn in views_wanted:
         views[vn] = make_view(edges3, tris, vn)
+        if vn in ("front", "top", "right"):
+            views[vn]["auto_dims"] = auto_dims(views[vn])
     # 剖视
     section = None
     section_error = None
@@ -572,8 +635,25 @@ def build_drawing(tris: np.ndarray, meta: dict | None = None, spec: dict | None 
         "scale": 1.0, "weight_g": round(float(meta.get("mass_g") or 0), 1), "volume_cm3": round(float(meta.get("volume") or 0) / 1000.0, 2),
         "notes": sp.get("notes") or [], "bom_title": sp.get("bom_title") or "明细表",
     }
+    auto_dim_map = {vn: views[vn]["auto_dims"] for vn in views if views[vn].get("auto_dims") and (views[vn]["auto_dims"]["x"] or views[vn]["auto_dims"]["y"])}
+    # 孔标注：俯视图上每个规格取首个孔位做引线标注（Ø 直径 × 数量 通孔/盲孔）
+    callouts = []
+    if "top" in views:
+        tb = views["top"]["bounds"]
+        for r in rows[:5]:
+            pos = (r.get("positions") or [[]])[0]
+            if len(pos) < 2:
+                continue
+            cu, cv = float(pos[0]), float(pos[1])
+            if not (tb[0] - 1e-6 <= cu <= tb[2] + 1e-6 and tb[1] - 1e-6 <= cv <= tb[3] + 1e-6):
+                continue
+            callouts.append({"no": r["no"], "d": r["d"], "count": r["count"], "through": r["through"],
+                             "u": round(cu, 3), "v": round(cv, 3),
+                             "text": "%d×Ø%g %s" % (r["count"], round(r["d"], 2), "通孔" if r["through"] else "盲孔"),
+                             "positions": r.get("positions") or []})
     return {"ok": True, "bbox": bbox, "bmin": [round(float(x), 3) for x in bmin], "bmax": [round(float(x), 3) for x in bmax],
             "views": views, "view_order": views_wanted, "section": section, "section_error": section_error, "detail": detail, "holes": rows,
+            "auto_dims": auto_dim_map, "hole_callouts": callouts,
             "bom": sp.get("bom") or [], "gdt": gdt, "title": title, "spec": sp,
             "edge_count": int(len(edges3)), "triangles": int(len(tris))}
 
@@ -608,7 +688,78 @@ def _clip_seg(a, b, box):
     return a, b
 
 
-def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=True):
+def _dimfmt(v: float) -> str:
+    v = abs(float(v))
+    if v >= 10:
+        return "%.1f" % v
+    return ("%.2f" % v).rstrip("0").rstrip(".") or "0"
+
+
+def _draw_chain_dims(prims, view, P):
+    """内部台阶链式尺寸：x 站位标在下方，y 站位标在左侧。"""
+    ad = view.get("auto_dims") or {}
+    b = view["bounds"]
+    x0, y0, x1, y1 = b
+    xs = ad.get("x") or []
+    if len(xs) >= 3:
+        base_y = P(x0, y0)[1]
+        dy = 16.5
+        yy = base_y + dy
+        pts = [P(s, y0)[0] for s in xs]
+        for px in pts:
+            prims.append(_line((px, base_y + 2.0), (px, yy + 1.5), "DIM"))
+        prims.append(_line((pts[0] - 1.0, yy), (pts[-1] + 1.0, yy), "DIM"))
+        for a, c in zip(pts[:-1], pts[1:]):
+            mx = (a + c) / 2.0
+            prims.append(_line((a, yy - 1.3), (a, yy + 1.3), "DIM"))
+            prims.append(_line((c, yy - 1.3), (c, yy + 1.3), "DIM"))
+            prims.append(_txt(_dimfmt(c - a), mx, yy - 1.0, 2.6, "DIM", "middle"))
+        prims.append(_line((pts[-1], yy - 1.3), (pts[-1], yy + 1.3), "DIM"))
+    ys = ad.get("y") or []
+    if len(ys) >= 3:
+        base_x = P(x0, y0)[0]
+        dx = 16.5
+        xx = base_x - dx
+        pts = [P(x0, s)[1] for s in ys]
+        for py in pts:
+            prims.append(_line((base_x - 2.0, py), (xx - 1.5, py), "DIM"))
+        prims.append(_line((xx, pts[0] - 1.0), (xx, pts[-1] + 1.0), "DIM"))
+        for a, c in zip(pts[:-1], pts[1:]):
+            my = (a + c) / 2.0
+            prims.append(_line((xx - 1.3, a), (xx + 1.3, a), "DIM"))
+            prims.append(_line((xx - 1.3, c), (xx + 1.3, c), "DIM"))
+            prims.append({"t": "text", "s": _dimfmt(c - a), "x": xx - 1.3, "y": my, "h": 2.6, "layer": "DIM",
+                          "anchor": "middle", "bold": False, "rot": -90})
+        prims.append(_line((xx - 1.3, pts[-1]), (xx + 1.3, pts[-1]), "DIM"))
+
+
+def _draw_hole_callouts(prims, P, box, callouts):
+    """俯视图孔标注：中心十字 + 引线 + 数量×Ø直径 通孔/盲孔。"""
+    for co in callouts:
+        cx, cy = P(co["u"], co["v"])
+        for pos in co.get("positions") or []:
+            if len(pos) >= 2:
+                px, py = P(pos[0], pos[1])
+                prims.append(_line((px - 1.6, py), (px + 1.6, py), "DIM"))
+                prims.append(_line((px, py - 1.6), (px, py + 1.6), "DIM"))
+        # 引线向右上方 45° 引出后水平
+        sx, sy = cx + 9.0, cy - 11.0
+        if sx > box[2] - 2.0:
+            sx, sy = cx - 9.0, cy - 11.0
+        ex = min(box[2] - 1.0, sx + max(22.0, 2.6 * len(co["text"])))
+        if sx < cx:
+            ex0 = sx
+            shelf_a, shelf_b = max(box[0] + 1.0, sx - max(22.0, 2.6 * len(co["text"]))), sx
+            prims.append(_line((cx, cy), (sx, sy), "DIM"))
+            prims.append(_line((shelf_a, sy), (shelf_b, sy), "DIM"))
+            prims.append(_txt(co["text"], (shelf_a + shelf_b) / 2.0, sy - 1.0, 2.7, "DIM", "middle"))
+        else:
+            prims.append(_line((cx, cy), (sx, sy), "DIM"))
+            prims.append(_line((sx, sy), (ex, sy), "DIM"))
+            prims.append(_txt(co["text"], (sx + ex) / 2.0, sy - 1.0, 2.7, "DIM", "middle"))
+
+
+def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=True, chains=False):
     for kind, layer in (("hidden", "HIDDEN"), ("visible", "VISIBLE")):
         for a, b in view.get(kind) or []:
             pa, pb = P(*a), P(*b)
@@ -637,6 +788,8 @@ def _draw_view(prims, view, P, box, scale, label=True, with_dims=False, clip=Tru
     prims.append(_line((pa[0] - dx, pa[1] - 1), (pb[0] - dx, pb[1] + 1), "DIM"))
     midy = (pa[1] + pb[1]) / 2.0
     prims.append({"t": "text", "s": "%.1f" % (y1 - y0), "x": pa[0] - dx - 1.5, "y": midy, "h": 3.0, "layer": "DIM", "anchor": "middle", "bold": False, "rot": -90})
+    if chains:
+        _draw_chain_dims(prims, view, P)
 
 
 def compose_sheets(dw: dict) -> list[dict]:
@@ -671,7 +824,9 @@ def compose_sheets(dw: dict) -> list[dict]:
         def P(u, v_, cu=cu, cv=cv, cx=cx, cy=cy, sc=sc):
             return (cx + (u - cu) * sc, cy - (v_ - cv) * sc)
 
-        _draw_view(prims, v, P, bx, sc, label=True, with_dims=vn in ("front", "right", "top"))
+        _draw_view(prims, v, P, bx, sc, label=True, with_dims=vn in ("front", "right", "top"), chains=True)
+        if vn == "top" and dw.get("hole_callouts"):
+            _draw_hole_callouts(prims, P, bx, dw["hole_callouts"])
     # 右列：技术要求 + GD&T + 属性摘要
     rx0, rx1 = 258.0, PAGE_W - 14.0
     y = 26.0
@@ -710,7 +865,8 @@ def compose_sheets(dw: dict) -> list[dict]:
     y += 5.5
     info = [("外形尺寸", "%.1f × %.1f × %.1f mm" % tuple(bbox)), ("体积", "%.2f cm³" % title["volume_cm3"]),
             ("估算质量", "%.1f g" % title["weight_g"]), ("特征边 / 三角面", "%d / %d" % (dw["edge_count"], dw["triangles"])),
-            ("孔特征数", "%d 组 %d 个" % (len(dw["holes"]), sum(h["count"] for h in dw["holes"])))]
+            ("孔特征数", "%d 组 %d 个" % (len(dw["holes"]), sum(h["count"] for h in dw["holes"]))),
+            ("自动尺寸", "%d 视图链式标注" % len(dw.get("auto_dims") or {}))]
     for k, v in info:
         prims.append(_txt("%s：%s" % (k, v), rx0, y, 3.0, "TEXT"))
         y += 5.0

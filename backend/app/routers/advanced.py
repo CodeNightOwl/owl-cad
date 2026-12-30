@@ -970,10 +970,26 @@ def _assembly_payload(items: list[dict], mates: list[dict], db, user, check: boo
     cen_acc = [0.0, 0.0, 0.0]
     gmin, gmax = None, None
     density_default = 0.001  # g/mm3 (~1.0 g/cm3)
+    import numpy as _np
+    mom_acc = _np.zeros((3, 3))
+    grp_acc: dict[str, dict] = {}
     for it in geo:
         mp = it["_props"]
         dens = float(it.get("density") or 1.0) * 0.001  # g/cm3 -> g/mm3
         mass = mp["volume_mm3"] * dens
+        iner = [[float(v) * dens for v in row] for row in (mp.get("inertia") or [[0.0] * 3 for _ in range(3)])]
+        princ = [round(float(v) * dens, 2) for v in (mp.get("principal") or [0.0, 0.0, 0.0])]
+        c_i = _np.array(mp["centroid"], dtype=float)
+        mom_acc += _np.array(iner) + mass * (float(c_i @ c_i) * _np.eye(3) - _np.outer(c_i, c_i))
+        grp = str(it.get("group") or "").strip()[:80]
+        if grp:
+            ga = grp_acc.setdefault(grp, {"name": grp, "count": 0, "volume_cm3": 0.0, "mass_g": 0.0,
+                                          "_c": _np.zeros(3), "_ids": []})
+            ga["count"] += 1
+            ga["volume_cm3"] += mp["volume_mm3"] / 1000.0
+            ga["mass_g"] += mass
+            ga["_c"] += c_i * mass
+            ga["_ids"].append(it["id"])
         total_vol += mp["volume_mm3"]
         total_mass += mass
         for k in range(3):
@@ -990,7 +1006,14 @@ def _assembly_payload(items: list[dict], mates: list[dict], db, user, check: boo
             "rz": float(it.get("rz", 0) or 0), "visible": bool(it.get("visible", True)),
             "volume_cm3": round(mp["volume_mm3"] / 1000.0, 3), "area_cm2": round(mp["area_mm2"] / 100.0, 2),
             "mass_g": round(mass, 2), "centroid": mp["centroid"], "bbox": mp.get("bbox"),
+            "inertia": [[round(v, 2) for v in row] for row in iner], "principal": princ,
             "center": it.get("_center"), "feats": it.get("_feats") or [],
+            "group": str(it.get("group") or "").strip()[:80],
+            # 零件属性（用于装配明细 BOM）
+            "part_no": str(it.get("part_no") or "").strip()[:80],
+            "material": str(it.get("material") or "").strip()[:80],
+            "supplier": str(it.get("supplier") or "").strip()[:80],
+            "note": str(it.get("note") or "").strip()[:200],
         })
     inter = []
     if check:
@@ -1002,12 +1025,88 @@ def _assembly_payload(items: list[dict], mates: list[dict], db, user, check: boo
                     inter.append({"a": a["id"], "b": b["id"], "a_name": res_items[i]["name"], "b_name": res_items[j]["name"],
                                   "volume_mm3": r["volume_mm3"], "bbox": r.get("bbox")})
     total_cen = [round(cen_acc[k] / total_mass, 3) for k in range(3)] if total_mass > 1e-9 else [0, 0, 0]
+    # 总惯性张量平移到总质心（平行轴定理）
+    tc = _np.array(total_cen, dtype=float)
+    mom_acc = mom_acc - total_mass * (float(tc @ tc) * _np.eye(3) - _np.outer(tc, tc))
+    mom_acc = 0.5 * (mom_acc + mom_acc.T)
+    try:
+        t_princ = _np.sort(_np.maximum(0.0, _np.linalg.eigvalsh(mom_acc)))
+    except Exception:  # noqa: BLE001
+        t_princ = _np.diag(mom_acc)
+    groups = []
+    for g in grp_acc.values():
+        gc = [round(float(x), 3) for x in (g["_c"] / g["mass_g"])] if g["mass_g"] > 1e-9 else [0, 0, 0]
+        groups.append({"name": g["name"], "count": g["count"], "volume_cm3": round(g["volume_cm3"], 3),
+                       "mass_g": round(g["mass_g"], 2), "centroid": gc, "ids": g["_ids"]})
     return {
         "items": res_items, "mates": mates or [], "interferences": inter,
         "total": {"count": len(res_items), "volume_cm3": round(total_vol / 1000.0, 3), "mass_g": round(total_mass, 2),
-                  "centroid": total_cen, "bbox": {"min": gmin or [0, 0, 0], "max": gmax or [0, 0, 0]}},
+                  "centroid": total_cen, "bbox": {"min": gmin or [0, 0, 0], "max": gmax or [0, 0, 0]},
+                  "inertia": [[round(float(v), 2) for v in row] for row in mom_acc.tolist()],
+                  "principal": [round(float(v), 2) for v in t_princ]},
+        "groups": groups,
         "ok": len(inter) == 0,
+        "bom": assembly_bom(res_items),
     }
+
+
+def assembly_bom(items: list[dict]) -> list[dict]:
+    """按图号/名称/材料/密度/来源版本归类装配零件，生成明细表行（同规格合并数量）。"""
+    groups: dict[tuple, dict] = {}
+    for it in items or []:
+        if not it.get("visible", True):
+            continue
+        part_no = str(it.get("part_no") or "").strip()
+        name = str(it.get("name") or it.get("ref_name") or "").strip()
+        material = str(it.get("material") or "").strip()
+        supplier = str(it.get("supplier") or "").strip()
+        dens = round(float(it.get("density") or 1.0), 4)
+        key = (part_no, name, material, supplier, it.get("project"), int(it.get("version") or 0), dens)
+        g = groups.get(key)
+        if g is None:
+            g = {
+                "part_no": part_no, "name": name, "material": material, "supplier": supplier,
+                "project": it.get("project"), "version": int(it.get("version") or 0),
+                "ref_name": it.get("ref_name") or "", "density": dens,
+                "qty": 0, "mass_g": round(float(it.get("mass_g") or 0.0), 2),
+                "volume_cm3": round(float(it.get("volume_cm3") or 0.0), 3),
+                "note": str(it.get("note") or "").strip(),
+            }
+            groups[key] = g
+        g["qty"] += 1
+    rows = []
+    for i, g in enumerate(sorted(groups.values(), key=lambda x: (x["part_no"] == "", x["part_no"], x["name"])), 1):
+        total_mass = round(g["mass_g"] * g["qty"], 2)
+        rows.append({
+            "no": i, "part_no": g["part_no"], "name": g["name"], "qty": g["qty"],
+            "material": g["material"], "supplier": g["supplier"], "density": g["density"],
+            "unit_mass_g": g["mass_g"], "total_mass_g": total_mass, "mass_g": g["mass_g"],
+            "volume_cm3": g["volume_cm3"], "total_volume_cm3": round(g["volume_cm3"] * g["qty"], 3),
+            "note": g["note"], "project": g["project"], "version": g["version"], "ref_name": g["ref_name"],
+            "spec": (g["ref_name"] + " v%d" % g["version"]) if g["ref_name"] else "",
+        })
+    return rows
+
+
+@router.get("/projects/{pid}/assembly/bom.csv")
+def assembly_bom_csv(pid: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = get_owned(db, user, pid)
+    cfg = get_setting(db, p.id, "assembly", {"items": [], "mates": []}) or {"items": [], "mates": []}
+    try:
+        out = _assembly_payload(cfg.get("items") or [], [], db, user, check=False)
+        rows = out.get("bom") or []
+    except HTTPException:
+        rows = []
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["序号", "图号", "名称", "数量", "材料", "供应来源", "密度(g/cm³)", "单重(g)", "总重(g)", "单件体积(cm³)", "来源项目/版本", "备注"])
+    for r in rows:
+        w.writerow([r["no"], r["part_no"], r["name"], r["qty"], r["material"], r["supplier"], r["density"],
+                    r["unit_mass_g"], r["total_mass_g"], r["volume_cm3"], r["spec"], r["note"]])
+    tot = round(sum(float(r["total_mass_g"] or 0) for r in rows), 2)
+    w.writerow(["合计", "", "%d 项" % len(rows), sum(int(r["qty"] or 0) for r in rows), "", "", "", "", tot, "", "", ""])
+    return Response(content="\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="assembly_bom.csv"'})
 
 
 @router.get("/projects/{pid}/assembly")
@@ -1017,7 +1116,7 @@ def assembly_get(pid: str, user: User = Depends(get_current_user), db: Session =
     try:
         data = _assembly_payload(cfg.get("items") or [], cfg.get("mates") or [], db, user)
     except HTTPException:
-        data = {"items": [], "mates": cfg.get("mates") or [], "interferences": [], "total": {"count": 0, "volume_cm3": 0, "mass_g": 0, "centroid": [0, 0, 0], "bbox": {"min": [0, 0, 0], "max": [0, 0, 0]}}, "ok": True}
+        data = {"items": [], "mates": cfg.get("mates") or [], "interferences": [], "total": {"count": 0, "volume_cm3": 0, "mass_g": 0, "centroid": [0, 0, 0], "bbox": {"min": [0, 0, 0], "max": [0, 0, 0]}}, "ok": True, "bom": []}
     data["saved"] = cfg
     # 可添加的项目列表
     rows = db.query(Project).filter(Project.user_id == user.id).order_by(Project.updated_at.desc()).all()

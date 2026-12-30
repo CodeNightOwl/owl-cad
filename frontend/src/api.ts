@@ -655,6 +655,39 @@ export interface AssemblyItem {
   center?: number[]
   /** 从 STEP 提取的面级配合特征：完整圆柱面（孔/凸台）与平面 */
   feats?: AssemblyFeature[]
+  /** 图号 / 零件号（用于 BOM 归类） */
+  part_no?: string
+  /** 材料（如 6061-T6 / PLA） */
+  material?: string
+  /** 供应来源 / 供应商 */
+  supplier?: string
+  /** 备注 */
+  note?: string
+  /** 子装配 / 分组名（同组零件拖拽时整体移动） */
+  group?: string
+  /** 惯性张量（质心处，g·mm²）与主惯性矩 */
+  inertia?: number[][]
+  principal?: number[]
+}
+
+export interface AssemblyBomRow {
+  no: number
+  part_no: string
+  name: string
+  qty: number
+  material: string
+  supplier: string
+  density?: number
+  unit_mass_g: number
+  total_mass_g: number
+  mass_g?: number
+  volume_cm3: number
+  total_volume_cm3?: number
+  note: string
+  project?: string
+  version?: number
+  ref_name?: string
+  spec?: string
 }
 
 export interface AssemblyFeature {
@@ -694,10 +727,28 @@ export interface AssemblyPayload {
   items: AssemblyItem[]
   mates: AssemblyMate[]
   interferences: AssemblyInterference[]
-  total: { count: number; volume_cm3: number; mass_g: number; centroid?: number[]; bbox?: { min: number[]; max: number[] } }
+  total: {
+    count: number
+    volume_cm3: number
+    mass_g: number
+    centroid?: number[]
+    bbox?: { min: number[]; max: number[] }
+    inertia?: number[][]
+    principal?: number[]
+  }
   ok: boolean
   saved: { items: AssemblyItem[]; mates: AssemblyMate[] }
   projects: Array<{ id: string; name: string; version: number; category: string }>
+  /** 装配明细表（同图号/名称/材料合并数量） */
+  bom?: AssemblyBomRow[]
+  /** 子装配 / 分组汇总 */
+  groups?: Array<{ name: string; count: number; volume_cm3: number; mass_g: number; centroid: number[]; ids: string[] }>
+}
+
+export interface SketchViolation {
+  index: number
+  type: string
+  residual: number
 }
 
 export interface SheetBendIn {

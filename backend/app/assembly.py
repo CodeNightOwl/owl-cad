@@ -32,7 +32,8 @@ def transform(tris: np.ndarray, item: dict) -> np.ndarray:
 
 def mass_props(tris: np.ndarray) -> dict:
     if len(tris) == 0:
-        return {"volume_mm3": 0.0, "area_mm2": 0.0, "centroid": [0, 0, 0], "bbox": None}
+        return {"volume_mm3": 0.0, "area_mm2": 0.0, "centroid": [0, 0, 0], "bbox": None,
+                "inertia": [[0.0] * 3 for _ in range(3)], "principal": [0.0, 0.0, 0.0]}
     v0 = tris[:, 0]
     cr = np.cross(tris[:, 1], tris[:, 2])
     vol6 = float(np.einsum("ij,ij->i", v0, cr).sum())
@@ -44,9 +45,26 @@ def mass_props(tris: np.ndarray) -> dict:
     area = float(np.linalg.norm(np.cross(tris[:, 1] - v0, tris[:, 2] - v0), axis=1).sum() / 2.0)
     flat = tris.reshape(-1, 3)
     bmin, bmax = flat.min(axis=0), flat.max(axis=0)
+    # 惯性张量（有符号四面体积分，单位密度 mm⁵），再平移到质心
+    v1, v2 = tris[:, 1], tris[:, 2]
+    ss = v0 + v1 + v2
+    cov = ((sign * np.einsum("ij,ij->i", v0, cr) / 120.0)[:, None, None] * (
+        v0[:, :, None] * v0[:, None, :] + v1[:, :, None] * v1[:, None, :]
+        + v2[:, :, None] * v2[:, None, :] + ss[:, :, None] * ss[:, None, :])).sum(axis=0)
+    ii = np.eye(3)
+    i_origin = np.trace(cov) * ii - cov
+    c2 = float(np.dot(cen, cen))
+    i_cen = i_origin - vol * (c2 * ii - np.outer(cen, cen))
+    i_cen = 0.5 * (i_cen + i_cen.T)
+    try:
+        principal = np.sort(np.maximum(0.0, np.linalg.eigvalsh(i_cen)))
+    except Exception:  # noqa: BLE001
+        principal = np.diag(i_cen)
     return {"volume_mm3": round(vol, 3), "area_mm2": round(area, 3),
             "centroid": [round(float(x), 3) for x in cen],
-            "bbox": {"min": [round(float(x), 3) for x in bmin], "max": [round(float(x), 3) for x in bmax]}}
+            "bbox": {"min": [round(float(x), 3) for x in bmin], "max": [round(float(x), 3) for x in bmax]},
+            "inertia": [[round(float(i_cen[i, j]), 2) for j in range(3)] for i in range(3)],
+            "principal": [round(float(x), 2) for x in principal]}
 
 
 def _inside_mask(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
