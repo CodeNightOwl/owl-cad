@@ -5,7 +5,7 @@ import { downloadFile, fmtNum } from '../../api'
 import StlViewer from '../StlViewer.vue'
 import Icon from '../Icon.vue'
 
-const props = defineProps<{ info: PreviewInfo; title?: string; code?: string; busy?: boolean; canApply?: boolean; applyLabel?: string }>()
+const props = defineProps<{ info: PreviewInfo; title?: string; code?: string; busy?: boolean; canApply?: boolean; applyLabel?: string; inline?: boolean }>()
 const emit = defineEmits<{ (e: 'apply'): void; (e: 'close'): void }>()
 
 const showCode = ref(false)
@@ -48,13 +48,13 @@ async function dl(kind: 'stl' | 'step') {
 </script>
 
 <template>
-  <div class="pv">
+  <div class="pv" :class="{ inline }">
     <div class="pv-head">
       <Icon name="eye" :size="14" />
       <b class="ellipsis" :title="title">{{ title || '修改预览' }}</b>
       <button class="btn btn-sm btn-icon btn-ghost" title="关闭预览" @click="emit('close')"><Icon name="close" :size="14" /></button>
     </div>
-    <div class="pv-view">
+    <div v-if="!inline" class="pv-view">
       <StlViewer :url="info.stl_url" />
     </div>
     <div class="pv-stats">
@@ -91,4 +91,14 @@ async function dl(kind: 'stl' | 'step') {
 .pv-code { margin: 0; flex: 0 1 160px; min-height: 60px; overflow: auto; background: #05080f; border: 1px solid var(--border-strong); border-radius: 10px; padding: 8px 10px; font-size: 11.5px; line-height: 1.5; color: #cbd5e1; }
 .pv-code i { display: block; font-style: normal; white-space: pre; }
 .pv-note { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-3); }
+
+/* 内联模式：不渲染独立 3D 视口（预览直接显示在 3D 主视图），仅保留统计与操作条 */
+.pv.inline { height: auto; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); flex-shrink: 0; }
+.pv.inline .pv-head { font-size: 12.5px; }
+.pv.inline .pv-stats { display: flex; flex-wrap: wrap; gap: 4px; }
+.pv.inline .pv-stat { flex-direction: row; align-items: baseline; gap: 4px; padding: 3px 7px; }
+.pv.inline .pv-stat b { font-size: 12px; }
+.pv.inline .pv-actions { flex-wrap: wrap; align-items: center; gap: 5px; }
+.pv.inline .pv-apply { flex: 0 1 auto; }
+.pv.inline .pv-code { flex: 0 1 auto; width: 100%; max-height: 140px; }
 </style>

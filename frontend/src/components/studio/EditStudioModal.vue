@@ -46,6 +46,8 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'applied', r: any): void
   (e: 'appearance', ap: Partial<Appearance> | null): void
+  // 预览内容变化时通知工作区：主 3D 视图直接显示预览 STL（null 表示恢复当前版本）
+  (e: 'preview', pv: StudioPreview | null): void
 }>()
 
 interface TabDef { key: string; label: string; icon: string; hint: string; comp: Component }
@@ -90,6 +92,8 @@ const pv = ref<StudioPreview | null>(null)
 const applying = ref(false)
 // 切换页签时清空预览，避免在别的页签误应用上一个页签的修改
 watch(tab, () => { if (!applying.value) pv.value = null })
+// 预览内容变化 → 通知工作区把主 3D 视图切到预览 STL（或恢复当前版本）
+watch(pv, (v) => emit('preview', v))
 const op = ref<string>(props.initialOp || 'fillet')
 watch(() => props.initialOp, (v) => { if (v) { op.value = v; tab.value = 'direct' } })
 watch(() => props.initialTab, (v) => { if (v && TABS.some((t) => t.key === v)) tab.value = v })
@@ -156,6 +160,36 @@ function clearPreview() {
   pv.value = null
 }
 
+// 面板收起 / 展开（与特征树一致，收起后在左侧留一个小按钮）
+const collapsed = ref(false)
+function expand() {
+  collapsed.value = false
+}
+// 拖动右边缘调整面板宽度
+const dockW = ref(480)
+try {
+  const w = Number(localStorage.getItem('owl-studio-w'))
+  if (w >= 340 && w <= 900) dockW.value = w
+} catch { /* ignore */ }
+function startResize(e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  const sx = e.clientX
+  const sw = dockW.value
+  const move = (ev: PointerEvent) => {
+    const maxW = Math.max(340, (window.innerWidth || 1440) - 24)
+    dockW.value = Math.round(Math.max(340, Math.min(900, maxW, sw + ev.clientX - sx)))
+  }
+  const up = () => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    try { localStorage.setItem('owl-studio-w', String(dockW.value)) } catch { /* ignore */ }
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+}
+
+const rootEl = ref<HTMLElement | null>(null)
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (applying.value) return
@@ -165,131 +199,160 @@ function onKey(e: KeyboardEvent) {
     pv.value = null
     return
   }
-  // 若焦点在输入框且非空，仅退出输入
+  // 若焦点在输入框，仅退出输入
   const el = e.target as HTMLElement | null
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
     el.blur()
     e.preventDefault()
     return
   }
-  emit('close')
+  // 非模态浮动面板：仅当焦点在面板内（或页面上无焦点）时 Esc 才关闭，避免影响 3D 视区操作
+  const active = document.activeElement
+  if (active === document.body || (rootEl.value && rootEl.value.contains(active))) emit('close')
 }
 onMounted(() => window.addEventListener('keydown', onKey, true))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey, true)
+  emit('preview', null)
+})
 
-defineExpose({ clearPreview })
+defineExpose({ clearPreview, expand, applyPreview })
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="modal-mask st-mask" @click.self="emit('close')">
-      <div class="modal studio" role="dialog" aria-label="高级编辑工作室">
-        <div class="modal-head">
-          <Icon name="sliders" :size="18" />
-          <h3>高级编辑工作室</h3>
-          <span class="badge badge-brand">当前 v{{ version }}</span>
-          <button class="btn btn-sm btn-icon btn-ghost" title="关闭" @click="emit('close')"><Icon name="close" :size="16" /></button>
-        </div>
-        <div class="st-body">
-          <nav class="st-nav">
-            <button
-              v-for="t in TABS" :key="t.key" class="st-tab" :class="{ active: tab === t.key }"
-              :title="t.hint" @click="tab = t.key"
-            >
-              <Icon :name="t.icon" :size="17" />
-              <span>{{ t.label }}</span>
-            </button>
-          </nav>
-          <section class="st-main">
-            <div class="st-title">
-              <b>{{ curTab.label }}</b>
-              <span class="dim">{{ curTab.hint }}</span>
-            </div>
-            <div class="st-scroll">
-              <KeepAlive>
-                <component :is="curTab.comp" v-if="visited.has(tab)" :key="curTab.key" v-bind="extraProps" />
-              </KeepAlive>
-            </div>
-          </section>
-          <aside class="st-pv">
-            <PreviewBox
-              v-if="pv"
-              :info="pv.preview"
-              :title="pv.title"
-              :code="pv.code"
-              :busy="applying"
-              :can-apply="pv.canApply"
-              :apply-label="pv.applyLabel"
-              @apply="applyPreview"
-              @close="pv = null"
-            />
-            <div v-else class="pv-empty">
-              <Icon name="cubeview" :size="28" />
-              <b>预览区</b>
-              <p>在左侧做出修改后点击「预览」，<br />这里会显示新模型的立体效果与尺寸。<br />确认无误再点「应用为新版本」，<br />不会影响当前版本。</p>
-            </div>
-          </aside>
-        </div>
+  <div ref="rootEl" class="studio-dock" :class="{ collapsed }">
+    <div v-show="!collapsed" class="studio-panel" :style="{ width: dockW + 'px' }" role="region" aria-label="高级编辑工作室">
+      <div class="sd-head">
+        <Icon name="sliders" :size="16" />
+        <b>高级编辑工作室</b>
+        <span class="badge badge-brand">v{{ version }}</span>
+        <span v-if="pv" class="sd-pv-flag" title="主 3D 视图正在显示未应用的修改预览"><i></i>预览中</span>
+        <span class="sd-grow"></span>
+        <button class="btn btn-sm btn-icon btn-ghost" :title="'收起工作室（Esc 关闭）'" @click="collapsed = true"><Icon name="back" :size="15" /></button>
+        <button class="btn btn-sm btn-icon btn-ghost" title="关闭工作室" @click="emit('close')"><Icon name="close" :size="15" /></button>
       </div>
+      <div class="sd-body">
+        <nav class="st-nav">
+          <button
+            v-for="t in TABS" :key="t.key" class="st-tab" :class="{ active: tab === t.key }"
+            :title="t.hint" @click="tab = t.key"
+          >
+            <Icon :name="t.icon" :size="16" />
+            <span>{{ t.label }}</span>
+          </button>
+        </nav>
+        <section class="sd-main">
+          <div class="sd-title">
+            <b>{{ curTab.label }}</b>
+            <span class="dim" :title="curTab.hint">{{ curTab.hint }}</span>
+          </div>
+          <div class="st-scroll">
+            <KeepAlive>
+              <component :is="curTab.comp" v-if="visited.has(tab)" :key="curTab.key" v-bind="extraProps" />
+            </KeepAlive>
+          </div>
+        </section>
+      </div>
+      <PreviewBox
+        v-if="pv"
+        inline
+        :info="pv.preview"
+        :title="pv.title"
+        :code="pv.code"
+        :busy="applying"
+        :can-apply="pv.canApply"
+        :apply-label="pv.applyLabel"
+        @apply="applyPreview"
+        @close="clearPreview"
+      />
+      <div v-else class="sd-tip"><Icon name="cubeview" :size="12" />修改后点「预览」，效果直接在主 3D 视图实时显示，确认后再应用为新版本</div>
+      <div class="sd-resize" title="拖动调整面板宽度" @pointerdown="startResize"></div>
     </div>
-  </Teleport>
+    <button v-if="collapsed" class="sd-open" title="展开高级编辑工作室" @click="collapsed = false">
+      <Icon name="sliders" :size="15" /><span>高级编辑</span>
+      <i v-if="pv" class="sd-open-dot"></i>
+    </button>
+  </div>
 </template>
 
 <style scoped>
-.studio {
-  width: 90vw; max-width: 90vw; height: min(880px, 93vh); max-height: 93vh; padding: 0;
+/* 浮动工作室：停靠在 3D 视区左侧（与特征树同位），不遮挡右侧 3D 交互 */
+.studio-dock {
+  position: absolute; left: 12px; top: 12px; bottom: 12px; z-index: 8;
+  display: flex; flex-direction: column; align-items: flex-start;
+  max-width: calc(100% - 24px); pointer-events: none;
 }
-.studio .modal-head :deep(svg) { color: var(--brand-2); }
-.studio .modal-head h3 { flex: 0 0 auto; }
-.st-body { flex: 1; min-height: 0; display: flex; }
+.studio-panel {
+  position: relative; pointer-events: auto; height: 100%; min-height: 0; max-width: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 14px; border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(10, 15, 29, 0.9); backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+}
+.sd-head {
+  display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 6px 0 12px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.sd-head > :deep(svg) { color: var(--brand-2); flex-shrink: 0; }
+.sd-head b { font-size: 13.5px; font-weight: 650; white-space: nowrap; }
+.sd-head .badge { flex-shrink: 0; }
+.sd-grow { flex: 1; min-width: 0; }
+.sd-head .btn-icon { width: 28px; height: 28px; flex-shrink: 0; }
+.sd-pv-flag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #fcd34d; white-space: nowrap; }
+.sd-pv-flag i { width: 6px; height: 6px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 6px #fbbf24; }
+.sd-body { flex: 1; min-height: 0; display: flex; }
 .st-nav {
-  width: 104px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 10px 8px;
-  display: flex; flex-direction: column; gap: 4px; overflow-y: auto; background: rgba(255, 255, 255, 0.015);
+  width: 88px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 6px 5px;
+  display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: rgba(255, 255, 255, 0.015);
+  scrollbar-width: thin;
 }
 .st-tab {
-  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 4px;
-  border-radius: 11px; border: 1px solid transparent; background: transparent; color: var(--text-2);
-  font-size: 12px; cursor: pointer; transition: background 0.16s, color 0.16s, border-color 0.16s;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px; flex-shrink: 0;
+  border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-size: 11.5px; cursor: pointer; transition: background 0.16s, color 0.16s, border-color 0.16s; white-space: nowrap;
 }
 .st-tab:hover { background: rgba(148, 163, 184, 0.08); color: var(--text); }
 .st-tab.active { background: var(--brand-soft); border-color: var(--brand-line); color: #cdd5ff; }
-.st-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.st-title {
-  display: flex; align-items: baseline; gap: 10px; padding: 12px 16px 8px; flex-shrink: 0;
+.sd-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.sd-title {
+  display: flex; align-items: baseline; gap: 8px; padding: 9px 12px 7px; flex-shrink: 0;
   border-bottom: 1px solid var(--border);
 }
-.st-title b { font-size: 14.5px; flex-shrink: 0; }
-.st-title span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.st-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 16px 20px; min-height: 0; }
-.st-pv {
-  width: 320px; flex-shrink: 0; border-left: 1px solid var(--border); padding: 12px;
-  display: flex; flex-direction: column; min-height: 0; background: rgba(255, 255, 255, 0.015);
+.sd-title b { font-size: 13.5px; flex-shrink: 0; }
+.sd-title span { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.st-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 12px 18px; min-height: 0; }
+.sd-tip {
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 7px 10px;
+  border-top: 1px solid var(--border); background: rgba(255, 255, 255, 0.02);
+  font-size: 11.5px; color: var(--text-3); line-height: 1.5;
 }
-.pv-empty {
-  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  text-align: center; color: var(--text-3); gap: 8px; padding: 20px 12px;
-  border: 1px dashed var(--border-strong); border-radius: 14px;
+.sd-tip :deep(svg) { color: var(--brand-2); flex-shrink: 0; }
+.sd-resize { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.sd-resize:hover { background: linear-gradient(90deg, transparent, rgba(125, 211, 252, 0.28)); }
+.sd-open {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px;
+  border-radius: 10px; border: 1px solid rgba(129, 140, 248, 0.35); background: rgba(10, 15, 29, 0.84);
+  backdrop-filter: blur(14px) saturate(1.25); -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  color: #dbe4f5; font-size: 12.5px; cursor: pointer; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+  transition: border-color 0.14s, color 0.14s;
 }
-.pv-empty b { color: var(--text-2); font-size: 13.5px; }
-.pv-empty p { margin: 0; font-size: 12px; line-height: 1.8; }
+.sd-open:hover { border-color: rgba(125, 211, 252, 0.6); color: #fff; }
+.sd-open :deep(svg) { color: #a5b4fc; }
+.sd-open-dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 6px #fbbf24; }
 
-@media (max-width: 980px) {
-  .st-pv { width: 270px; }
-}
 @media (max-width: 760px) {
-  .st-body { flex-direction: column; }
+  .studio-dock { left: 8px; right: 8px; top: 8px; bottom: 8px; max-width: none; }
+  .studio-panel { width: 100% !important; max-width: none; }
+  .sd-resize { display: none; }
+  .sd-body { flex-direction: column; }
   .st-nav {
     width: auto; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border);
-    padding: 6px 8px; overflow-x: auto; overflow-y: hidden; flex-shrink: 0;
+    padding: 5px 6px; overflow-x: auto; overflow-y: hidden; flex-shrink: 0;
   }
-  .st-tab { flex-direction: row; flex-shrink: 0; padding: 7px 10px; gap: 5px; font-size: 12.5px; }
-  .st-main { flex: 1 1 50%; }
-  .st-pv { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 42%; min-height: 200px; }
-  .pv-empty { padding: 10px; }
-  .pv-empty p br { display: none; }
-  .st-title { padding: 8px 12px 6px; }
-  .st-title span { display: none; }
-  .st-scroll { padding: 10px 12px 14px; }
+  .st-tab { flex-direction: row; padding: 6px 9px; gap: 4px; font-size: 12px; }
+  .sd-title { padding: 7px 10px 5px; }
+  .sd-title span { display: none; }
+  .st-scroll { padding: 10px 10px 14px; }
 }
 </style>
 

@@ -20,6 +20,7 @@ import AnalysisPanel from '../components/AnalysisPanel.vue'
 import ShareModal from '../components/ShareModal.vue'
 import CompareModal from '../components/CompareModal.vue'
 import EditStudioModal from '../components/studio/EditStudioModal.vue'
+import type { StudioPreview } from '../components/studio/ctx'
 
 const route = useRoute()
 const router = useRouter()
@@ -113,11 +114,16 @@ function usePickInChat() {
   setTab('chat')
   toast('已将拾取元素带入 AI 对话上下文', 'info')
 }
-// v1.3 高级编辑工作室 / 外观覆盖
+// v1.3 高级编辑工作室（左侧浮动面板，预览直接显示在主 3D 视图）/ 外观覆盖
 const studioOpen = ref(false)
 const studioTab = ref('features')
 const studioOp = ref('')
+const studioRef = ref<InstanceType<typeof EditStudioModal> | null>(null)
+// 工作室当前预览（未应用的修改）：非空时主 3D 视图改显示预览 STL
+const studioPv = ref<StudioPreview | null>(null)
 const appearance = ref<Partial<Appearance> | null>(null)
+// 右侧面板（对话/版本/参数/分析/规格）是否向右收起
+const sideCollapsed = ref(false)
 function openStudio(tabKey = 'features', op = '') {
   if (!proj.value) return
   if (previewMode.value) {
@@ -127,10 +133,34 @@ function openStudio(tabKey = 'features', op = '') {
   studioTab.value = tabKey
   studioOp.value = op
   studioOpen.value = true
+  // 若工作室处于收起状态，再次点击「编辑」时自动展开
+  nextTick(() => studioRef.value?.expand())
 }
+function clearStudioPreview() {
+  studioRef.value?.clearPreview()
+  studioPv.value = null
+}
+function onStudioPreview(p: StudioPreview | null) {
+  studioPv.value = p
+  if (p) {
+    // 预览期间主视图不再是当前版本模型：清掉特征树高亮与面/边拾取
+    treeSel.value = null
+    viewerPick.value = null
+    treeRef.value?.clearSelection()
+  }
+}
+// 主 3D 视图实际显示的模型：工作室预览优先（外观方案预览与之互斥）
+const displayViewerUrl = computed<string | null>(() => {
+  const p = studioPv.value
+  if (p && p.preview && p.preview.stl_url && !previewMode.value) return p.preview.stl_url
+  return viewerUrl.value
+})
 function closeStudio() {
+  const hadPv = !!studioPv.value
   studioOpen.value = false
+  studioPv.value = null
   studioOp.value = ''
+  if (hadPv) setViewerToCurrent(false)
   loadAppearance()
 }
 async function loadAppearance() {
@@ -148,6 +178,7 @@ function onStudioAppearance(ap: Partial<Appearance> | null) {
 }
 function onStudioApplied(r: ProjectResult | null) {
   if (!r) return
+  studioPv.value = null
   if (r.created && r.detail?.id) {
     studioOpen.value = false
     toast(`已创建新项目「${r.detail.name || ''}」`, 'ok')
@@ -164,7 +195,7 @@ function onStudioApplied(r: ProjectResult | null) {
 const hlOverlay = computed<HighlightSpec | null>(() => {
   const s = treeSel.value
   const p = proj.value
-  if (!s || !s.sids.length || !p || previewMode.value) return null
+  if (!s || !s.sids.length || !p || previewMode.value || studioPv.value) return null
   const base = `/api/projects/${p.id}/versions/${p.current_version}/tree/hl`
   return {
     id: `${p.id}:${p.current_version}:${s.key}:${s.sids.join(',')}`,
@@ -176,7 +207,7 @@ const hlOverlay = computed<HighlightSpec | null>(() => {
 // 3D 视区面/边点选数据（与当前版本 model.stl 同坐标系；预览外观方案时不提供）
 const pickUrl = computed<string | null>(() => {
   const p = proj.value
-  if (!p || previewMode.value) return null
+  if (!p || previewMode.value || studioPv.value) return null
   return `/api/projects/${p.id}/versions/${p.current_version}/pick.bin`
 })
 
@@ -313,6 +344,8 @@ async function initialLoad() {
   viewerPick.value = null
   studioOpen.value = false
   studioOp.value = ''
+  studioPv.value = null
+  sideCollapsed.value = false
   appearance.value = null
   treeCollapsed.value = typeof window !== 'undefined' && window.innerWidth <= 720
   shareOpen.value = false
@@ -422,6 +455,7 @@ function onPreview(c: Concept) {
     return
   }
   previewingId.value = c.id
+  clearStudioPreview()
   treeSel.value = null
   viewerPick.value = null
   previewMode.value = { conceptId: c.id, label: `外观方案 · ${c.spec?.product || '#' + c.id}` }
@@ -443,6 +477,7 @@ async function onRestore(version: number) {
   try {
     const r = await api.post<{ ok: boolean; reply: string; changed: boolean; version: VersionInfo }>(`/api/projects/${pid.value}/restore`, { version })
     if (r.changed) {
+      clearStudioPreview()
       await loadProject(true)
       toast(r.reply || `已恢复到版本 v${version}`, 'ok')
     } else {
@@ -458,6 +493,7 @@ async function onRestore(version: number) {
 async function onCodeDone(v: VersionInfo) {
   modal.value = ''
   mPane.value = 'model'
+  clearStudioPreview()
   try {
     await loadProject(true)
   } catch { /* ignore */ }
@@ -593,6 +629,7 @@ function onParamRebuilding(on: boolean) {
 
 async function onParamUpdated(resp: ParamApplyResp) {
   previewMode.value = null
+  clearStudioPreview()
   if (resp.detail) {
     proj.value = resp.detail
     setViewerToCurrent(!!resp.changed)
@@ -745,9 +782,9 @@ onMounted(initialLoad)
       <div class="ws-body">
         <section class="stage" :class="{ 'm-hide': mPane !== 'model' }">
           <div class="viewer-card card">
-            <StlViewer ref="viewerRef" :url="viewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" :appearance="appearance" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" @section="viewerSection = $event" />
+            <StlViewer ref="viewerRef" :url="displayViewerUrl" :loading="busy || loading || paramRebuilding" :highlight="hlOverlay" :pick-url="pickUrl" :appearance="appearance" @loaded="onViewerDone" @error="onViewerDone" @pick="onViewerPick" @section="viewerSection = $event" />
             <!-- 浮动模型树（UG / Pro/E 风格，停靠 3D 视区左侧） -->
-            <div v-if="!previewMode" class="tree-dock" :class="{ collapsed: treeCollapsed }">
+            <div v-if="!previewMode && !studioOpen" class="tree-dock" :class="{ collapsed: treeCollapsed }">
               <div v-show="!treeCollapsed" class="tree-dock-panel">
                 <FeatureTreePanel ref="treeRef" :pid="proj.id" :version="proj.current_version" @select="onTreeSelect" @collapse="treeCollapsed = true" />
               </div>
@@ -757,7 +794,7 @@ onMounted(initialLoad)
               </button>
             </div>
             <!-- 拾取动作条：点选 3D 模型的面/边后出现在右上角 -->
-            <div v-if="viewerPick && !previewMode" class="pick-bar">
+            <div v-if="viewerPick && !previewMode && !studioPv" class="pick-bar">
               <span class="pick-info" :title="viewerPick.tags && viewerPick.tags.length ? '标签：' + viewerPick.tags.join('、') : undefined">
                 <Icon name="target" :size="13" />
                 <b>{{ pickLabel }}</b>
@@ -802,6 +839,26 @@ onMounted(initialLoad)
               <span class="badge badge-brand"><Icon name="eye" :size="13" />正在预览 {{ previewMode.label }}（非当前结构模型）</span>
               <button class="btn btn-sm" @click="backToCurrent"><Icon name="back" :size="14" />返回当前模型</button>
             </div>
+            <!-- 工作室预览标记：主 3D 视图正在显示未应用的修改 -->
+            <div v-if="studioPv && !previewMode" class="pv-flag" title="当前 3D 视图显示的是高级编辑工作室的预览，尚未应用为新版本">
+              <Icon name="eye" :size="13" /><b>预览中</b><span class="dim">{{ studioPv.title || '未应用的修改' }}</span>
+            </div>
+            <!-- 高级编辑工作室：左侧浮动面板（与特征树同位，不遮挡右侧 3D 操作） -->
+            <EditStudioModal
+              v-if="studioOpen"
+              ref="studioRef"
+              :pid="proj.id"
+              :version="proj.current_version"
+              :versions="proj.versions"
+              :pick="studioPv ? null : viewerPick"
+              :initial-tab="studioTab"
+              :initial-op="studioOp"
+              :appearance="appearance"
+              @close="closeStudio"
+              @applied="onStudioApplied"
+              @appearance="onStudioAppearance"
+              @preview="onStudioPreview"
+            />
           </div>
 
           <div class="stats card">
@@ -828,13 +885,14 @@ onMounted(initialLoad)
           </div>
         </section>
 
-        <aside class="side card" :class="{ 'm-hide': mPane !== 'panel' }">
+        <aside v-show="!sideCollapsed" class="side card" :class="{ 'm-hide': mPane !== 'panel' }">
           <div class="tabs">
             <button :class="{ on: tab === 'chat' }" title="AI 对话修改模型" @click="setTab('chat')"><Icon name="chat" :size="15" /><span>对话</span></button>
             <button :class="{ on: tab === 'versions' }" title="版本历史" @click="setTab('versions')"><Icon name="history" :size="15" /><span>版本</span><em>{{ proj.versions.length }}</em></button>
             <button :class="{ on: tab === 'params' }" title="参数化驱动：拖动滑块直接改尺寸并重新生成" @click="setTab('params')"><Icon name="sliders" :size="15" /><span>参数</span></button>
             <button :class="{ on: tab === 'analysis' }" title="材料 / 工艺 / 成本 / DFM 分析与审图报告" @click="setTab('analysis')"><Icon name="flask" :size="15" /><span>分析</span></button>
             <button :class="{ on: tab === 'spec' }" title="外观方案规格" @click="setTab('spec')"><Icon name="doc" :size="15" /><span>规格</span></button>
+            <button class="side-toggle" title="向右收起面板" @click="sideCollapsed = true"><Icon name="chevron" :size="14" /></button>
           </div>
           <div class="side-body">
             <ChatPanel
@@ -937,6 +995,12 @@ onMounted(initialLoad)
             </div>
           </div>
         </aside>
+        <!-- 右侧面板收起后的窄条，点击展开 -->
+        <button v-if="sideCollapsed" class="side-open" title="展开右侧面板（对话 / 版本 / 参数 / 分析 / 规格）" @click="sideCollapsed = false">
+          <Icon name="chevron" :size="14" style="transform: rotate(180deg)" />
+          <span>展开面板</span>
+          <i v-if="busy" class="side-open-dot"></i>
+        </button>
       </div>
 
       <!-- 2D 工程图 -->
@@ -992,21 +1056,6 @@ onMounted(initialLoad)
         :code="proj.code"
         @close="modal = ''"
         @done="onCodeDone"
-      />
-
-      <!-- 高级编辑工作室（v1.3） -->
-      <EditStudioModal
-        v-if="studioOpen"
-        :pid="proj.id"
-        :version="proj.current_version"
-        :versions="proj.versions"
-        :pick="viewerPick"
-        :initial-tab="studioTab"
-        :initial-op="studioOp"
-        :appearance="appearance"
-        @close="closeStudio"
-        @applied="onStudioApplied"
-        @appearance="onStudioAppearance"
       />
 
       <!-- 分享 -->
@@ -1138,6 +1187,21 @@ onMounted(initialLoad)
 .grow-stat > b { display: block; font-weight: 500; color: var(--text-2); font-size: 12.5px; }
 
 .side { width: 440px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: linear-gradient(180deg, rgba(21, 30, 54, 0.88), rgba(11, 17, 32, 0.94)); }
+.side-toggle { flex: 0 0 30px !important; width: 30px; color: var(--text-3) !important; }
+.side-toggle:hover { color: #fff !important; }
+.side-open {
+  flex: 0 0 30px; align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 0; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--border); background: linear-gradient(180deg, rgba(21, 30, 54, 0.88), rgba(11, 17, 32, 0.94));
+  color: var(--text-2); transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+.side-open:hover { border-color: var(--brand-line); color: #fff; background: linear-gradient(180deg, rgba(30, 41, 72, 0.92), rgba(14, 21, 40, 0.96)); }
+.side-open :deep(svg) { color: var(--brand-2); }
+.side-open span { writing-mode: vertical-rl; letter-spacing: 3px; font-size: 12px; font-weight: 600; }
+.side-open-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+.pv-flag { position: absolute; right: 12px; top: 12px; z-index: 7; display: inline-flex; align-items: center; gap: 5px; max-width: calc(100% - 300px); height: 30px; padding: 0 10px; border-radius: 10px; font-size: 12px; color: #fde68a; background: rgba(10, 15, 29, 0.86); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(251, 191, 36, 0.42); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-flag b { font-weight: 650; flex-shrink: 0; }
+.pv-flag span { overflow: hidden; text-overflow: ellipsis; color: #fef3c7; }
 .btn-more { display: inline-flex; align-items: center; gap: 4px; }
 .btn-more.on { background: var(--brand-soft); border-color: var(--brand-line); color: #fff; }
 .more-mask { position: fixed; inset: 0; z-index: 90; }
@@ -1259,6 +1323,8 @@ onMounted(initialLoad)
   .pick-info .mono { display: none; }
   .tree-dock { left: 8px; top: 8px; bottom: 88px; width: min(232px, 52vw); }
   .tree-dock-open { height: 30px; padding: 0 9px; font-size: 12px; }
+  .side-open, .side-toggle { display: none !important; }
+  .pv-flag { left: 8px; right: 8px; top: 8px; max-width: none; }
 
   .stats {
     flex-wrap: nowrap; gap: 0; padding: 8px 2px; overflow-x: auto;
