@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, ApiError, type FeatureTree, type FeatureTreeNode, type TreePick, type VersionTreeResp } from '../api'
+import { tr } from '../i18n'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ pid: string; version: number }>()
@@ -49,7 +50,7 @@ async function load(manual = false) {
   } catch (e: any) {
     if (my !== seq) return
     tree.value = null
-    err.value = e instanceof ApiError ? e.message : '加载特征树失败'
+    err.value = e instanceof ApiError ? e.message : tr('加载特征树失败', 'Failed to load feature tree')
   } finally {
     if (my === seq) loading.value = false
   }
@@ -115,10 +116,10 @@ function opGlyph(op?: string): string {
   return op || '·'
 }
 function opName(op?: string): string {
-  if (op === '+') return '加料'
-  if (op === '-') return '切除'
-  if (op === '~') return '修饰'
-  if (op === '&') return '相交'
+  if (op === '+') return tr('加料', 'Add')
+  if (op === '-') return tr('切除', 'Cut')
+  if (op === '~') return tr('修饰', 'Modify')
+  if (op === '&') return tr('相交', 'Intersect')
   return ''
 }
 function iconOf(r: Row): string {
@@ -137,10 +138,10 @@ function iconOf(r: Row): string {
 }
 function rowLabel(r: Row): string {
   const n = r.node
-  if (n.k === 'feat' && n.op === '~') return n.label || '修饰'
+  if (n.k === 'feat' && n.op === '~') return n.label || tr('修饰', 'Modify')
   if (n.label) return n.label
   if (n.fn) return n.fn
-  return '特征'
+  return tr('特征', 'Feature')
 }
 function rowSub(r: Row): string {
   const n = r.node
@@ -152,15 +153,15 @@ function rowTitle(r: Row): string {
   const n = r.node
   const parts: string[] = []
   if (n.doc) parts.push(n.doc)
-  if (n.fn) parts.push('函数：' + n.fn)
-  if (n.line) parts.push('脚本第 ' + n.line + ' 行')
+  if (n.fn) parts.push(tr('函数：', 'Function: ') + n.fn)
+  if (n.line) parts.push(tr('脚本第 ' + n.line + ' 行', 'Script line ' + n.line))
   const sids = subtreeSids(n)
   if (sids.length) {
     const hasKids = !!(n.children && n.children.length)
-    if (n.sid != null) parts.push(hasKids ? '点击高亮该特征及其全部子级' : '点击在 3D 中着色高亮')
-    else parts.push('点击高亮其全部子级特征')
+    if (n.sid != null) parts.push(hasKids ? tr('点击高亮该特征及其全部子级', 'Click to highlight this feature and all its children') : tr('点击在 3D 中着色高亮', 'Click to highlight in 3D'))
+    else parts.push(tr('点击高亮其全部子级特征', 'Click to highlight all of its child features'))
   } else {
-    parts.push('该节点没有可着色的实体几何')
+    parts.push(tr('该节点没有可着色的实体几何', 'This node has no solid geometry to highlight'))
   }
   return parts.join(' · ')
 }
@@ -215,7 +216,7 @@ defineExpose({ clearSelection })
 
 const notice = computed(() => {
   if (!tree.value) return ''
-  return cached.value ? '' : '历史版本特征树由脚本重新解析生成并已缓存。'
+  return cached.value ? '' : tr('历史版本特征树由脚本重新解析生成并已缓存。', 'The historical feature tree was re-parsed from the script and cached.')
 })
 
 const selRow = computed(() => rows.value.find((r) => r.id === selectedKey.value) || null)
@@ -253,38 +254,38 @@ const hlCount = computed(() => {
     <div class="ft-head">
       <div class="ft-title">
         <Icon name="layers" :size="15" />
-        <h4>特征树</h4>
-        <span v-if="tree" class="badge badge-brand tnum">{{ tree.steps || 0 }} 步</span>
+        <h4>{{ tr('特征树', 'Feature Tree') }}</h4>
+        <span v-if="tree" class="badge badge-brand tnum">{{ tr(`${tree.steps || 0} 步`, `${tree.steps || 0} steps`) }}</span>
         <span class="ft-sp"></span>
-        <button class="ft-link" :disabled="loading || !tree" title="全部展开" @click="expandAll">展开</button>
-        <button class="ft-link" :disabled="loading || !tree" title="全部折叠" @click="collapseAll">折叠</button>
-        <button class="ft-refresh" :disabled="loading" title="重新解析" @click="load(true)"><Icon name="refresh" :size="12" /></button>
-        <button class="ft-refresh" title="收起特征树" @click="emit('collapse')"><Icon name="chevron" :size="12" style="transform: rotate(180deg)" /></button>
+        <button class="ft-link" :disabled="loading || !tree" :title="tr('全部展开', 'Expand all')" @click="expandAll">{{ tr('展开', 'Expand') }}</button>
+        <button class="ft-link" :disabled="loading || !tree" :title="tr('全部折叠', 'Collapse all')" @click="collapseAll">{{ tr('折叠', 'Collapse') }}</button>
+        <button class="ft-refresh" :disabled="loading" :title="tr('重新解析', 'Re-parse')" @click="load(true)"><Icon name="refresh" :size="12" /></button>
+        <button class="ft-refresh" :title="tr('收起特征树', 'Collapse feature tree')" @click="emit('collapse')"><Icon name="chevron" :size="12" style="transform: rotate(180deg)" /></button>
       </div>
       <div v-if="selectedKey && selRow" class="ft-sel">
         <span class="ft-sel-dot" :style="{ background: colorOf(selRow) }"></span>
         <span class="ft-sel-txt">{{ rowLabel(selRow) }}</span>
         <span v-if="opName(selRow.node.op) && selRow.node.k === 'feat'" class="ft-tag" :class="'op-' + opKey(selRow.node.op)">{{ opName(selRow.node.op) }}</span>
-        <span v-if="selIds.size > 1" class="ft-sel-cnt">含 {{ selIds.size }} 项</span>
+        <span v-if="selIds.size > 1" class="ft-sel-cnt">{{ tr(`含 ${selIds.size} 项`, `${selIds.size} items`) }}</span>
         <span class="ft-sp"></span>
-        <button class="ft-link" title="清除高亮" @click="pick(selRow)">清除</button>
+        <button class="ft-link" :title="tr('清除高亮', 'Clear highlight')" @click="pick(selRow)">{{ tr('清除', 'Clear') }}</button>
       </div>
     </div>
 
     <div v-if="loading" class="pp-empty">
       <Icon name="activity" :size="22" />
-      <span>正在解析构造历史…</span>
-      <p class="small">历史版本首次查看需重跑一次脚本解析，通常几秒钟</p>
+      <span>{{ tr('正在解析构造历史…', 'Parsing construction history…') }}</span>
+      <p class="small">{{ tr('历史版本首次查看需重跑一次脚本解析，通常几秒钟', 'First view of a historical version re-runs script parsing, which usually takes a few seconds') }}</p>
     </div>
     <div v-else-if="err" class="pp-empty err">
       <Icon name="warn" :size="22" />
       <span>{{ err }}</span>
-      <button class="btn btn-sm" @click="load(true)"><Icon name="refresh" :size="12" />重试</button>
+      <button class="btn btn-sm" @click="load(true)"><Icon name="refresh" :size="12" />{{ tr('重试', 'Retry') }}</button>
     </div>
     <div v-else-if="!tree" class="pp-empty">
       <Icon name="layers" :size="24" />
-      <b>没有可追踪的构造历史</b>
-      <p>该版本脚本可能使用了无法追踪的写法或尚未成功生成模型{{ hintErr ? '：' + hintErr : '。' }}</p>
+      <b>{{ tr('没有可追踪的构造历史', 'No traceable construction history') }}</b>
+      <p>{{ hintErr ? tr('该版本脚本可能使用了无法追踪的写法或尚未成功生成模型：', "This version's script may use untracked constructs or has not yet generated a model: ") + hintErr : tr('该版本脚本可能使用了无法追踪的写法或尚未成功生成模型。', "This version's script may use untracked constructs or has not yet generated a model.") }}</p>
     </div>
     <div v-else class="ft-list">
       <div
@@ -305,7 +306,7 @@ const hlCount = computed(() => {
         <div class="ft-main">
           <div class="ft-line">
             <span class="ft-label">{{ rowLabel(r) }}</span>
-            <span v-if="r.role === 'base'" class="ft-tag base">基体</span>
+            <span v-if="r.role === 'base'" class="ft-tag base">{{ tr('基体', 'Base') }}</span>
             <span v-else-if="r.node.k === 'feat' && opName(r.node.op)" class="ft-tag" :class="'op-' + opKey(r.node.op)">{{ opName(r.node.op) }}</span>
             <span v-if="r.node.line" class="ft-ln mono">L{{ r.node.line }}</span>
           </div>
@@ -316,14 +317,14 @@ const hlCount = computed(() => {
 
     <div v-if="tree" class="ft-foot">
       <div class="ft-legend">
-        <span><i style="background: #34d399"></i>加料</span>
-        <span><i style="background: #f87171"></i>切除</span>
-        <span><i style="background: #a78bfa"></i>修饰</span>
-        <span><i style="background: #38bdf8"></i>基体/零件</span>
+        <span><i style="background: #34d399"></i>{{ tr('加料', 'Add') }}</span>
+        <span><i style="background: #f87171"></i>{{ tr('切除', 'Cut') }}</span>
+        <span><i style="background: #a78bfa"></i>{{ tr('修饰', 'Modify') }}</span>
+        <span><i style="background: #38bdf8"></i>{{ tr('基体/零件', 'Base/Part') }}</span>
       </div>
       <div class="ft-hint muted small">
-        <template v-if="hlCount">点击节点着色高亮，父级连同全部子级一起高亮；再点一次取消{{ notice ? ' · ' + notice : '' }}</template>
-        <template v-else>{{ notice || '当前脚本暂无可着色的特征几何' }}</template>
+        <template v-if="hlCount">{{ tr('点击节点着色高亮，父级连同全部子级一起高亮；再点一次取消', 'Click a node to highlight it; selecting a parent highlights all children too; click again to clear') }}{{ notice ? ' · ' + notice : '' }}</template>
+        <template v-else>{{ notice || tr('当前脚本暂无可着色的特征几何', 'No highlightable feature geometry in this script yet') }}</template>
       </div>
     </div>
   </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, ApiError, fmtNum, fmtTime, type CompareResp, type VersionInfo } from '../api'
+import { tr } from '../i18n'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
@@ -45,7 +46,7 @@ async function load() {
   try {
     data.value = await api.get<CompareResp>(`/api/projects/${props.pid}/compare?a=${verA.value}&b=${verB.value}`)
   } catch (e) {
-    err.value = e instanceof ApiError ? e.message : '加载对比数据失败'
+    err.value = e instanceof ApiError ? e.message : tr('加载对比数据失败', 'Failed to load comparison data')
     data.value = null
   } finally {
     loading.value = false
@@ -99,39 +100,39 @@ const diffCount = computed(() => {
       <div class="modal" style="width: 760px">
         <div class="modal-head">
           <Icon name="compare" :size="17" style="color: var(--brand-2)" />
-          <h3>版本对比</h3>
+          <h3>{{ tr('版本对比', 'Version Compare') }}</h3>
           <span class="grow" />
-          <button class="btn btn-sm btn-icon btn-ghost" title="关闭" @click="emit('close')"><Icon name="close" :size="16" /></button>
+          <button class="btn btn-sm btn-icon btn-ghost" :title="tr('关闭', 'Close')" @click="emit('close')"><Icon name="close" :size="16" /></button>
         </div>
         <div class="modal-body">
           <div class="cmp-pick">
             <label class="field">
-              <span>基准版本 A</span>
+              <span>{{ tr('基准版本 A', 'Base Version A') }}</span>
               <select v-model.number="verA" class="select">
-                <option v-for="v in asc" :key="v.version" :value="v.version">v{{ v.version }} · {{ v.note || '未命名' }}</option>
+                <option v-for="v in asc" :key="v.version" :value="v.version">v{{ v.version }} · {{ v.note || tr('未命名', 'Untitled') }}</option>
               </select>
             </label>
-            <button class="btn btn-sm btn-icon cmp-swap" title="交换 A / B" @click="swap"><Icon name="compare" :size="16" /></button>
+            <button class="btn btn-sm btn-icon cmp-swap" :title="tr('交换 A / B', 'Swap A / B')" @click="swap"><Icon name="compare" :size="16" /></button>
             <label class="field">
-              <span>对比版本 B</span>
+              <span>{{ tr('对比版本 B', 'Compare Version B') }}</span>
               <select v-model.number="verB" class="select">
-                <option v-for="v in asc" :key="v.version" :value="v.version">v{{ v.version }} · {{ v.note || '未命名' }}</option>
+                <option v-for="v in asc" :key="v.version" :value="v.version">v{{ v.version }} · {{ v.note || tr('未命名', 'Untitled') }}</option>
               </select>
             </label>
           </div>
 
-          <div v-if="loading" class="cmp-state"><span class="pulse-dot" /> 正在对比…</div>
+          <div v-if="loading" class="cmp-state"><span class="pulse-dot" /> {{ tr('正在对比…', 'Comparing…') }}</div>
           <div v-else-if="err" class="cmp-state err"><Icon name="warn" :size="18" /> {{ err }}</div>
           <template v-else-if="data">
             <div class="cmp-heads">
               <div class="cmp-ver">
                 <b>v{{ data.a.version }}</b>
-                <span class="muted ellipsis">{{ data.a.note || '未命名' }}</span>
+                <span class="muted ellipsis">{{ data.a.note || tr('未命名', 'Untitled') }}</span>
                 <span class="muted">{{ fmtTime(data.a.created_at) }}</span>
               </div>
               <div class="cmp-ver b">
                 <b>v{{ data.b.version }}</b>
-                <span class="muted ellipsis">{{ data.b.note || '未命名' }}</span>
+                <span class="muted ellipsis">{{ data.b.note || tr('未命名', 'Untitled') }}</span>
                 <span class="muted">{{ fmtTime(data.b.created_at) }}</span>
               </div>
             </div>
@@ -139,7 +140,7 @@ const diffCount = computed(() => {
             <div class="cmp-table-wrap">
               <table class="cmp-table">
                 <thead>
-                  <tr><th>指标</th><th>A · v{{ data.a.version }}</th><th>B · v{{ data.b.version }}</th><th>变化</th></tr>
+                  <tr><th>{{ tr('指标', 'Metric') }}</th><th>A · v{{ data.a.version }}</th><th>B · v{{ data.b.version }}</th><th>{{ tr('变化', 'Change') }}</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="r in data.rows" :key="r.key" :class="{ ch: r.changed }">
@@ -148,10 +149,10 @@ const diffCount = computed(() => {
                     <td class="tnum mono">{{ r.b === null || r.b === undefined ? '—' : fmtNum(Number(r.b), 2) }}</td>
                     <td class="tnum mono delta">
                       <template v-if="r.changed">
-                        <span class="badge badge-brand">{{ cellDiff(r) || '变化' }}</span>
+                        <span class="badge badge-brand">{{ cellDiff(r) || tr('变化', 'Changed') }}</span>
                         <em v-if="pctText(r)">{{ pctText(r) }}</em>
                       </template>
-                      <span v-else class="muted">不变</span>
+                      <span v-else class="muted">{{ tr('不变', 'Unchanged') }}</span>
                     </td>
                   </tr>
                 </tbody>
@@ -160,42 +161,42 @@ const diffCount = computed(() => {
 
             <!-- 圆柱 / 孔特征变化 -->
             <div class="cmp-sec">
-              <div class="sec-title"><Icon name="target" :size="15" /> 孔 / 圆柱特征变化
-                <span class="muted tnum" style="font-weight: 400">（A {{ data.cyl.count_a }} 个 → B {{ data.cyl.count_b }} 个）</span>
+              <div class="sec-title"><Icon name="target" :size="15" /> {{ tr('孔 / 圆柱特征变化', 'Hole / Cylinder Feature Changes') }}
+                <span class="muted tnum" style="font-weight: 400">{{ tr(`（A ${data.cyl.count_a} 个 → B ${data.cyl.count_b} 个）`, `(A: ${data.cyl.count_a} → B: ${data.cyl.count_b})`) }}</span>
               </div>
-              <div v-if="!data.cyl.added.length && !data.cyl.removed.length && !data.cyl.qty.length" class="cmp-state small">孔位与圆柱特征没有变化。</div>
+              <div v-if="!data.cyl.added.length && !data.cyl.removed.length && !data.cyl.qty.length" class="cmp-state small">{{ tr('孔位与圆柱特征没有变化。', 'No changes to holes or cylindrical features.') }}</div>
               <div v-else class="cyl-list">
-                <span v-for="(c, i) in data.cyl.added" :key="'a' + i" class="badge badge-ok cyl-badge"><Icon name="plus" :size="12" /> 新增 {{ c.text }}<template v-if="c.count && c.count > 1"> ×{{ c.count }}</template></span>
-                <span v-for="(c, i) in data.cyl.removed" :key="'r' + i" class="badge badge-err cyl-badge"><Icon name="close" :size="12" /> 移除 {{ c.text }}<template v-if="c.count && c.count > 1"> ×{{ c.count }}</template></span>
-                <span v-for="(c, i) in data.cyl.qty" :key="'q' + i" class="badge badge-warn cyl-badge"><Icon name="refresh" :size="12" /> {{ c.label }}：{{ c.a }} → {{ c.b }}</span>
+                <span v-for="(c, i) in data.cyl.added" :key="'a' + i" class="badge badge-ok cyl-badge"><Icon name="plus" :size="12" /> {{ tr('新增', 'Added') }} {{ c.text }}<template v-if="c.count && c.count > 1"> ×{{ c.count }}</template></span>
+                <span v-for="(c, i) in data.cyl.removed" :key="'r' + i" class="badge badge-err cyl-badge"><Icon name="close" :size="12" /> {{ tr('移除', 'Removed') }} {{ c.text }}<template v-if="c.count && c.count > 1"> ×{{ c.count }}</template></span>
+                <span v-for="(c, i) in data.cyl.qty" :key="'q' + i" class="badge badge-warn cyl-badge"><Icon name="refresh" :size="12" /> {{ c.label }}{{ tr('：', ': ') }}{{ c.a }} → {{ c.b }}</span>
               </div>
             </div>
 
             <!-- 脚本 diff -->
             <div class="cmp-sec">
               <div class="sec-title">
-                <Icon name="code" :size="15" /> 脚本差异
+                <Icon name="code" :size="15" /> {{ tr('脚本差异', 'Script Diff') }}
                 <span v-if="data.code_changed" class="muted tnum" style="font-weight: 400">
-                  <span style="color: var(--ok)">+{{ diffCount.add }}</span> / <span style="color: var(--err)">-{{ diffCount.del }}</span> 行
+                  <span style="color: var(--ok)">+{{ diffCount.add }}</span> / <span style="color: var(--err)">-{{ diffCount.del }}</span> {{ tr('行', 'lines') }}
                 </span>
                 <span class="grow" />
                 <button v-if="data.code_changed" class="btn btn-sm btn-ghost" @click="showDiff = !showDiff">
-                  {{ showDiff ? '收起' : '展开' }}
+                  {{ showDiff ? tr('收起', 'Collapse') : tr('展开', 'Expand') }}
                 </button>
               </div>
-              <div v-if="!data.code_changed" class="cmp-state small">两个版本的脚本代码完全一致（仅参数或元数据不同）。</div>
+              <div v-if="!data.code_changed" class="cmp-state small">{{ tr('两个版本的脚本代码完全一致（仅参数或元数据不同）。', 'The script code is identical in both versions (only parameters or metadata differ).') }}</div>
               <template v-else-if="showDiff">
                 <div class="diff">
                   <div v-for="(ln, i) in data.diff" :key="i" :class="lineCls(ln)">{{ ln || ' ' }}</div>
                 </div>
-                <p v-if="data.diff_truncated" class="muted" style="font-size: 12px; margin-top: 6px">差异过长，仅显示前 600 行。</p>
+                <p v-if="data.diff_truncated" class="muted" style="font-size: 12px; margin-top: 6px">{{ tr('差异过长，仅显示前 600 行。', 'Diff is too long; only the first 600 lines are shown.') }}</p>
               </template>
             </div>
           </template>
-          <div v-else class="cmp-state">暂无可对比的版本。</div>
+          <div v-else class="cmp-state">{{ tr('暂无可对比的版本。', 'No versions available to compare.') }}</div>
         </div>
         <div class="modal-foot">
-          <button class="btn" @click="emit('close')">关闭</button>
+          <button class="btn" @click="emit('close')">{{ tr('关闭', 'Close') }}</button>
         </div>
       </div>
     </div>

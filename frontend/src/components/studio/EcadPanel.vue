@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, downloadWithName, fmtNum } from '../../api'
+import { tr } from '../../i18n'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
@@ -40,7 +41,7 @@ async function showBoard() {
   try {
     await boardSvg.load(`/api/projects/${ctx.pid.value}/ecad/board.svg`, 'image/svg+xml')
   } catch (e) {
-    error.value = errText(e, 'PCB 图加载失败')
+    error.value = errText(e, tr('PCB 图加载失败', 'Failed to load PCB image'))
   }
 }
 
@@ -53,7 +54,7 @@ async function load() {
     if (r.error) error.value = r.error
     await showBoard()
   } catch (e) {
-    error.value = errText(e, 'ECAD 数据加载失败')
+    error.value = errText(e, tr('ECAD 数据加载失败', 'Failed to load ECAD data'))
   } finally {
     loading.value = false
   }
@@ -66,15 +67,18 @@ async function onFile(e: Event) {
     text.value = await fileToText(f)
     fileName.value = f.name
     showEditor.value = true
-    toast(`已读取 ${f.name}（${Math.round(text.value.length / 1024)} KB），点击「解析 PCB」`, 'info')
+    toast(tr(
+      `已读取 ${f.name}（${Math.round(text.value.length / 1024)} KB），点击「解析 PCB」`,
+      `Loaded ${f.name} (${Math.round(text.value.length / 1024)} KB), click "Parse PCB"`,
+    ), 'info')
   } catch (err) {
-    toast(errText(err, '文件读取失败'), 'error')
+    toast(errText(err, tr('文件读取失败', 'Failed to read file')), 'error')
   }
 }
 
 async function parse() {
   if (loading.value) return
-  if (!text.value.trim()) { toast('请粘贴或上传 .kicad_pcb 文件', 'info'); return }
+  if (!text.value.trim()) { toast(tr('请粘贴或上传 .kicad_pcb 文件', 'Paste or upload a .kicad_pcb file first'), 'info'); return }
   loading.value = true
   error.value = ''
   try {
@@ -83,9 +87,12 @@ async function parse() {
     demo.value = false
     result.value = null
     await showBoard()
-    toast(`已解析：${r.pcb?.stats?.footprints ?? 0} 个元件，${r.pcb?.stats?.pads ?? 0} 个焊盘`, 'ok')
+    toast(tr(
+      `已解析：${r.pcb?.stats?.footprints ?? 0} 个元件，${r.pcb?.stats?.pads ?? 0} 个焊盘`,
+      `Parsed: ${r.pcb?.stats?.footprints ?? 0} components, ${r.pcb?.stats?.pads ?? 0} pads`,
+    ), 'ok')
   } catch (e) {
-    error.value = errText(e, 'PCB 解析失败')
+    error.value = errText(e, tr('PCB 解析失败', 'PCB parsing failed'))
   } finally {
     loading.value = false
   }
@@ -101,9 +108,9 @@ async function loadDemo() {
     demo.value = true
     result.value = null
     await showBoard()
-    toast('已加载演示 PCB 板', 'ok')
+    toast(tr('已加载演示 PCB 板', 'Demo PCB loaded'), 'ok')
   } catch (e) {
-    error.value = errText(e, '演示板加载失败')
+    error.value = errText(e, tr('演示板加载失败', 'Failed to load demo board'))
   } finally {
     loading.value = false
   }
@@ -111,7 +118,7 @@ async function loadDemo() {
 
 async function analyze() {
   if (analyzing.value) return
-  if (!pcb.value) { toast('请先导入 PCB 或加载演示板', 'info'); return }
+  if (!pcb.value) { toast(tr('请先导入 PCB 或加载演示板', 'Import a PCB or load the demo board first'), 'info'); return }
   analyzing.value = true
   aErr.value = ''
   try {
@@ -123,23 +130,26 @@ async function analyze() {
     })
     result.value = r.result
     const s = r.result?.summary || {}
-    toast(`板壳配合检查完成：${s.ok ?? 0} 项通过，${s.warn ?? 0} 项提醒，${s.fail ?? 0} 项失败`, s.fail ? 'error' : 'ok')
+    toast(tr(
+      `板壳配合检查完成：${s.ok ?? 0} 项通过，${s.warn ?? 0} 项提醒，${s.fail ?? 0} 项失败`,
+      `Board-enclosure fit check complete: ${s.ok ?? 0} passed, ${s.warn ?? 0} warnings, ${s.fail ?? 0} failed`,
+    ), s.fail ? 'error' : 'ok')
   } catch (e) {
-    aErr.value = errText(e, '配合检查失败')
+    aErr.value = errText(e, tr('配合检查失败', 'Fit check failed'))
   } finally {
     analyzing.value = false
   }
 }
 
 function dlDxf() {
-  downloadWithName(`/api/projects/${ctx.pid.value}/ecad/board.dxf?download=1`, 'pcb-board.dxf').catch((e) => toast(errText(e, '下载失败'), 'error'))
+  downloadWithName(`/api/projects/${ctx.pid.value}/ecad/board.dxf?download=1`, 'pcb-board.dxf').catch((e) => toast(errText(e, tr('下载失败', 'Download failed')), 'error'))
 }
 function dlSvg() {
-  downloadWithName(`/api/projects/${ctx.pid.value}/ecad/board.svg?download=1`, 'pcb-board.svg').catch((e) => toast(errText(e, '下载失败'), 'error'))
+  downloadWithName(`/api/projects/${ctx.pid.value}/ecad/board.svg?download=1`, 'pcb-board.svg').catch((e) => toast(errText(e, tr('下载失败', 'Download failed')), 'error'))
 }
 
 function statusCls(s: string) { return s === 'ok' ? 'ok' : s === 'fail' ? 'err' : 'warn' }
-function statusTxt(s: string) { return s === 'ok' ? '通过' : s === 'fail' ? '失败' : '提醒' }
+function statusTxt(s: string) { return s === 'ok' ? tr('通过', 'PASS') : s === 'fail' ? tr('失败', 'FAIL') : tr('提醒', 'WARN') }
 
 const stats = computed(() => pcb.value?.stats || {})
 const board = computed(() => pcb.value?.board || null)
@@ -151,63 +161,63 @@ onMounted(load)
 <template>
   <div class="st-sec">
     <div class="st-note" style="margin-bottom: 8px">
-      <b>ECAD 板壳配合</b>：导入 KiCad <span class="st-mono">.kicad_pcb</span> 文件（或加载演示板），自动提取板框、安装孔、接插件位置与元件高度，校核外壳尺寸、限高、开孔与支撑柱。
+      <b>{{ tr('ECAD 板壳配合', 'ECAD Board-Enclosure Fit') }}</b>{{ tr('：导入 KiCad ', ': import a KiCad ') }}<span class="st-mono">.kicad_pcb</span>{{ tr(' 文件（或加载演示板），自动提取板框、安装孔、接插件位置与元件高度，校核外壳尺寸、限高、开孔与支撑柱。', ' file (or load the demo board) to extract the board outline, mounting holes, connector positions and component heights, and check enclosure size, height clearance, cutouts and standoffs.') }}
     </div>
 
     <div class="st-row" style="flex-wrap: wrap; gap: 6px">
-      <label class="btn btn-sm"><Icon name="upload" :size="14" /> 上传 .kicad_pcb<input type="file" accept=".kicad_pcb,.pcb,.txt" hidden @change="onFile" /></label>
-      <button class="btn btn-sm btn-primary" :disabled="loading" @click="loadDemo"><Icon name="bolt" :size="14" /> 加载演示板</button>
-      <button class="btn btn-sm" @click="showEditor = !showEditor">{{ showEditor ? '收起文本' : '粘贴 PCB 文本' }}</button>
+      <label class="btn btn-sm"><Icon name="upload" :size="14" /> {{ tr('上传 .kicad_pcb', 'Upload .kicad_pcb') }}<input type="file" accept=".kicad_pcb,.pcb,.txt" hidden @change="onFile" /></label>
+      <button class="btn btn-sm btn-primary" :disabled="loading" @click="loadDemo"><Icon name="bolt" :size="14" /> {{ tr('加载演示板', 'Load demo board') }}</button>
+      <button class="btn btn-sm" @click="showEditor = !showEditor">{{ showEditor ? tr('收起文本', 'Hide text') : tr('粘贴 PCB 文本', 'Paste PCB text') }}</button>
       <span class="grow" />
-      <span v-if="demo && pcb" class="st-pill brand">演示板</span>
-      <span v-if="pcb" class="st-pill ok">已加载</span>
+      <span v-if="demo && pcb" class="st-pill brand">{{ tr('演示板', 'Demo') }}</span>
+      <span v-if="pcb" class="st-pill ok">{{ tr('已加载', 'Loaded') }}</span>
     </div>
 
     <div v-if="showEditor" style="margin-top: 8px">
-      <textarea class="textarea st-mono" rows="5" v-model="text" :placeholder="fileName || '在此粘贴 .kicad_pcb 文件内容…'" style="font-size: 11.5px"></textarea>
+      <textarea class="textarea st-mono" rows="5" v-model="text" :placeholder="fileName || tr('在此粘贴 .kicad_pcb 文件内容…', 'Paste .kicad_pcb file content here…')" style="font-size: 11.5px"></textarea>
       <div class="st-actions">
-        <button class="btn btn-sm btn-primary" :disabled="loading || !text.trim()" @click="parse"><Icon name="refresh" :size="14" /> {{ loading ? '解析中…' : '解析 PCB' }}</button>
-        <span v-if="fileName" class="dim">已选文件：{{ fileName }}</span>
+        <button class="btn btn-sm btn-primary" :disabled="loading || !text.trim()" @click="parse"><Icon name="refresh" :size="14" /> {{ loading ? tr('解析中…', 'Parsing…') : tr('解析 PCB', 'Parse PCB') }}</button>
+        <span v-if="fileName" class="dim">{{ tr('已选文件：', 'Selected file: ') }}{{ fileName }}</span>
       </div>
     </div>
     <div v-if="error" class="st-err">{{ error }}</div>
 
     <template v-if="pcb">
       <div class="st-card" style="margin-top: 10px; background: #fff; padding: 8px; overflow: auto; max-height: 280px">
-        <img v-if="boardSvg.url.value" :src="boardSvg.url.value" alt="PCB 板框与元件布局" style="max-width: 100%; display: block; margin: 0 auto" />
-        <div v-else-if="boardSvg.loading.value" class="st-empty"><span class="spin" /> 加载 PCB 预览…</div>
+        <img v-if="boardSvg.url.value" :src="boardSvg.url.value" :alt="tr('PCB 板框与元件布局', 'PCB outline and component layout')" style="max-width: 100%; display: block; margin: 0 auto" />
+        <div v-else-if="boardSvg.loading.value" class="st-empty"><span class="spin" /> {{ tr('加载 PCB 预览…', 'Loading PCB preview…') }}</div>
       </div>
       <div class="st-kv" style="margin-top: 8px">
         <template v-if="board">
-          <div><span>板尺寸</span><b>{{ fmtNum(board.w, 1) }} × {{ fmtNum(board.h, 1) }} mm</b></div>
-          <div><span>板厚 / 面积</span><b>{{ fmtNum(board.thickness, 2) }} mm / {{ fmtNum(board.area_cm2, 1) }} cm²</b></div>
+          <div><span>{{ tr('板尺寸', 'Board size') }}</span><b>{{ fmtNum(board.w, 1) }} × {{ fmtNum(board.h, 1) }} mm</b></div>
+          <div><span>{{ tr('板厚 / 面积', 'Thickness / Area') }}</span><b>{{ fmtNum(board.thickness, 2) }} mm / {{ fmtNum(board.area_cm2, 1) }} cm²</b></div>
         </template>
-        <div><span>元件</span><b>{{ stats.footprints ?? 0 }}</b></div>
-        <div><span>焊盘</span><b>{{ stats.pads ?? 0 }}（SMD {{ stats.smd ?? 0 }} / 通孔 {{ stats.tht ?? 0 }}）</b></div>
-        <div><span>网络 / 安装孔</span><b>{{ stats.nets ?? 0 }} / {{ stats.holes ?? 0 }}</b></div>
-        <div><span>最高元件</span><b>{{ fmtNum(stats.height_max, 1) }} mm</b></div>
+        <div><span>{{ tr('元件', 'Components') }}</span><b>{{ stats.footprints ?? 0 }}</b></div>
+        <div><span>{{ tr('焊盘', 'Pads') }}</span><b>{{ stats.pads ?? 0 }}{{ tr('（SMD ', ' (SMD ') }}{{ stats.smd ?? 0 }}{{ tr(' / 通孔 ', ' / THT ') }}{{ stats.tht ?? 0 }}{{ tr('）', ')') }}</b></div>
+        <div><span>{{ tr('网络 / 安装孔', 'Nets / Mounting holes') }}</span><b>{{ stats.nets ?? 0 }} / {{ stats.holes ?? 0 }}</b></div>
+        <div><span>{{ tr('最高元件', 'Tallest component') }}</span><b>{{ fmtNum(stats.height_max, 1) }} mm</b></div>
       </div>
       <div class="st-actions">
-        <button class="btn btn-sm" @click="dlDxf"><Icon name="download" :size="14" /> 下载板框 DXF</button>
-        <button class="btn btn-sm btn-ghost" @click="dlSvg"><Icon name="download" :size="14" /> 下载布局 SVG</button>
+        <button class="btn btn-sm" @click="dlDxf"><Icon name="download" :size="14" /> {{ tr('下载板框 DXF', 'Download outline DXF') }}</button>
+        <button class="btn btn-sm btn-ghost" @click="dlSvg"><Icon name="download" :size="14" /> {{ tr('下载布局 SVG', 'Download layout SVG') }}</button>
       </div>
 
       <div class="st-card" style="margin-top: 10px">
-        <b>外壳与配合参数</b>
+        <b>{{ tr('外壳与配合参数', 'Enclosure & fit parameters') }}</b>
         <div class="st-row" style="margin-top: 6px; gap: 8px; flex-wrap: wrap; align-items: flex-end">
-          <label class="st-row" style="gap: 6px; padding-bottom: 6px"><input type="checkbox" v-model="useEnc" /> 指定外壳内腔尺寸</label>
-          <label class="st-field" style="width: 110px"><span>内腔宽 W (mm)</span><input class="input" type="number" step="0.5" v-model.number="enc.w" :disabled="!useEnc" /></label>
-          <label class="st-field" style="width: 110px"><span>内腔高 H (mm)</span><input class="input" type="number" step="0.5" v-model.number="enc.h" :disabled="!useEnc" /></label>
-          <label class="st-field" style="width: 110px"><span>内腔深 D (mm)</span><input class="input" type="number" step="0.5" v-model.number="enc.d" :disabled="!useEnc" /></label>
-          <label class="st-field" style="width: 110px"><span>安全间隙 (mm)</span><input class="input" type="number" step="0.1" v-model.number="opt.clearance" /></label>
-          <label class="st-field" style="width: 110px"><span>支撑柱高 (mm)</span><input class="input" type="number" step="0.5" v-model.number="opt.standoff" placeholder="自动" /></label>
-          <label class="st-field" style="width: 110px"><span>壳体壁厚 (mm)</span><input class="input" type="number" step="0.1" v-model.number="opt.wall" /></label>
+          <label class="st-row" style="gap: 6px; padding-bottom: 6px"><input type="checkbox" v-model="useEnc" /> {{ tr('指定外壳内腔尺寸', 'Specify enclosure cavity size') }}</label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('内腔宽 W (mm)', 'Cavity width W (mm)') }}</span><input class="input" type="number" step="0.5" v-model.number="enc.w" :disabled="!useEnc" /></label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('内腔高 H (mm)', 'Cavity height H (mm)') }}</span><input class="input" type="number" step="0.5" v-model.number="enc.h" :disabled="!useEnc" /></label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('内腔深 D (mm)', 'Cavity depth D (mm)') }}</span><input class="input" type="number" step="0.5" v-model.number="enc.d" :disabled="!useEnc" /></label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('安全间隙 (mm)', 'Clearance (mm)') }}</span><input class="input" type="number" step="0.1" v-model.number="opt.clearance" /></label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('支撑柱高 (mm)', 'Standoff height (mm)') }}</span><input class="input" type="number" step="0.5" v-model.number="opt.standoff" :placeholder="tr('自动', 'Auto')" /></label>
+          <label class="st-field" style="width: 110px"><span>{{ tr('壳体壁厚 (mm)', 'Wall thickness (mm)') }}</span><input class="input" type="number" step="0.1" v-model.number="opt.wall" /></label>
         </div>
         <div class="st-actions">
           <button class="btn btn-primary btn-sm" :disabled="analyzing" @click="analyze">
-            <Icon name="bolt" :size="14" /> {{ analyzing ? '校核中…' : '开始配合校核' }}
+            <Icon name="bolt" :size="14" /> {{ analyzing ? tr('校核中…', 'Checking…') : tr('开始配合校核', 'Run fit check') }}
           </button>
-          <span class="dim">不指定外壳时按板框自动推算最小内腔</span>
+          <span class="dim">{{ tr('不指定外壳时按板框自动推算最小内腔', 'If no enclosure is specified, the minimum cavity is derived from the board outline') }}</span>
         </div>
         <div v-if="aErr" class="st-err">{{ aErr }}</div>
       </div>
@@ -215,16 +225,16 @@ onMounted(load)
 
     <template v-if="result">
       <div v-if="result.summary" class="st-row" style="margin-top: 10px; gap: 8px">
-        <span class="st-pill ok">通过 {{ result.summary.ok }}</span>
-        <span class="st-pill warn">提醒 {{ result.summary.warn }}</span>
-        <span class="st-pill err">失败 {{ result.summary.fail }}</span>
+        <span class="st-pill ok">{{ tr('通过 ', 'Passed ') }}{{ result.summary.ok }}</span>
+        <span class="st-pill warn">{{ tr('提醒 ', 'Warnings ') }}{{ result.summary.warn }}</span>
+        <span class="st-pill err">{{ tr('失败 ', 'Failed ') }}{{ result.summary.fail }}</span>
         <span class="grow" />
-        <span v-if="result.enclosure" class="dim">内腔 {{ result.enclosure.w }} × {{ result.enclosure.h }} × {{ result.enclosure.d }} mm · 壁厚 {{ result.wall }} · 间隙 {{ result.clearance }} · 柱高 {{ result.standoff }}</span>
+        <span v-if="result.enclosure" class="dim">{{ tr('内腔 ', 'Cavity ') }}{{ result.enclosure.w }} × {{ result.enclosure.h }} × {{ result.enclosure.d }} mm · {{ tr('壁厚 ', 'Wall ') }}{{ result.wall }} · {{ tr('间隙 ', 'Clearance ') }}{{ result.clearance }} · {{ tr('柱高 ', 'Standoff ') }}{{ result.standoff }}</span>
       </div>
 
       <div v-if="result.checks?.length" class="st-table-wrap" style="margin-top: 8px">
         <table class="st-table">
-          <thead><tr><th>检查项</th><th>结果</th><th>说明</th></tr></thead>
+          <thead><tr><th>{{ tr('检查项', 'Check') }}</th><th>{{ tr('结果', 'Result') }}</th><th>{{ tr('说明', 'Details') }}</th></tr></thead>
           <tbody>
             <tr v-for="c in result.checks" :key="c.key">
               <td>{{ c.name }}</td>
@@ -236,10 +246,10 @@ onMounted(load)
       </div>
 
       <template v-if="result.cutouts?.length">
-        <h4 style="margin: 14px 0 6px; font-size: 12.5px; color: var(--text-2); font-weight: 600">侧壁开孔建议（{{ result.cutouts.length }}）</h4>
+        <h4 style="margin: 14px 0 6px; font-size: 12.5px; color: var(--text-2); font-weight: 600">{{ tr('侧壁开孔建议（', 'Side wall cutout suggestions (') }}{{ result.cutouts.length }}{{ tr('）', ')') }}</h4>
         <div class="st-table-wrap">
           <table class="st-table">
-            <thead><tr><th>位号</th><th>型号</th><th>侧壁</th><th>沿边位置</th><th>开孔宽×高</th><th>中心 Z</th><th>离边</th><th>备注</th></tr></thead>
+            <thead><tr><th>{{ tr('位号', 'Ref') }}</th><th>{{ tr('型号', 'Value') }}</th><th>{{ tr('侧壁', 'Side') }}</th><th>{{ tr('沿边位置', 'Pos. along edge') }}</th><th>{{ tr('开孔宽×高', 'Cutout W×H') }}</th><th>{{ tr('中心 Z', 'Center Z') }}</th><th>{{ tr('离边', 'To edge') }}</th><th>{{ tr('备注', 'Notes') }}</th></tr></thead>
             <tbody>
               <tr v-for="(c, i) in result.cutouts" :key="i">
                 <td>{{ c.ref }}</td>
@@ -257,10 +267,10 @@ onMounted(load)
       </template>
 
       <template v-if="result.standoffs?.length">
-        <h4 style="margin: 14px 0 6px; font-size: 12.5px; color: var(--text-2); font-weight: 600">支撑柱建议（{{ result.standoffs.length }}）</h4>
+        <h4 style="margin: 14px 0 6px; font-size: 12.5px; color: var(--text-2); font-weight: 600">{{ tr('支撑柱建议（', 'Standoff suggestions (') }}{{ result.standoffs.length }}{{ tr('）', ')') }}</h4>
         <div class="st-table-wrap">
           <table class="st-table">
-            <thead><tr><th>位号</th><th>X</th><th>Y</th><th>孔径</th><th>螺钉</th><th>柱外径</th><th>相对板中心</th><th>备注</th></tr></thead>
+            <thead><tr><th>{{ tr('位号', 'Ref') }}</th><th>X</th><th>Y</th><th>{{ tr('孔径', 'Hole Ø') }}</th><th>{{ tr('螺钉', 'Screw') }}</th><th>{{ tr('柱外径', 'Boss OD') }}</th><th>{{ tr('相对板中心', 'From board center') }}</th><th>{{ tr('备注', 'Notes') }}</th></tr></thead>
             <tbody>
               <tr v-for="(s, i) in result.standoffs" :key="i">
                 <td>{{ s.ref }}</td>
@@ -278,12 +288,12 @@ onMounted(load)
       </template>
 
       <div v-if="result.warnings?.length" class="st-card" style="margin-top: 10px; border-color: #f59e0b">
-        <b style="font-size: 12.5px">提醒</b>
+        <b style="font-size: 12.5px">{{ tr('提醒', 'Warnings') }}</b>
         <ul style="margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7">
           <li v-for="(w, i) in result.warnings" :key="i">{{ w }}</li>
         </ul>
       </div>
     </template>
-    <div v-else-if="!loading && !pcb" class="st-empty">尚未导入 PCB：上传 .kicad_pcb 或点击「加载演示板」体验</div>
+    <div v-else-if="!loading && !pcb" class="st-empty">{{ tr('尚未导入 PCB：上传 .kicad_pcb 或点击「加载演示板」体验', 'No PCB imported yet: upload a .kicad_pcb file or click "Load demo board" to try it') }}</div>
   </div>
 </template>

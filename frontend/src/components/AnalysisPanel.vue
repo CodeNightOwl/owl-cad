@@ -12,6 +12,7 @@ import {
   type VersionInfo,
 } from '../api'
 import { mdToHtml } from '../md'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 
@@ -28,6 +29,7 @@ const batch = ref(1000)
 const docBusy = ref<'' | 'review' | 'process'>('')
 const doc = ref<(DocResp & { title: string }) | null>(null)
 const docOpen = ref(false)
+const docKind = ref<'review' | 'process'>('review')
 const dlBusy = ref('')
 
 async function load(pushSelectors = false) {
@@ -49,7 +51,7 @@ async function load(pushSelectors = false) {
       batch.value = Number(res.estimate.cost.batch || batch.value || 1000)
     }
   } catch (e) {
-    err.value = e instanceof ApiError ? e.message : '加载分析数据失败'
+    err.value = e instanceof ApiError ? e.message : tr('加载分析数据失败', 'Failed to load analysis data')
   } finally {
     loading.value = false
   }
@@ -117,10 +119,10 @@ function money(v: unknown): string {
 }
 function fmtDuration(min: number): string {
   if (!min) return '—'
-  if (min < 60) return fmtNum(min, 1) + ' 分钟'
+  if (min < 60) return fmtNum(min, 1) + tr(' 分钟', ' min')
   const h = Math.floor(min / 60)
   const m = Math.round(min - h * 60)
-  return m ? `${h} 小时 ${m} 分` : `${h} 小时`
+  return m ? tr(`${h} 小时 ${m} 分`, `${h} h ${m} min`) : tr(`${h} 小时`, `${h} h`)
 }
 
 const extraRows = computed(() => {
@@ -130,16 +132,16 @@ const extraRows = computed(() => {
     if (val === undefined || val === null || val === '') return
     out.push({ k, label, val: fmtNum(Number(val), 2) + unit })
   }
-  add('filament_g', '耗材用量', ex.filament_g, ' g')
-  add('filament_m', '耗材长度', ex.filament_m, ' m')
-  if (ex.stock_mass_g !== undefined) add('stock_mass_g', '毛坯质量', ex.stock_mass_g, ' g')
+  add('filament_g', tr('耗材用量', 'Filament used'), ex.filament_g, ' g')
+  add('filament_m', tr('耗材长度', 'Filament length'), ex.filament_m, ' m')
+  if (ex.stock_mass_g !== undefined) add('stock_mass_g', tr('毛坯质量', 'Stock mass'), ex.stock_mass_g, ' g')
   if (ex.removed_ratio !== undefined) {
     const r = Number(ex.removed_ratio)
-    if (Number.isFinite(r)) out.push({ k: 'removed_ratio', label: '材料去除率', val: Math.round(r * 100) + '%' })
+    if (Number.isFinite(r)) out.push({ k: 'removed_ratio', label: tr('材料去除率', 'Material removal rate'), val: Math.round(r * 100) + '%' })
   }
-  add('thickness', '板厚', ex.thickness, ' mm')
-  add('mass_g', '估算质量', ex.mass_g, ' g')
-  add('cycle_s', '成型周期', ex.cycle_s, ' s')
+  add('thickness', tr('板厚', 'Sheet thickness'), ex.thickness, ' mm')
+  add('mass_g', tr('估算质量', 'Est. mass'), ex.mass_g, ' g')
+  add('cycle_s', tr('成型周期', 'Cycle time'), ex.cycle_s, ' s')
   return out
 })
 
@@ -168,9 +170,9 @@ async function dl(key: string, url: string | null | undefined, fallback: string)
   dlBusy.value = key
   try {
     const name = await downloadWithName(url, fallback)
-    toast('已下载 ' + name, 'ok')
+    toast(tr('已下载 ', 'Downloaded ') + name, 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '下载失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('下载失败', 'Download failed'), 'error')
   } finally {
     dlBusy.value = ''
   }
@@ -187,10 +189,11 @@ async function ask(kind: 'review' | 'process') {
       infill: infill.value,
       batch: batch.value,
     })
-    doc.value = { ...res, title: (kind === 'review' ? 'DFM 审图报告' : '生产工艺文档') + ` · v${res.version}` }
+    docKind.value = kind
+    doc.value = { ...res, title: (kind === 'review' ? tr('DFM 审图报告', 'DFM Review Report') : tr('生产工艺文档', 'Manufacturing Process Document')) + ` · v${res.version}` }
     docOpen.value = true
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '生成报告失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('生成报告失败', 'Failed to generate report'), 'error')
   } finally {
     docBusy.value = ''
   }
@@ -202,12 +205,12 @@ function docHtml(): string {
 async function copyDoc() {
   if (!doc.value) return
   const ok = await copyText(doc.value.markdown)
-  toast(ok ? '已复制 Markdown' : '复制失败，请手动选择文本', ok ? 'ok' : 'error')
+  toast(ok ? tr('已复制 Markdown', 'Markdown copied') : tr('复制失败，请手动选择文本', 'Copy failed, please select the text manually'), ok ? 'ok' : 'error')
 }
 function saveDoc() {
   if (!doc.value) return
   const n = (props.projectName || 'report').replace(/[\\/:*?"<>|]+/g, '_')
-  const tag = doc.value.title.includes('审图') ? 'review' : 'process'
+  const tag = docKind.value === 'review' ? 'review' : 'process'
   saveTextFile(doc.value.markdown, `${n}-v${doc.value.version}-${tag}.md`, 'text/markdown;charset=utf-8')
 }
 function docMeta(): string {
@@ -217,17 +220,17 @@ function docMeta(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-const LV_TEXT: Record<string, string> = { error: '严重', warn: '警告', info: '提示', ok: '通过' }
+const LV_TEXT = computed<Record<string, string>>(() => ({ error: tr('严重', 'Error'), warn: tr('警告', 'Warning'), info: tr('提示', 'Info'), ok: tr('通过', 'Pass') }))
 const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'info', ok: 'check' }
 </script>
 
 <template>
   <div class="ap">
-    <div v-if="loading && !data" class="ap-state"><span class="pulse-dot" /> <span>正在进行网格 / 成本 / DFM 分析…</span></div>
+    <div v-if="loading && !data" class="ap-state"><span class="pulse-dot" /> <span>{{ tr('正在进行网格 / 成本 / DFM 分析…', 'Running mesh / cost / DFM analysis…') }}</span></div>
     <div v-else-if="err && !data" class="ap-state err">
       <Icon name="warn" :size="20" />
       <span>{{ err }}</span>
-      <button class="btn btn-sm" @click="load(true)"><Icon name="refresh" :size="14" /> 重试</button>
+      <button class="btn btn-sm" @click="load(true)"><Icon name="refresh" :size="14" /> {{ tr('重试', 'Retry') }}</button>
     </div>
 
     <template v-else-if="data">
@@ -246,25 +249,25 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
             />
           </svg>
           <div class="ring-num tnum" :style="{ color: scoreColor }">
-            <b>{{ Math.round(data.score) }}</b><small>分</small>
+            <b>{{ Math.round(data.score) }}</b><small>{{ tr('分', 'pts') }}</small>
           </div>
         </div>
         <div class="score-info">
           <div class="score-title">
-            <span>可制造性评分</span>
+            <span>{{ tr('可制造性评分', 'Manufacturability Score') }}</span>
             <span class="badge" :class="data.score >= 85 ? 'badge-ok' : data.score >= 65 ? 'badge-warn' : 'badge-err'">
-              {{ data.score >= 85 ? '良好' : data.score >= 65 ? '需关注' : '风险较高' }}
+              {{ data.score >= 85 ? tr('良好', 'Good') : data.score >= 65 ? tr('需关注', 'Needs attention') : tr('风险较高', 'High risk') }}
             </span>
           </div>
           <div class="score-sub">
             <span class="badge badge-brand">v{{ data.version }}</span>
-            <span class="ellipsis muted">{{ data.note || '当前版本' }}</span>
+            <span class="ellipsis muted">{{ data.note || tr('当前版本', 'Current version') }}</span>
           </div>
           <div class="score-counts">
-            <span class="cnt c-err"><i /> 严重 <b class="tnum">{{ data.counts.error }}</b></span>
-            <span class="cnt c-warn"><i /> 警告 <b class="tnum">{{ data.counts.warn }}</b></span>
-            <span class="cnt c-info"><i /> 提示 <b class="tnum">{{ data.counts.info }}</b></span>
-            <span class="cnt c-ok"><i /> 通过 <b class="tnum">{{ data.counts.ok }}</b></span>
+            <span class="cnt c-err"><i /> {{ tr('严重', 'Error') }} <b class="tnum">{{ data.counts.error }}</b></span>
+            <span class="cnt c-warn"><i /> {{ tr('警告', 'Warning') }} <b class="tnum">{{ data.counts.warn }}</b></span>
+            <span class="cnt c-info"><i /> {{ tr('提示', 'Info') }} <b class="tnum">{{ data.counts.info }}</b></span>
+            <span class="cnt c-ok"><i /> {{ tr('通过', 'Pass') }} <b class="tnum">{{ data.counts.ok }}</b></span>
           </div>
         </div>
       </div>
@@ -273,15 +276,15 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
       <div class="ap-box">
         <div class="ap-grid">
           <label class="field">
-            <span>材料</span>
+            <span>{{ tr('材料', 'Material') }}</span>
             <select class="select" :value="material" @change="material = ($event.target as HTMLSelectElement).value; onMaterialChange()">
               <optgroup v-for="g in matGroups" :key="g.name" :label="g.name">
-                <option v-for="m in g.items" :key="m.key" :value="m.key">{{ m.name }} · {{ m.price }} 元/kg</option>
+                <option v-for="m in g.items" :key="m.key" :value="m.key">{{ m.name }} · {{ tr(`${m.price} 元/kg`, `¥${m.price}/kg`) }}</option>
               </optgroup>
             </select>
           </label>
           <label class="field">
-            <span>工艺</span>
+            <span>{{ tr('工艺', 'Process') }}</span>
             <select class="select" :value="process" @change="process = ($event.target as HTMLSelectElement).value; onProcessChange()">
               <option v-for="p in data.processes" :key="p.key" :value="p.key">{{ p.name }}</option>
             </select>
@@ -291,7 +294,7 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
           <Icon name="info" :size="13" /> {{ curMat?.note }}<template v-if="curMat?.note && curProc?.note"> · </template>{{ curProc?.note }}
         </p>
         <div v-if="showInfill" class="field">
-          <span>填充率 <b class="tnum accent">{{ infill }}%</b></span>
+          <span>{{ tr('填充率', 'Infill') }} <b class="tnum accent">{{ infill }}%</b></span>
           <input
             v-model.number="infill"
             class="range"
@@ -301,7 +304,7 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
           />
         </div>
         <div v-if="showBatch" class="field">
-          <span>注塑批量（件）</span>
+          <span>{{ tr('注塑批量（件）', 'Injection batch (pcs)') }}</span>
           <input v-model.number="batch" class="input tnum" type="number" min="1" max="1000000" @change="batch = Math.max(1, Number(batch) || 1); load(true)" />
         </div>
       </div>
@@ -309,26 +312,26 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
       <!-- 指标卡 -->
       <div class="kpis">
         <div class="kpi">
-          <span class="kpi-k">估算成本</span>
-          <span class="kpi-v tnum">¥{{ money(data.estimate.cost.total) }}<small>/件</small></span>
-          <span v-if="data.estimate.cost.mold" class="kpi-s tnum">模具费 ¥{{ money(data.estimate.cost.mold) }}</span>
-          <span v-else-if="data.estimate.cost.total_batch" class="kpi-s tnum">批量总价 ¥{{ money(data.estimate.cost.total_batch) }}</span>
-          <span v-else class="kpi-s">材料 ¥{{ money(data.estimate.cost.material) }} + 加工 ¥{{ money(data.estimate.cost.process) }}</span>
+          <span class="kpi-k">{{ tr('估算成本', 'Est. Cost') }}</span>
+          <span class="kpi-v tnum">¥{{ money(data.estimate.cost.total) }}<small>{{ tr('/件', '/pc') }}</small></span>
+          <span v-if="data.estimate.cost.mold" class="kpi-s tnum">{{ tr('模具费', 'Mold cost') }} ¥{{ money(data.estimate.cost.mold) }}</span>
+          <span v-else-if="data.estimate.cost.total_batch" class="kpi-s tnum">{{ tr('批量总价', 'Batch total') }} ¥{{ money(data.estimate.cost.total_batch) }}</span>
+          <span v-else class="kpi-s">{{ tr('材料', 'Material') }} ¥{{ money(data.estimate.cost.material) }} + {{ tr('加工', 'Processing') }} ¥{{ money(data.estimate.cost.process) }}</span>
         </div>
         <div class="kpi">
-          <span class="kpi-k">估算质量</span>
+          <span class="kpi-k">{{ tr('估算质量', 'Est. Mass') }}</span>
           <span class="kpi-v tnum">{{ fmtNum(data.estimate.mass_g, 1) }}<small>g</small></span>
-          <span class="kpi-s tnum">实体 {{ fmtNum(data.estimate.solid_mass_g, 1) }} g · {{ fmtNum(data.estimate.volume_cm3, 2) }} cm³</span>
+          <span class="kpi-s tnum">{{ tr('实体', 'Solid') }} {{ fmtNum(data.estimate.solid_mass_g, 1) }} g · {{ fmtNum(data.estimate.volume_cm3, 2) }} cm³</span>
         </div>
         <div class="kpi">
-          <span class="kpi-k">加工时间</span>
+          <span class="kpi-k">{{ tr('加工时间', 'Processing Time') }}</span>
           <span class="kpi-v tnum">{{ data.estimate.time_min >= 60 ? fmtNum(data.estimate.time_min / 60, 1) : fmtNum(data.estimate.time_min, 1) }}<small>{{ data.estimate.time_min >= 60 ? 'h' : 'min' }}</small></span>
-          <span class="kpi-s">{{ fmtDuration(data.estimate.time_min) }} · 表面积 {{ fmtNum(data.estimate.area_cm2, 1) }} cm²</span>
+          <span class="kpi-s">{{ fmtDuration(data.estimate.time_min) }} · {{ tr('表面积', 'Surface area') }} {{ fmtNum(data.estimate.area_cm2, 1) }} cm²</span>
         </div>
         <div v-if="data.estimate.stl?.ok" class="kpi">
-          <span class="kpi-k">悬垂占比</span>
+          <span class="kpi-k">{{ tr('悬垂占比', 'Overhang Ratio') }}</span>
           <span class="kpi-v tnum" :class="{ risk: (data.estimate.stl.overhang_ratio || 0) > 0.25 }">{{ Math.round((data.estimate.stl.overhang_ratio || 0) * 100) }}<small>%</small></span>
-          <span class="kpi-s tnum">悬垂 {{ fmtNum((data.estimate.stl.overhang_mm2 || 0) / 100, 1) }} cm² / 总 {{ fmtNum((data.estimate.stl.area_mm2 || 0) / 100, 1) }} cm²</span>
+          <span class="kpi-s tnum">{{ tr('悬垂', 'Overhang') }} {{ fmtNum((data.estimate.stl.overhang_mm2 || 0) / 100, 1) }} cm² / {{ tr('总', 'Total') }} {{ fmtNum((data.estimate.stl.area_mm2 || 0) / 100, 1) }} cm²</span>
         </div>
       </div>
 
@@ -338,8 +341,8 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
 
       <!-- DFM 检查 -->
       <div class="ap-box">
-        <div class="box-title"><Icon name="flask" :size="15" /> DFM 可制造性检查</div>
-        <div v-if="!data.dfm.length" class="ap-hint">未发现需要提示的问题。</div>
+        <div class="box-title"><Icon name="flask" :size="15" /> {{ tr('DFM 可制造性检查', 'DFM Manufacturability Check') }}</div>
+        <div v-if="!data.dfm.length" class="ap-hint">{{ tr('未发现需要提示的问题。', 'No issues to report.') }}</div>
         <div class="dfm-list">
           <div v-for="(it, i) in data.dfm" :key="i" class="dfm" :class="'lv-' + it.level">
             <span class="dfm-ic"><Icon :name="LV_ICON[it.level] || 'info'" :size="14" /></span>
@@ -356,7 +359,7 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
 
       <!-- 估算说明 -->
       <div v-if="data.estimate.notes?.length" class="ap-box notes">
-        <div class="box-title"><Icon name="info" :size="15" /> 估算说明</div>
+        <div class="box-title"><Icon name="info" :size="15" /> {{ tr('估算说明', 'Estimate Notes') }}</div>
         <ul>
           <li v-for="(n, i) in data.estimate.notes" :key="i">{{ n }}</li>
         </ul>
@@ -365,44 +368,44 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
 
       <!-- 报告 -->
       <div class="ap-box">
-        <div class="box-title"><Icon name="sparkle" :size="15" /> 智能报告</div>
+        <div class="box-title"><Icon name="sparkle" :size="15" /> {{ tr('智能报告', 'Smart Report') }}</div>
         <div class="rep-btns">
           <button class="btn btn-primary" :disabled="!!docBusy" @click="ask('review')">
             <Icon :name="docBusy === 'review' ? 'refresh' : 'sparkle'" :size="15" :class="{ spin: docBusy === 'review' }" />
-            {{ docBusy === 'review' ? '正在审图…' : '生成 DFM 审图报告' }}
+            {{ docBusy === 'review' ? tr('正在审图…', 'Reviewing…') : tr('生成 DFM 审图报告', 'Generate DFM Review Report') }}
           </button>
           <button class="btn" :disabled="!!docBusy" @click="ask('process')">
             <Icon :name="docBusy === 'process' ? 'refresh' : 'doc'" :size="15" :class="{ spin: docBusy === 'process' }" />
-            {{ docBusy === 'process' ? '正在生成…' : '生产工艺文档' }}
+            {{ docBusy === 'process' ? tr('正在生成…', 'Generating…') : tr('生产工艺文档', 'Process Document') }}
           </button>
         </div>
-        <p class="ap-hint">已配置 AI 时由大模型撰写，否则自动回退为本地规则模板；结果以 Markdown 呈现，可复制或下载。</p>
+        <p class="ap-hint">{{ tr('已配置 AI 时由大模型撰写，否则自动回退为本地规则模板；结果以 Markdown 呈现，可复制或下载。', 'Written by the LLM when AI is configured, otherwise falls back to local rule templates; the result is shown as Markdown and can be copied or downloaded.') }}</p>
       </div>
 
       <!-- 导出文件 -->
       <div class="ap-box">
-        <div class="box-title"><Icon name="download" :size="15" /> 导出当前版本 v{{ data.version }}</div>
+        <div class="box-title"><Icon name="download" :size="15" /> {{ tr(`导出当前版本 v${data.version}`, `Export Current Version v${data.version}`) }}</div>
         <div class="dl-grid">
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.pdf_url || dlBusy === 'pdf'" @click="dl('pdf', verInfo?.pdf_url, baseName('-drawing.pdf'))">
-            <Icon name="file" :size="14" /> 2D 工程图 PDF
+            <Icon name="file" :size="14" /> {{ tr('2D 工程图 PDF', '2D Drawing PDF') }}
           </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.threemf_url || dlBusy === '3mf'" @click="dl('3mf', verInfo?.threemf_url, baseName('.3mf'))">
-            <Icon name="cube" :size="14" /> 3MF 模型
+            <Icon name="cube" :size="14" /> {{ tr('3MF 模型', '3MF Model') }}
           </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.bom_url || dlBusy === 'bom'" @click="dl('bom', verInfo?.bom_url, baseName('-bom.csv'))">
-            <Icon name="table" :size="14" /> BOM 清单 CSV
+            <Icon name="table" :size="14" /> {{ tr('BOM 清单 CSV', 'BOM CSV') }}
           </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.quote_pdf_url || dlBusy === 'qpdf'" @click="dl('qpdf', quoteUrl(verInfo?.quote_pdf_url), baseName('-quote.pdf'))">
-            <Icon name="doc" :size="14" /> 报价单 PDF
+            <Icon name="doc" :size="14" /> {{ tr('报价单 PDF', 'Quote PDF') }}
           </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.quote_csv_url || dlBusy === 'qcsv'" @click="dl('qcsv', quoteUrl(verInfo?.quote_csv_url), baseName('-quote.csv'))">
-            <Icon name="table" :size="14" /> 报价单 CSV
+            <Icon name="table" :size="14" /> {{ tr('报价单 CSV', 'Quote CSV') }}
           </button>
           <button class="btn btn-sm btn-dl" :disabled="!verInfo?.package_url || dlBusy === 'zip'" @click="dl('zip', verInfo?.package_url, baseName('.zip'))">
-            <Icon name="package" :size="14" /> 打包下载 ZIP
+            <Icon name="package" :size="14" /> {{ tr('打包下载 ZIP', 'Download ZIP Package') }}
           </button>
         </div>
-        <p class="ap-hint">报价单与打包 ZIP 按当前所选材料 / 工艺 / 填充率 / 批量生成。</p>
+        <p class="ap-hint">{{ tr('报价单与打包 ZIP 按当前所选材料 / 工艺 / 填充率 / 批量生成。', 'Quotes and ZIP packages are generated using the currently selected material / process / infill / batch.') }}</p>
       </div>
     </template>
 
@@ -413,19 +416,19 @@ const LV_ICON: Record<string, string> = { error: 'close', warn: 'warn', info: 'i
           <div class="modal-head">
             <Icon name="sparkle" :size="17" style="color: var(--brand-2)" />
             <h3>{{ doc.title }}</h3>
-            <span class="badge" :class="doc.ai ? 'badge-brand' : 'badge'">{{ doc.ai ? 'AI 生成' : '本地规则' }}</span>
-            <span class="badge badge-ok tnum">评分 {{ Math.round(doc.score) }}</span>
-            <button class="btn btn-sm btn-icon btn-ghost" title="关闭" @click="docOpen = false"><Icon name="close" :size="16" /></button>
+            <span class="badge" :class="doc.ai ? 'badge-brand' : 'badge'">{{ doc.ai ? tr('AI 生成', 'AI generated') : tr('本地规则', 'Local rules') }}</span>
+            <span class="badge badge-ok tnum">{{ tr(`评分 ${Math.round(doc.score)}`, `Score ${Math.round(doc.score)}`) }}</span>
+            <button class="btn btn-sm btn-icon btn-ghost" :title="tr('关闭', 'Close')" @click="docOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
             <p v-if="doc.note" class="doc-note"><Icon name="info" :size="13" /> {{ doc.note }}</p>
             <div class="md" v-html="docHtml()" />
           </div>
           <div class="modal-foot">
-            <button class="btn btn-sm" @click="copyDoc"><Icon name="copy" :size="14" /> 复制 Markdown</button>
-            <button class="btn btn-sm" @click="saveDoc"><Icon name="download" :size="14" /> 下载 .md</button>
+            <button class="btn btn-sm" @click="copyDoc"><Icon name="copy" :size="14" /> {{ tr('复制 Markdown', 'Copy Markdown') }}</button>
+            <button class="btn btn-sm" @click="saveDoc"><Icon name="download" :size="14" /> {{ tr('下载 .md', 'Download .md') }}</button>
             <span class="grow" />
-            <button class="btn btn-primary btn-sm" @click="docOpen = false">关闭</button>
+            <button class="btn btn-primary btn-sm" @click="docOpen = false">{{ tr('关闭', 'Close') }}</button>
           </div>
         </div>
       </div>

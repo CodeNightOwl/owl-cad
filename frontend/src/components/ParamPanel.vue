@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, fmtNum, ApiError, type ParamApplyResp, type ParamsResp, type ProjectParam } from '../api'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 
@@ -25,7 +26,7 @@ async function load() {
     for (const p of schema.value) d[p.name] = Number(p.value)
     draft.value = d
   } catch (e) {
-    err.value = e instanceof ApiError ? e.message : '加载参数失败'
+    err.value = e instanceof ApiError ? e.message : tr('加载参数失败', 'Failed to load parameters')
   } finally {
     loading.value = false
   }
@@ -97,16 +98,16 @@ async function apply() {
       const d: Record<string, number> = {}
       for (const p of schema.value) d[p.name] = Number(p.value)
       draft.value = d
-      toast(res.reply || '模型已重建', 'ok')
+      toast(res.reply || tr('模型已重建', 'Model rebuilt'), 'ok')
       emit('updated', res)
     } else {
-      toast(res.reply || '参数没有变化', 'info')
+      toast(res.reply || tr('参数没有变化', 'No parameter changes'), 'info')
       if (!res.rejected?.length) {
         schema.value = res.params || schema.value
       }
     }
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '应用参数失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('应用参数失败', 'Failed to apply parameters'), 'error')
   } finally {
     applying.value = false
     emit('rebuilding', false)
@@ -118,25 +119,25 @@ const busyAll = computed(() => applying.value || !!props.busy)
 
 <template>
   <div class="pp">
-    <div v-if="loading" class="pp-empty"><span class="pulse-dot" /> <span>正在读取模型参数…</span></div>
+    <div v-if="loading" class="pp-empty"><span class="pulse-dot" /> <span>{{ tr('正在读取模型参数…', 'Loading model parameters…') }}</span></div>
     <div v-else-if="err" class="pp-empty err">
       <Icon name="warn" :size="20" />
       <span>{{ err }}</span>
-      <button class="btn btn-sm" @click="load"><Icon name="refresh" :size="14" /> 重试</button>
+      <button class="btn btn-sm" @click="load"><Icon name="refresh" :size="14" /> {{ tr('重试', 'Retry') }}</button>
     </div>
     <template v-else>
       <div class="pp-head">
         <div>
-          <h4>参数化调整</h4>
-          <p class="muted">拖动滑块或输入数值，点击「应用并重建」即时生成新版本；当前 v{{ version }} 保持不变。</p>
+          <h4>{{ tr('参数化调整', 'Parametric Adjustments') }}</h4>
+          <p class="muted">{{ tr(`拖动滑块或输入数值，点击「应用并重建」即时生成新版本；当前 v${version} 保持不变。`, `Drag a slider or enter a value, then click “Apply & Rebuild” to generate a new version immediately; the current v${version} stays unchanged.`) }}</p>
         </div>
-        <span class="badge badge-brand tnum">{{ schema.length }} 项</span>
+        <span class="badge badge-brand tnum">{{ tr(`${schema.length} 项`, `${schema.length} params`) }}</span>
       </div>
 
       <div v-if="!schema.length" class="pp-empty">
         <Icon name="sliders" :size="26" />
-        <span>当前脚本没有可识别的顶层数字参数</span>
-        <span class="muted" style="font-size: 12.5px">在「脚本」中用 <code class="mono">WIDTH = 100.0  # 宽度</code> 形式定义变量后即可在这里可视化调整。</span>
+        <span>{{ tr('当前脚本没有可识别的顶层数字参数', 'No recognizable top-level numeric parameters in the current script') }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ tr('在「脚本」中用 ', 'Define variables in the “Script” editor like ') }}<code class="mono">WIDTH = 100.0  # 宽度</code>{{ tr(' 形式定义变量后即可在这里可视化调整。', ' and you can adjust them visually here.') }}</span>
       </div>
 
       <div v-else class="pp-list">
@@ -150,7 +151,7 @@ const busyAll = computed(() => applying.value || !!props.busy)
             <button
               v-if="isChanged(p)"
               class="pcard-reset"
-              title="还原为当前值"
+              :title="tr('还原为当前值', 'Reset to current value')"
               @click="resetOne(p)"
             >
               <Icon name="reset" :size="13" />
@@ -179,28 +180,28 @@ const busyAll = computed(() => applying.value || !!props.busy)
             />
           </div>
           <div class="pcard-meta">
-            <span class="muted tnum">当前 {{ fmtNum(base(p), 2) }}</span>
+            <span class="muted tnum">{{ tr('当前', 'Current') }} {{ fmtNum(base(p), 2) }}</span>
             <span v-if="isChanged(p)" class="delta tnum">
               <Icon name="chevron" :size="11" />
               {{ fmtNum(draft[p.name], 2) }}
               <em>({{ draft[p.name] - base(p) > 0 ? '+' : '' }}{{ fmtNum(draft[p.name] - base(p), 2) }})</em>
             </span>
-            <span v-else class="muted">范围 {{ fmtNum(lo(p), 1) }} ~ {{ fmtNum(hi(p), 1) }}</span>
+            <span v-else class="muted">{{ tr('范围', 'Range') }} {{ fmtNum(lo(p), 1) }} ~ {{ fmtNum(hi(p), 1) }}</span>
           </div>
         </div>
       </div>
 
       <div v-if="rejected.length" class="pp-rej">
-        <div v-for="r in rejected" :key="r.name"><Icon name="warn" :size="13" /> <b class="mono">{{ r.name }}</b>：{{ r.reason }}</div>
+        <div v-for="r in rejected" :key="r.name"><Icon name="warn" :size="13" /> <b class="mono">{{ r.name }}</b>{{ tr('：', ': ') }}{{ r.reason }}</div>
       </div>
 
       <div v-if="schema.length" class="pp-foot">
-        <button class="btn btn-sm" :disabled="!dirty || busyAll" @click="resetAll"><Icon name="reset" :size="14" /> 全部还原</button>
+        <button class="btn btn-sm" :disabled="!dirty || busyAll" @click="resetAll"><Icon name="reset" :size="14" /> {{ tr('全部还原', 'Reset all') }}</button>
         <span class="grow" />
-        <span v-if="dirty" class="pp-dirty tnum">{{ dirty }} 项待应用</span>
+        <span v-if="dirty" class="pp-dirty tnum">{{ tr(`${dirty} 项待应用`, `${dirty} pending`) }}</span>
         <button class="btn btn-primary" :disabled="!dirty || busyAll" @click="apply">
           <Icon :name="applying ? 'refresh' : 'bolt'" :size="15" :class="{ spin: applying }" />
-          {{ applying ? '正在重建模型…' : '应用并重建' }}
+          {{ applying ? tr('正在重建模型…', 'Rebuilding model…') : tr('应用并重建', 'Apply & Rebuild') }}
         </button>
       </div>
     </template>

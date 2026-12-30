@@ -6,6 +6,8 @@ import { api, ApiError } from '../api'
 import { THEMES, applyTheme, themeState } from '../themes'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
+import LangToggle from './LangToggle.vue'
+import { tr } from '../i18n'
 
 defineProps<{ active?: string }>()
 const router = useRouter()
@@ -13,7 +15,10 @@ const auth = useAuthStore()
 
 const menuOpen = ref(false)
 const themeOpen = ref(false)
-const themeName = computed(() => THEMES.find((t) => t.key === themeState.key)?.name || '主题')
+const themeName = computed(() => {
+  const t = THEMES.find((x) => x.key === themeState.key)
+  return t ? tr(t.name, t.nameEn) : tr('主题', 'Theme')
+})
 
 function openPalette() {
   menuOpen.value = false
@@ -24,7 +29,7 @@ function pickTheme(key: string) {
   applyTheme(key)
   themeOpen.value = false
   const t = THEMES.find((x) => x.key === key)
-  if (t) toast(`已切换主题：${t.name}`, 'ok', 1600)
+  if (t) toast(tr(`已切换主题：${t.name}`, `Theme switched: ${t.nameEn}`), 'ok', 1600)
 }
 function toggleThemeMenu() {
   themeOpen.value = !themeOpen.value
@@ -62,16 +67,16 @@ function openPw() {
 
 async function changePw() {
   pwErr.value = ''
-  if (!oldPw.value || !newPw.value) { pwErr.value = '请填写原密码和新密码'; return }
-  if (newPw.value.length < 6) { pwErr.value = '新密码至少 6 位'; return }
-  if (newPw.value !== newPw2.value) { pwErr.value = '两次输入的新密码不一致'; return }
+  if (!oldPw.value || !newPw.value) { pwErr.value = tr('请填写原密码和新密码', 'Please enter your current and new password'); return }
+  if (newPw.value.length < 6) { pwErr.value = tr('新密码至少 6 位', 'New password must be at least 6 characters'); return }
+  if (newPw.value !== newPw2.value) { pwErr.value = tr('两次输入的新密码不一致', 'The two new passwords do not match'); return }
   pwBusy.value = true
   try {
     await api.post('/api/auth/change-password', { old_password: oldPw.value, new_password: newPw.value })
     pwOpen.value = false
-    toast('密码已修改', 'ok')
+    toast(tr('密码已修改', 'Password changed'), 'ok')
   } catch (e) {
-    pwErr.value = e instanceof ApiError ? e.message : '修改失败'
+    pwErr.value = e instanceof ApiError ? e.message : tr('修改失败', 'Failed to change password')
   } finally {
     pwBusy.value = false
   }
@@ -90,28 +95,29 @@ function initial(s: string) {
       <span class="ver">v1.5</span>
     </router-link>
     <nav class="nav">
-      <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />项目</router-link>
-      <router-link to="/templates" :class="{ on: active === 'templates' }"><Icon name="template" :size="16" />模板库</router-link>
-      <router-link to="/calc" :class="{ on: active === 'calc' }"><Icon name="flask" :size="16" />计算</router-link>
+      <router-link to="/" :class="{ on: active === 'projects' }"><Icon name="folder" :size="16" />{{ tr('项目', 'Projects') }}</router-link>
+      <router-link to="/templates" :class="{ on: active === 'templates' }"><Icon name="template" :size="16" />{{ tr('模板库', 'Templates') }}</router-link>
+      <router-link to="/calc" :class="{ on: active === 'calc' }"><Icon name="flask" :size="16" />{{ tr('计算', 'Calculator') }}</router-link>
     </nav>
     <div class="grow"></div>
-    <button class="tool-btn pal-btn" title="命令面板：快速跳转项目 / 切换主题（Ctrl / ⌘ + K）" @click="openPalette">
-      <Icon name="zoom" :size="15" /><span class="tb-label">命令</span><kbd class="tb-kbd">Ctrl K</kbd>
+    <button class="tool-btn pal-btn" :title="tr('命令面板：快速跳转项目 / 切换主题（Ctrl / ⌘ + K）', 'Command palette: jump to projects / switch theme (Ctrl / ⌘ + K)')" @click="openPalette">
+      <Icon name="zoom" :size="15" /><span class="tb-label">{{ tr('命令', 'Commands') }}</span><kbd class="tb-kbd">Ctrl K</kbd>
     </button>
     <div class="theme-wrap">
-      <button class="tool-btn" :class="{ on: themeOpen }" title="切换界面主题" @click="toggleThemeMenu">
+      <button class="tool-btn" :class="{ on: themeOpen }" :title="tr('切换界面主题', 'Switch UI theme')" @click="toggleThemeMenu">
         <Icon name="palette" :size="15" /><span class="tb-label">{{ themeName }}</span>
       </button>
       <div v-if="themeOpen" class="tmenu card" @click.stop>
-        <div class="tmenu-title"><Icon name="palette" :size="13" />界面主题</div>
+        <div class="tmenu-title"><Icon name="palette" :size="13" />{{ tr('界面主题', 'UI Theme') }}</div>
         <button v-for="t in THEMES" :key="t.key" class="titem" :class="{ on: themeState.key === t.key }" @click="pickTheme(t.key)">
           <span class="tsw"><i v-for="(c, i) in t.colors" :key="i" :style="{ background: c }" /></span>
-          <span class="tinfo"><b>{{ t.name }}</b><em>{{ t.desc }}</em></span>
+          <span class="tinfo"><b>{{ tr(t.name, t.nameEn) }}</b><em>{{ tr(t.desc, t.descEn) }}</em></span>
           <Icon v-if="themeState.key === t.key" name="check" :size="15" class="tok" />
         </button>
       </div>
     </div>
-    <a class="tool-btn gh-link" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer" title="GitHub 开源仓库：https://github.com/CodeNightOwl/owl-cad">
+    <LangToggle />
+    <a class="tool-btn gh-link" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer" :title="tr('GitHub 开源仓库：https://github.com/CodeNightOwl/owl-cad', 'GitHub repository: https://github.com/CodeNightOwl/owl-cad')">
       <Icon name="share" :size="15" /><span class="tb-label">GitHub</span>
     </a>
     <div class="user" @click="toggleUserMenu">
@@ -121,10 +127,10 @@ function initial(s: string) {
       <div v-if="menuOpen" class="menu card" @click.stop>
         <div class="menu-info">
           <b>{{ auth.user?.display_name }}</b>
-          <span class="muted">@{{ auth.user?.username }}<template v-if="auth.user?.is_admin"> · 管理员</template></span>
+          <span class="muted">@{{ auth.user?.username }}<template v-if="auth.user?.is_admin"> · {{ tr('管理员', 'Admin') }}</template></span>
         </div>
-        <button @click="openPw"><Icon name="lock" :size="15" />修改密码</button>
-        <button class="danger" @click="logout"><Icon name="logout" :size="15" />退出登录</button>
+        <button @click="openPw"><Icon name="lock" :size="15" />{{ tr('修改密码', 'Change Password') }}</button>
+        <button class="danger" @click="logout"><Icon name="logout" :size="15" />{{ tr('退出登录', 'Sign Out') }}</button>
       </div>
     </div>
     <div v-if="menuOpen || themeOpen" class="mask" @click="closeMenus"></div>
@@ -133,16 +139,16 @@ function initial(s: string) {
   <teleport to="body">
     <div v-if="pwOpen" class="modal-mask" @click.self="pwOpen = false">
       <div class="modal" style="width: 380px">
-        <div class="modal-head"><h3>修改密码</h3><button class="btn btn-ghost btn-icon btn-sm" @click="pwOpen = false"><Icon name="close" :size="16" /></button></div>
+        <div class="modal-head"><h3>{{ tr('修改密码', 'Change Password') }}</h3><button class="btn btn-ghost btn-icon btn-sm" @click="pwOpen = false"><Icon name="close" :size="16" /></button></div>
         <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
-          <input v-model="oldPw" class="input" type="password" placeholder="原密码" autocomplete="current-password" />
-          <input v-model="newPw" class="input" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" />
-          <input v-model="newPw2" class="input" type="password" placeholder="确认新密码" autocomplete="new-password" @keyup.enter="changePw" />
+          <input v-model="oldPw" class="input" type="password" :placeholder="tr('原密码', 'Current password')" autocomplete="current-password" />
+          <input v-model="newPw" class="input" type="password" :placeholder="tr('新密码（至少 6 位）', 'New password (at least 6 characters)')" autocomplete="new-password" />
+          <input v-model="newPw2" class="input" type="password" :placeholder="tr('确认新密码', 'Confirm new password')" autocomplete="new-password" @keyup.enter="changePw" />
           <div v-if="pwErr" class="badge badge-err" style="height: auto; padding: 6px 10px">{{ pwErr }}</div>
         </div>
         <div class="modal-foot">
-          <button class="btn" @click="pwOpen = false">取消</button>
-          <button class="btn btn-primary" :disabled="pwBusy" @click="changePw">确认修改</button>
+          <button class="btn" @click="pwOpen = false">{{ tr('取消', 'Cancel') }}</button>
+          <button class="btn btn-primary" :disabled="pwBusy" @click="changePw">{{ tr('确认修改', 'Confirm') }}</button>
         </div>
       </div>
     </div>

@@ -4,7 +4,8 @@ import { api, fmtNum } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
-import { OP_DEFS, OP_GROUPS, collectParams, defaultForm, findOp, visibleFields, type OpDef, type OpField } from './ops'
+import { OP_DEFS, OP_GROUPS, collectParams, defaultForm, findOp, visibleFields, groupLabel, type OpDef, type OpField } from './ops'
+import { tr } from '../../i18n'
 
 const props = defineProps<{ initialOp?: string }>()
 const ctx = useStudio()
@@ -62,26 +63,28 @@ const multiCount = computed(() => {
   return Math.min(2, multiFaces().length)
 })
 const multiTitle = computed(() => {
-  if (op.value === 'sweep_along') return '沿边扫掠拾取（先点平面作为截面，再点边作为路径）'
-  if (op.value === 'loft_faces') return '面间放样拾取（依次点击两个平面截面）'
-  return '面倒圆拾取（依次点击两个相邻的面）'
+  if (op.value === 'sweep_along') return tr('沿边扫掠拾取（先点平面作为截面，再点边作为路径）', 'Sweep along edge pick (click a plane as the section, then an edge as the path)')
+  if (op.value === 'loft_faces') return tr('面间放样拾取（依次点击两个平面截面）', 'Loft pick (click two planar sections in turn)')
+  return tr('面倒圆拾取（依次点击两个相邻的面）', 'Blend faces pick (click two adjacent faces in turn)')
 })
 function fmtPt(c: number[]) {
   return `(${fmtNum(c[0], 1)}, ${fmtNum(c[1], 1)}, ${fmtNum(c[2], 1)})`
 }
 const multiText = computed(() => {
   const pts = multiPts.value
-  if (!pts.length) return '尚未拾取'
+  if (!pts.length) return tr('尚未拾取', 'Nothing picked yet')
   if (op.value === 'sweep_along') {
     const { face, edge } = multiRoles()
-    return `截面（面）: ${face ? fmtPt(face) : '未拾取'} → 路径（边）: ${edge ? fmtPt(edge) : '未拾取'}`
+    const f = face ? fmtPt(face) : tr('未拾取', 'not picked')
+    const e = edge ? fmtPt(edge) : tr('未拾取', 'not picked')
+    return tr(`截面（面）: ${f} → 路径（边）: ${e}`, `Section (face): ${f} → Path (edge): ${e}`)
   }
-  return multiFaces().map((c, i) => `截面${i + 1} @ ${fmtPt(c)}`).join(' → ')
+  return multiFaces().map((c, i) => tr(`截面${i + 1} @ ${fmtPt(c)}`, `Section ${i + 1} @ ${fmtPt(c)}`)).join(' → ')
 })
 
 const def = computed(() => findOp(op.value))
 const pick = computed(() => ctx.pick.value)
-const grouped = computed(() => OP_GROUPS.map((g) => ({ name: g, ops: OP_DEFS.filter((o) => o.group === g) })))
+const grouped = computed(() => OP_GROUPS.map((g) => ({ name: groupLabel(g), ops: OP_DEFS.filter((o) => o.group === g) })))
 
 /** 当前操作是否支持按拾取的元素类型驱动 */
 function pickSupports(d: OpDef, p: typeof pick.value): boolean {
@@ -222,7 +225,8 @@ function pickSummary(): string {
   if (!p) return ''
   const tags = (p.tags || []).join(' / ')
   const c = p.kind === 'edge' ? pickCenter() : p.center
-  return `${p.kind === 'edge' ? '边' : '面'} · ${p.type}${tags ? ' · ' + tags : ''} @ (${fmtNum(c[0], 1)}, ${fmtNum(c[1], 1)}, ${fmtNum(c[2], 1)})`
+  const kind = p.kind === 'edge' ? tr('边', 'Edge') : tr('面', 'Face')
+  return `${kind} · ${p.type}${tags ? ' · ' + tags : ''} @ (${fmtNum(c[0], 1)}, ${fmtNum(c[1], 1)}, ${fmtNum(c[2], 1)})`
 }
 
 async function run(preview: boolean) {
@@ -241,10 +245,15 @@ async function run(preview: boolean) {
           let m = ''
           if (op.value === 'sweep_along') {
             const { face, edge } = multiRoles()
-            m = `沿边扫掠需要先拾取一个平面作为截面、再拾取一条边作为路径（${face ? '截面✓' : '截面✗'}，${edge ? '路径✓' : '路径✗'}）`
+            m = tr(
+              `沿边扫掠需要先拾取一个平面作为截面、再拾取一条边作为路径（${face ? '截面✓' : '截面✗'}，${edge ? '路径✓' : '路径✗'}）`,
+              `Sweep along edge requires picking a plane as the section, then an edge as the path (${face ? 'section✓' : 'section✗'}, ${edge ? 'path✓' : 'path✗'})`,
+            )
           } else {
-            const nm = op.value === 'loft_faces' ? '面间放样' : '面倒圆'
-            m = `${nm}需要依次拾取两个${op.value === 'loft_faces' ? '平面截面' : '相邻的面'}（当前 ${multiFaces().length}/2）`
+            const nm = op.value === 'loft_faces' ? tr('面间放样', 'Loft between faces') : tr('面倒圆', 'Blend faces')
+            const req = op.value === 'loft_faces' ? tr('平面截面', 'planar sections') : tr('相邻的面', 'adjacent faces')
+            const cur = multiFaces().length
+            m = tr(`${nm}需要依次拾取两个${req}（当前 ${cur}/2）`, `${nm} requires picking two ${req} in turn (currently ${cur}/2)`)
           }
           resultInfo.value = m
           toast(m, 'error', 4000)
@@ -281,15 +290,15 @@ async function run(preview: boolean) {
     }
     if (preview) {
       ctx.preview({
-        preview: r.preview, code: r.code, source: 'direct', title: `${d.label} 预览`,
-        note: note.value.trim() || (usePickNow.value ? `拾取编辑：${d.label}` : `直接编辑：${d.label}`),
+        preview: r.preview, code: r.code, source: 'direct', title: tr(`${d.label} 预览`, `${d.label} Preview`),
+        note: note.value.trim() || (usePickNow.value ? tr(`拾取编辑：${d.label}`, `Pick edit: ${d.label}`) : tr(`直接编辑：${d.label}`, `Direct edit: ${d.label}`)),
       })
     } else {
-      toast(r.reply || '已应用', 'ok')
+      toast(r.reply || tr('已应用', 'Applied'), 'ok')
       ctx.applied(r)
     }
   } catch (e) {
-    const msg = errText(e, '操作失败')
+    const msg = errText(e, tr('操作失败', 'Operation failed'))
     resultInfo.value = msg
     toast(msg, 'error', 5000)
   } finally {
@@ -301,10 +310,10 @@ async function run(preview: boolean) {
 <template>
   <div class="dp">
     <div class="st-sec">
-      <h4><Icon name="wrench" :size="15" />直接编辑操作</h4>
+      <h4><Icon name="wrench" :size="15" />{{ tr('直接编辑操作', 'Direct edit operations') }}</h4>
       <div class="st-form">
         <div class="st-field">
-          <label>操作类型</label>
+          <label>{{ tr('操作类型', 'Operation type') }}</label>
           <select v-model="op" class="select">
             <optgroup v-for="g in grouped" :key="g.name" :label="g.name">
               <option v-for="o in g.ops" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -323,17 +332,17 @@ async function run(preview: boolean) {
       <div v-if="pick" class="dp-pick" :class="{ on: usePickNow }">
         <Icon :name="pick.kind === 'edge' ? 'edges' : 'target'" :size="15" />
         <div class="dp-pick-txt">
-          <b>当前拾取</b>
+          <b>{{ tr('当前拾取', 'Current pick') }}</b>
           <span class="mono ellipsis" :title="pickSummary()">{{ pickSummary() }}</span>
         </div>
         <label v-if="pickCapable" class="dp-switch">
-          <input v-model="usePick" type="checkbox" />按拾取位置操作
+          <input v-model="usePick" type="checkbox" />{{ tr('按拾取位置操作', 'Apply at picked position') }}
         </label>
-        <span v-else class="st-pill">该操作不使用拾取</span>
+        <span v-else class="st-pill">{{ tr('该操作不使用拾取', 'This operation does not use picking') }}</span>
       </div>
       <div v-else class="dp-pick">
         <Icon name="target" :size="15" />
-        <span class="dim">尚未拾取面/边：可在主 3D 视图里点击选中面或边，或直接在参数里填写坐标。</span>
+        <span class="dim">{{ tr('尚未拾取面/边：可在主 3D 视图里点击选中面或边，或直接在参数里填写坐标。', 'No face/edge picked yet: click a face or edge in the main 3D view, or enter coordinates directly in the parameters.') }}</span>
       </div>
       <div v-if="MULTI_OPS.includes(op) && usePickNow" class="dp-pick" :class="{ on: multiReady }">
         <Icon name="target" :size="15" />
@@ -342,22 +351,22 @@ async function run(preview: boolean) {
           <span class="mono ellipsis">{{ multiText }}</span>
         </div>
         <span class="st-pill" :class="{ ok: multiReady }">{{ multiCount }}/2</span>
-        <button class="btn btn-sm btn-icon" title="清空已拾取的元素并重新选择" @click="multiPts = []; resetForm()"><Icon name="refresh" :size="13" /></button>
+        <button class="btn btn-sm btn-icon" :title="tr('清空已拾取的元素并重新选择', 'Clear picked elements and select again')" @click="multiPts = []; resetForm()"><Icon name="refresh" :size="13" /></button>
       </div>
 
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy" @click="run(true)">
-          <Icon :name="busy === 'preview' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'preview' }" />预览
+          <Icon :name="busy === 'preview' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'preview' }" />{{ tr('预览', 'Preview') }}
         </button>
         <button class="btn" :disabled="!!busy" @click="run(false)">
-          <Icon :name="busy === 'apply' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'apply' }" />直接应用为新版本
+          <Icon :name="busy === 'apply' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'apply' }" />{{ tr('直接应用为新版本', 'Apply as new version') }}
         </button>
       </div>
       <div class="st-field dp-note">
-        <label>版本说明（可选）</label>
-        <input v-model="note" class="input" placeholder="留空使用默认说明，例如：顶部倒圆 R2" />
+        <label>{{ tr('版本说明（可选）', 'Version note (optional)') }}</label>
+        <input v-model="note" class="input" :placeholder="tr('留空使用默认说明，例如：顶部倒圆 R2', 'Leave blank for default note, e.g. top fillet R2')" />
       </div>
-      <p class="st-note">{{ def.hint }}。操作会以代码片段形式追加到当前脚本末尾，生成一个新的版本，原版本保持在版本历史中可随时对比/回退。</p>
+      <p class="st-note">{{ def.hint }}{{ tr('。操作会以代码片段形式追加到当前脚本末尾，生成一个新的版本，原版本保持在版本历史中可随时对比/回退。', '. The operation is appended to the end of the current script as a code snippet to create a new version; the original version stays in version history for comparison or rollback at any time.') }}</p>
       <div v-if="resultInfo" class="st-err">{{ resultInfo }}</div>
     </div>
   </div>

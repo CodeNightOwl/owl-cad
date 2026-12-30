@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { fetchBlob } from '../../api'
+import { tr } from '../../i18n'
 
 /** 带鉴权拉取二进制/文本资源并转成 blob URL，组件卸载时自动释放。 */
 export function useBlobUrl() {
@@ -23,7 +24,7 @@ export function useBlobUrl() {
       cur = URL.createObjectURL(type ? new Blob([blob], { type }) : blob)
       url.value = cur
     } catch (e: any) {
-      error.value = e?.message || '加载失败'
+      error.value = e?.message || tr('加载失败', 'Load failed')
     } finally {
       loading.value = false
     }
@@ -41,7 +42,7 @@ export function fileToText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(String(r.result || ''))
-    r.onerror = () => reject(new Error('文件读取失败'))
+    r.onerror = () => reject(new Error(tr('文件读取失败', 'Failed to read file')))
     r.readAsText(file)
   })
 }
@@ -50,7 +51,7 @@ export function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(String(r.result || ''))
-    r.onerror = () => reject(new Error('文件读取失败'))
+    r.onerror = () => reject(new Error(tr('文件读取失败', 'Failed to read file')))
     r.readAsDataURL(file)
   })
 }

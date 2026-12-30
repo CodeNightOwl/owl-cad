@@ -390,6 +390,7 @@ The "Analysis" tab on the right provides engineering estimates and manufacturabi
 
 - **Command palette**: `Ctrl + K` (macOS `⌘ + K`) to jump between pages, run actions, switch themes and search/open projects.
 - **Themes**: 4 built-in themes switchable from the top bar and remembered: Aurora (default deep-space aurora), Quantum teal, Cyber purple-magenta, Holo blue.
+- **UI language (bilingual)**: switch instantly between Simplified Chinese and English. A `中 / EN` toggle sits on the login page and in the top bar (workspace header); all interface text, hints and error messages refresh immediately without reloading. The choice is stored in `localStorage` (key `owl_lang`); on first visit the browser language decides (`en*` → English, otherwise Chinese), and `html[lang]` is kept in sync.
 - **Mobile**: below 720px the top bar is simplified and cards are single-column; the workspace switches between "3D model / AI chat / Versions / Specs" segments and the 3D toolbar moves to the bottom; below 640px modals go fullscreen with safe-area support.
 - **PWA**: installable to the home screen (standalone). The Service Worker only precaches the app shell (`/index.html`, entry JS, icons, manifest), **never intercepts `/api/` and caches no API or user data**; the shell opens offline and updates automatically when online.
 
@@ -550,7 +551,7 @@ Notes:
 
 | Area | Contents |
 |---|---|
-| Top bar | Brand and version, Projects / Templates / Calc navigation, command palette (Ctrl K), theme switcher, user menu (change password / sign out) |
+| Top bar | Brand and version, Projects / Templates / Calc navigation, command palette (Ctrl K), theme switcher, language toggle (中 / EN), user menu (change password / sign out) |
 | Dashboard | My projects, search, import backup, import model (STEP/STL), Webhooks, activity log, API tokens, create from template, new project |
 | Template library | Category filter + "My templates" + export/import template pack (`.owlpack`) + new code template; template cards show parameter count and description |
 | Calc page | 6 engineering calculators: group filter, dynamic form, verdict / results / steps / notes, reset defaults |

@@ -1,5 +1,6 @@
 import { inject, type InjectionKey, type Ref } from 'vue'
 import type { Appearance, PickInfo, PreviewInfo, VersionInfo } from '../../api'
+import { tr } from '../../i18n'
 
 /** 打开预览栏时传入的内容 */
 export interface StudioPreview {
@@ -42,10 +43,10 @@ export function useStudio(): StudioCtx {
 }
 
 /** 统一把后端错误变成可读文本 */
-export function errText(e: unknown, fallback = '操作失败'): string {
+export function errText(e: unknown, fallback?: string): string {
   const anyE = e as any
   if (anyE && typeof anyE.message === 'string' && anyE.message) return anyE.message
-  return fallback
+  return fallback ?? tr('操作失败', 'Operation failed')
 }
 
 /** 重置草稿对象：深拷贝（忽略响应式） */

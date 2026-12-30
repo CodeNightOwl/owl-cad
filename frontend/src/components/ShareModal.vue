@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, ApiError, copyText, fmtTime, type ShareInfo, type VersionInfo } from '../api'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 
@@ -25,7 +26,7 @@ async function load() {
     const res = await api.get<{ shares: ShareInfo[] }>(`/api/projects/${props.pid}/shares`)
     shares.value = res.shares || []
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载分享列表失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载分享列表失败', 'Failed to load share links'), 'error')
   } finally {
     loading.value = false
   }
@@ -53,9 +54,9 @@ async function create() {
     justToken.value = res.share.token
     qrId.value = res.share.id
     title.value = ''
-    toast('分享链接已创建', 'ok')
+    toast(tr('分享链接已创建', 'Share link created'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '创建分享失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('创建分享失败', 'Failed to create share link'), 'error')
   } finally {
     creating.value = false
   }
@@ -69,9 +70,9 @@ async function revoke(s: ShareInfo) {
     s.revoked = true
     s.active = false
     if (qrId.value === s.id) qrId.value = null
-    toast('已撤销该分享链接', 'ok')
+    toast(tr('已撤销该分享链接', 'Share link revoked'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '撤销失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('撤销失败', 'Failed to revoke share link'), 'error')
   } finally {
     busyId.value = null
   }
@@ -79,12 +80,12 @@ async function revoke(s: ShareInfo) {
 
 async function copyLink(s: ShareInfo) {
   const ok = await copyText(linkOf(s))
-  toast(ok ? '链接已复制' : '复制失败，请长按/手动复制', ok ? 'ok' : 'error')
+  toast(ok ? tr('链接已复制', 'Link copied') : tr('复制失败，请长按/手动复制', 'Copy failed, please long-press or copy manually'), ok ? 'ok' : 'error')
 }
 
 async function copyToken(s: ShareInfo) {
   const ok = await copyText(s.token)
-  toast(ok ? '提取码（Token）已复制' : '复制失败', ok ? 'ok' : 'error')
+  toast(ok ? tr('提取码（Token）已复制', 'Access token copied') : tr('复制失败', 'Copy failed'), ok ? 'ok' : 'error')
 }
 
 async function downloadQr(s: ShareInfo) {
@@ -101,14 +102,14 @@ async function downloadQr(s: ShareInfo) {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 4000)
   } catch {
-    toast('二维码下载失败', 'error')
+    toast(tr('二维码下载失败', 'Failed to download QR code'), 'error')
   }
 }
 
 function statusOf(s: ShareInfo): { text: string; cls: string } {
-  if (s.revoked) return { text: '已撤销', cls: 'badge-err' }
-  if (s.expired) return { text: '已过期', cls: 'badge-warn' }
-  return { text: '有效', cls: 'badge-ok' }
+  if (s.revoked) return { text: tr('已撤销', 'Revoked'), cls: 'badge-err' }
+  if (s.expired) return { text: tr('已过期', 'Expired'), cls: 'badge-warn' }
+  return { text: tr('有效', 'Active'), cls: 'badge-ok' }
 }
 </script>
 
@@ -118,48 +119,48 @@ function statusOf(s: ShareInfo): { text: string; cls: string } {
       <div class="modal" style="width: 640px">
         <div class="modal-head">
           <Icon name="share" :size="17" style="color: var(--brand-2)" />
-          <h3>分享只读链接</h3>
+          <h3>{{ tr('分享只读链接', 'Share Read-Only Link') }}</h3>
           <span class="badge badge-brand ellipsis" style="max-width: 200px">{{ projectName }}</span>
           <span class="grow" />
-          <button class="btn btn-sm btn-icon btn-ghost" title="关闭" @click="emit('close')"><Icon name="close" :size="16" /></button>
+          <button class="btn btn-sm btn-icon btn-ghost" :title="tr('关闭', 'Close')" @click="emit('close')"><Icon name="close" :size="16" /></button>
         </div>
         <div class="modal-body">
           <div class="sm-form">
             <label class="field">
-              <span>分享版本</span>
+              <span>{{ tr('分享版本', 'Version to Share') }}</span>
               <select v-model.number="ver" class="select">
                 <option v-for="v in verOptions" :key="v.version" :value="v.version">
-                  v{{ v.version }} · {{ v.note || '未命名' }}
+                  v{{ v.version }} · {{ v.note || tr('未命名', 'Untitled') }}
                 </option>
               </select>
             </label>
             <label class="field">
-              <span>有效期</span>
+              <span>{{ tr('有效期', 'Expires In') }}</span>
               <select v-model.number="expires" class="select">
-                <option :value="0">长期有效</option>
-                <option :value="1">1 天</option>
-                <option :value="7">7 天</option>
-                <option :value="30">30 天</option>
-                <option :value="90">90 天</option>
-                <option :value="365">1 年</option>
+                <option :value="0">{{ tr('长期有效', 'Never expires') }}</option>
+                <option :value="1">{{ tr('1 天', '1 day') }}</option>
+                <option :value="7">{{ tr('7 天', '7 days') }}</option>
+                <option :value="30">{{ tr('30 天', '30 days') }}</option>
+                <option :value="90">{{ tr('90 天', '90 days') }}</option>
+                <option :value="365">{{ tr('1 年', '1 year') }}</option>
               </select>
             </label>
             <label class="field sm-title">
-              <span>标题（可选）</span>
-              <input v-model="title" class="input" maxlength="160" placeholder="例如：给结构同事评审用" @keyup.enter="create" />
+              <span>{{ tr('标题（可选）', 'Title (optional)') }}</span>
+              <input v-model="title" class="input" maxlength="160" :placeholder="tr('例如：给结构同事评审用', 'e.g. For mechanical review')" @keyup.enter="create" />
             </label>
             <button class="btn btn-primary sm-create" :disabled="creating" @click="create">
               <Icon :name="creating ? 'refresh' : 'link'" :size="15" :class="{ spin: creating }" />
-              {{ creating ? '正在生成…' : '生成分享链接' }}
+              {{ creating ? tr('正在生成…', 'Generating…') : tr('生成分享链接', 'Create Share Link') }}
             </button>
           </div>
           <p class="sm-note">
             <Icon name="info" :size="13" />
-            <span>任何拿到链接的人都能以只读方式查看该版本的 3D 模型与下载文件，无需登录；不包含脚本源码。可随时撤销或等待过期。</span>
+            <span>{{ tr('任何拿到链接的人都能以只读方式查看该版本的 3D 模型与下载文件，无需登录；不包含脚本源码。可随时撤销或等待过期。', 'Anyone with the link can view this version’s 3D model and downloadable files in read-only mode without logging in; the script source is not included. You can revoke it at any time or let it expire.') }}</span>
           </p>
 
-          <div v-if="loading" class="sm-state"><span class="pulse-dot" /> 正在加载…</div>
-          <div v-else-if="!shares.length" class="sm-state">还没有分享链接，点击上方按钮创建第一条。</div>
+          <div v-if="loading" class="sm-state"><span class="pulse-dot" /> {{ tr('正在加载…', 'Loading…') }}</div>
+          <div v-else-if="!shares.length" class="sm-state">{{ tr('还没有分享链接，点击上方按钮创建第一条。', 'No share links yet. Click the button above to create the first one.') }}</div>
           <div v-else class="sm-list">
             <div v-for="s in shares" :key="s.id" class="scard" :class="{ dead: !s.active, fresh: s.token === justToken }">
               <div class="scard-top">
@@ -167,34 +168,34 @@ function statusOf(s: ShareInfo): { text: string; cls: string } {
                 <span class="badge badge-brand">v{{ s.version }}</span>
                 <span class="badge" :class="statusOf(s).cls">{{ statusOf(s).text }}</span>
                 <span class="grow" />
-                <span class="scard-views tnum" title="浏览次数"><Icon name="eye" :size="13" /> {{ s.views }}</span>
+                <span class="scard-views tnum" :title="tr('浏览次数', 'Views')"><Icon name="eye" :size="13" /> {{ s.views }}</span>
               </div>
               <div class="scard-link">
                 <input class="input sm-link mono" readonly :value="linkOf(s)" @focus="($event.target as HTMLInputElement).select()" />
-                <button class="btn btn-sm" :disabled="!s.active" title="复制链接" @click="copyLink(s)"><Icon name="copy" :size="14" /> 复制</button>
-                <button class="btn btn-sm btn-icon" :disabled="!s.active" title="复制 Token" @click="copyToken(s)"><Icon name="key" :size="14" /></button>
-                <a v-if="s.active" class="btn btn-sm btn-icon" :href="s.path" target="_blank" rel="noopener" title="打开分享页"><Icon name="eye" :size="14" /></a>
-                <button class="btn btn-sm btn-icon" :class="{ active: qrId === s.id }" :disabled="!s.active" title="显示二维码" @click="qrId = qrId === s.id ? null : s.id"><Icon name="qr" :size="14" /></button>
-                <button v-if="s.active" class="btn btn-sm btn-icon btn-danger" :disabled="busyId === s.id" title="撤销链接" @click="revoke(s)"><Icon :name="busyId === s.id ? 'refresh' : 'trash'" :size="14" :class="{ spin: busyId === s.id }" /></button>
+                <button class="btn btn-sm" :disabled="!s.active" :title="tr('复制链接', 'Copy link')" @click="copyLink(s)"><Icon name="copy" :size="14" /> {{ tr('复制', 'Copy') }}</button>
+                <button class="btn btn-sm btn-icon" :disabled="!s.active" :title="tr('复制 Token', 'Copy token')" @click="copyToken(s)"><Icon name="key" :size="14" /></button>
+                <a v-if="s.active" class="btn btn-sm btn-icon" :href="s.path" target="_blank" rel="noopener" :title="tr('打开分享页', 'Open share page')"><Icon name="eye" :size="14" /></a>
+                <button class="btn btn-sm btn-icon" :class="{ active: qrId === s.id }" :disabled="!s.active" :title="tr('显示二维码', 'Show QR code')" @click="qrId = qrId === s.id ? null : s.id"><Icon name="qr" :size="14" /></button>
+                <button v-if="s.active" class="btn btn-sm btn-icon btn-danger" :disabled="busyId === s.id" :title="tr('撤销链接', 'Revoke link')" @click="revoke(s)"><Icon :name="busyId === s.id ? 'refresh' : 'trash'" :size="14" :class="{ spin: busyId === s.id }" /></button>
               </div>
               <div class="scard-meta">
-                <span>创建 {{ fmtTime(s.created_at) }}</span>
+                <span>{{ tr('创建', 'Created') }} {{ fmtTime(s.created_at) }}</span>
                 <span>·</span>
-                <span>{{ s.expires_at ? '到期 ' + fmtTime(s.expires_at) : '长期有效' }}</span>
+                <span>{{ s.expires_at ? tr('到期 ', 'Expires ') + fmtTime(s.expires_at) : tr('长期有效', 'Never expires') }}</span>
               </div>
               <div v-if="qrId === s.id && s.active" class="scard-qr">
-                <img :src="qrOf(s)" alt="分享二维码" width="164" height="164" loading="lazy" />
+                <img :src="qrOf(s)" :alt="tr('分享二维码', 'Share QR code')" width="164" height="164" loading="lazy" />
                 <div class="qr-side">
-                  <b>扫码或转发访问</b>
-                  <span class="muted">二维码内为完整分享地址，可直接保存发到群里。</span>
-                  <button class="btn btn-sm" @click="downloadQr(s)"><Icon name="download" :size="14" /> 下载二维码 SVG</button>
+                  <b>{{ tr('扫码或转发访问', 'Scan or forward to view') }}</b>
+                  <span class="muted">{{ tr('二维码内为完整分享地址，可直接保存发到群里。', 'The QR code contains the full share URL; save and send it to your team.') }}</span>
+                  <button class="btn btn-sm" @click="downloadQr(s)"><Icon name="download" :size="14" /> {{ tr('下载二维码 SVG', 'Download QR SVG') }}</button>
                 </div>
               </div>
             </div>
           </div>
         </div>
         <div class="modal-foot">
-          <button class="btn" @click="emit('close')">关闭</button>
+          <button class="btn" @click="emit('close')">{{ tr('关闭', 'Close') }}</button>
         </div>
       </div>
     </div>

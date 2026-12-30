@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, ApiError, type CalcInfo, type CalcInputSpec, type CalcResult } from '../api'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
 import TopBar from '../components/TopBar.vue'
@@ -33,12 +34,12 @@ const shown = computed(() => {
   return groups.value.filter((g) => g.name === filter.value)
 })
 
-const VERDICT_META: Record<string, { label: string; cls: string; icon: string }> = {
-  ok: { label: '校核通过', cls: 'v-ok', icon: 'check' },
-  warn: { label: '临界 / 需关注', cls: 'v-warn', icon: 'warn' },
-  bad: { label: '不满足', cls: 'v-bad', icon: 'close' },
-}
-const vm = computed(() => VERDICT_META[result.value?.verdict?.level || ''] || { label: '计算结果', cls: 'v-warn', icon: 'info' })
+const VERDICT_META = computed<Record<string, { label: string; cls: string; icon: string }>>(() => ({
+  ok: { label: tr('校核通过', 'Check passed'), cls: 'v-ok', icon: 'check' },
+  warn: { label: tr('临界 / 需关注', 'Marginal / attention needed'), cls: 'v-warn', icon: 'warn' },
+  bad: { label: tr('不满足', 'Not satisfied'), cls: 'v-bad', icon: 'close' },
+}))
+const vm = computed(() => VERDICT_META.value[result.value?.verdict?.level || ''] || { label: tr('计算结果', 'Result'), cls: 'v-warn', icon: 'info' })
 
 function initValues(c: CalcInfo) {
   Object.keys(values).forEach((k) => delete values[k])
@@ -69,7 +70,7 @@ async function run() {
       if (v !== undefined && v !== null) values[spec.key] = v as number | string
     }
   } catch (e) {
-    err.value = e instanceof ApiError ? e.message : '计算失败'
+    err.value = e instanceof ApiError ? e.message : tr('计算失败', 'Calculation failed')
   } finally {
     running.value = false
   }
@@ -104,7 +105,7 @@ async function load() {
     const first = list.value[0]
     if (first && !current.value) pick(first)
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载计算器失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载计算器失败', 'Failed to load calculators'), 'error')
   } finally {
     loading.value = false
   }
@@ -119,17 +120,17 @@ onMounted(load)
     <main class="main">
       <div class="head">
         <div>
-          <h1>选型校核计算器</h1>
-          <p class="dim">轴承寿命、螺栓拧紧扭矩、轴扭转强度、齿轮接触/弯曲、圆柱弹簧、梁挠度等常用机械设计快速校核（经验公式，仅供参考）</p>
+          <h1>{{ tr('选型校核计算器', 'Selection & Design Check Calculators') }}</h1>
+          <p class="dim">{{ tr('轴承寿命、螺栓拧紧扭矩、轴扭转强度、齿轮接触/弯曲、圆柱弹簧、梁挠度等常用机械设计快速校核（经验公式，仅供参考）', 'Quick checks for common mechanical design tasks: bearing life, bolt tightening torque, shaft torsion, gear contact/bending, helical springs, beam deflection, and more (empirical formulas, for reference only)') }}</p>
         </div>
       </div>
 
-      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />加载计算器…</div>
+      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />{{ tr('加载计算器…', 'Loading calculators…') }}</div>
 
       <div v-else class="layout">
         <aside class="side">
           <div class="filters">
-            <button class="chip" :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 <span>{{ list.length }}</span></button>
+            <button class="chip" :class="{ on: filter === 'all' }" @click="filter = 'all'">{{ tr('全部', 'All') }} <span>{{ list.length }}</span></button>
             <button v-for="g in groups" :key="g.name" class="chip" :class="{ on: filter === g.name }" @click="filter = g.name">{{ g.name }}</button>
           </div>
           <div v-for="g in shown" :key="g.name" class="sgroup">
@@ -173,9 +174,9 @@ onMounted(load)
 
           <div class="actions">
             <button class="btn btn-primary" :disabled="running" @click="run">
-              <Icon :name="running ? 'refresh' : 'play'" :size="15" :class="{ spin: running }" />{{ running ? '计算中…' : '重新计算' }}
+              <Icon :name="running ? 'refresh' : 'play'" :size="15" :class="{ spin: running }" />{{ running ? tr('计算中…', 'Calculating…') : tr('重新计算', 'Recalculate') }}
             </button>
-            <button class="btn" @click="resetInputs"><Icon name="reset" :size="15" />恢复默认值</button>
+            <button class="btn" @click="resetInputs"><Icon name="reset" :size="15" />{{ tr('恢复默认值', 'Restore Defaults') }}</button>
           </div>
 
           <div v-if="err" class="err-box"><Icon name="warn" :size="15" /> {{ err }}</div>
@@ -197,14 +198,14 @@ onMounted(load)
             </div>
 
             <div v-if="result.steps?.length" class="block">
-              <div class="block-title"><Icon name="code" :size="14" /> 计算过程</div>
+              <div class="block-title"><Icon name="code" :size="14" /> {{ tr('计算过程', 'Calculation Steps') }}</div>
               <ol class="steps">
                 <li v-for="(s, i) in result.steps" :key="i">{{ s }}</li>
               </ol>
             </div>
 
             <div v-if="result.notes?.length" class="block">
-              <div class="block-title"><Icon name="info" :size="14" /> 说明</div>
+              <div class="block-title"><Icon name="info" :size="14" /> {{ tr('说明', 'Notes') }}</div>
               <ul class="notes">
                 <li v-for="(n, i) in result.notes" :key="i">{{ n }}</li>
               </ul>

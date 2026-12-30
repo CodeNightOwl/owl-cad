@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
+import { tr } from '../../i18n'
 
 interface FieldDef {
   key: string
@@ -84,7 +85,7 @@ async function load() {
     if (!gkey.value && groups.value.length) gkey.value = groups.value[0].key
     if (cur.value) initGroup(cur.value)
   } catch (e) {
-    error.value = errText(e, '标准件库加载失败')
+    error.value = errText(e, tr('标准件库加载失败', 'Failed to load standard parts library'))
   } finally {
     loading.value = false
   }
@@ -133,7 +134,7 @@ async function run(apply: boolean) {
     warnings.value = []
     if (apply) {
       lastPreview.value = null
-      toast(`已插入标准件：${r.spec || body.group}`, 'ok')
+      toast(tr(`已插入标准件：${r.spec || body.group}`, `Standard part inserted: ${r.spec || body.group}`), 'ok')
       ctx.applied(r)
     } else {
       const pb = buildBody(true)
@@ -141,16 +142,16 @@ async function run(apply: boolean) {
       ctx.preview({
         preview: r.preview,
         code: r.code,
-        title: r.spec || '标准件预览',
+        title: r.spec || tr('标准件预览', 'Standard part preview'),
         note: r.spec || '',
         source: 'stdparts',
         apply: pb ? { url: `/api/projects/${ctx.pid.value}/stdparts`, body: pb } : undefined,
         canApply: true,
-        applyLabel: '插入为新版本',
+        applyLabel: tr('插入为新版本', 'Insert as new version'),
       })
     }
   } catch (e) {
-    error.value = errText(e, apply ? '插入标准件失败' : '生成标准件失败')
+    error.value = errText(e, apply ? tr('插入标准件失败', 'Failed to insert standard part') : tr('生成标准件失败', 'Failed to generate standard part'))
   } finally {
     building.value = false
     applying.value = false
@@ -169,16 +170,16 @@ const dimsRows = computed(() => {
 <template>
   <div class="st-sec">
     <div class="st-note" style="margin-bottom: 10px">
-      国标常用标准件参数化生成：螺栓、螺钉、螺母、垫圈、轴承、O 形圈、圆柱销、铝型材、步进电机与直齿轮，可直接预览并插入为新版本。
+      {{ tr('国标常用标准件参数化生成：螺栓、螺钉、螺母、垫圈、轴承、O 形圈、圆柱销、铝型材、步进电机与直齿轮，可直接预览并插入为新版本。', 'Parametric generation of common standard parts: bolts, screws, nuts, washers, bearings, O-rings, dowel pins, aluminum extrusions, stepper motors and spur gears. Preview and insert as a new version directly.') }}
     </div>
     <div v-if="error" class="st-err">{{ error }}</div>
-    <div v-if="loading && !groups.length" class="st-empty"><span class="spin" /> 加载标准件库…</div>
+    <div v-if="loading && !groups.length" class="st-empty"><span class="spin" /> {{ tr('加载标准件库…', 'Loading standard parts library…') }}</div>
     <template v-else-if="cur">
       <div class="st-form">
         <label class="st-field">
-          <span>类别</span>
+          <span>{{ tr('类别', 'Category') }}</span>
           <select class="select" v-model="gkey">
-            <option v-for="g in groups" :key="g.key" :value="g.key">{{ g.name }}（{{ g.standard }}）</option>
+            <option v-for="g in groups" :key="g.key" :value="g.key">{{ g.name }}{{ tr('（', ' (') }}{{ g.standard }}{{ tr('）', ')') }}</option>
           </select>
         </label>
         <template v-for="f in cur.fields" :key="f.key">
@@ -201,20 +202,20 @@ const dimsRows = computed(() => {
 
       <div class="st-actions">
         <button class="btn btn-primary btn-sm" :disabled="building || applying" @click="run(false)">
-          <Icon name="eye" :size="14" /> {{ building ? '生成中…' : '预览' }}
+          <Icon name="eye" :size="14" /> {{ building ? tr('生成中…', 'Generating…') : tr('预览', 'Preview') }}
         </button>
         <button class="btn btn-sm" :disabled="building || applying" @click="run(true)">
-          <Icon name="plus" :size="14" /> {{ applying ? '插入中…' : '直接插入为新版本' }}
+          <Icon name="plus" :size="14" /> {{ applying ? tr('插入中…', 'Inserting…') : tr('直接插入为新版本', 'Insert as new version') }}
         </button>
-        <span class="dim">预览后在右侧确认并「应用为新版本」</span>
+        <span class="dim">{{ tr('预览后在右侧确认并「应用为新版本」', 'Confirm in the preview on the right and click "Apply as new version"') }}</span>
       </div>
 
       <div v-if="spec" class="st-ok" style="margin-top: 8px"><b>{{ spec }}</b></div>
       <details v-if="code" style="margin-top: 8px">
-        <summary style="cursor: pointer; font-size: 12.5px; color: var(--text-2)">查看生成脚本</summary>
+        <summary style="cursor: pointer; font-size: 12.5px; color: var(--text-2)">{{ tr('查看生成脚本', 'View generated script') }}</summary>
         <pre class="st-mono" style="margin-top: 6px; max-height: 260px; overflow: auto; font-size: 11.5px; white-space: pre; background: rgba(148, 163, 184, 0.07); border: 1px solid var(--border); border-radius: 9px; padding: 8px">{{ code }}</pre>
       </details>
     </template>
-    <div v-else-if="!loading" class="st-empty">暂无标准件数据</div>
+    <div v-else-if="!loading" class="st-empty">{{ tr('暂无标准件数据', 'No standard parts data') }}</div>
   </div>
 </template>

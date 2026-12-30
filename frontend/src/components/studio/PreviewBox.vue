@@ -4,6 +4,7 @@ import type { PreviewInfo } from '../../api'
 import { downloadFile, fmtNum } from '../../api'
 import StlViewer from '../StlViewer.vue'
 import Icon from '../Icon.vue'
+import { tr } from '../../i18n'
 
 const props = defineProps<{ info: PreviewInfo; title?: string; code?: string; busy?: boolean; canApply?: boolean; applyLabel?: string; inline?: boolean }>()
 const emit = defineEmits<{ (e: 'apply'): void; (e: 'close'): void }>()
@@ -24,13 +25,13 @@ function fmtBBox(): string {
 
 const stats = computed<Array<{ label: string; value: string }>>(() => {
   const m = meta.value
-  const out: Array<{ label: string; value: string }> = [{ label: '外形尺寸', value: fmtBBox() }]
-  if (m.volume_cm3 != null) out.push({ label: '体积', value: `${fmtNum(m.volume_cm3, 2)} cm³` })
-  if (m.area_cm2 != null) out.push({ label: '表面积', value: `${fmtNum(m.area_cm2, 2)} cm²` })
-  if (m.mass_g != null) out.push({ label: '估算质量', value: `${fmtNum(m.mass_g, 1)} g` })
-  if (m.solids != null) out.push({ label: '实体数', value: String(m.solids) })
-  if (m.holes != null) out.push({ label: '孔数量', value: String(m.holes) })
-  if (m.count != null && m.solids == null) out.push({ label: '零件数', value: String(m.count) })
+  const out: Array<{ label: string; value: string }> = [{ label: tr('外形尺寸', 'Bounding box'), value: fmtBBox() }]
+  if (m.volume_cm3 != null) out.push({ label: tr('体积', 'Volume'), value: `${fmtNum(m.volume_cm3, 2)} cm³` })
+  if (m.area_cm2 != null) out.push({ label: tr('表面积', 'Surface area'), value: `${fmtNum(m.area_cm2, 2)} cm²` })
+  if (m.mass_g != null) out.push({ label: tr('估算质量', 'Est. mass'), value: `${fmtNum(m.mass_g, 1)} g` })
+  if (m.solids != null) out.push({ label: tr('实体数', 'Solids'), value: String(m.solids) })
+  if (m.holes != null) out.push({ label: tr('孔数量', 'Holes'), value: String(m.holes) })
+  if (m.count != null && m.solids == null) out.push({ label: tr('零件数', 'Parts'), value: String(m.count) })
   return out
 })
 
@@ -51,8 +52,8 @@ async function dl(kind: 'stl' | 'step') {
   <div class="pv" :class="{ inline }">
     <div class="pv-head">
       <Icon name="eye" :size="14" />
-      <b class="ellipsis" :title="title">{{ title || '修改预览' }}</b>
-      <button class="btn btn-sm btn-icon btn-ghost" title="关闭预览" @click="emit('close')"><Icon name="close" :size="14" /></button>
+      <b class="ellipsis" :title="title">{{ title || tr('修改预览', 'Modification preview') }}</b>
+      <button class="btn btn-sm btn-icon btn-ghost" :title="tr('关闭预览', 'Close preview')" @click="emit('close')"><Icon name="close" :size="14" /></button>
     </div>
     <div v-if="!inline" class="pv-view">
       <StlViewer :url="info.stl_url" />
@@ -65,14 +66,14 @@ async function dl(kind: 'stl' | 'step') {
     </div>
     <div class="pv-actions">
       <button v-if="canApply !== false" class="btn btn-primary btn-sm pv-apply" :disabled="busy" @click="emit('apply')">
-        <Icon :name="busy ? 'refresh' : 'check'" :size="14" :class="{ spin: busy }" />{{ busy ? '正在应用…' : (applyLabel || '应用为新版本') }}
+        <Icon :name="busy ? 'refresh' : 'check'" :size="14" :class="{ spin: busy }" />{{ busy ? tr('正在应用…', 'Applying…') : (applyLabel || tr('应用为新版本', 'Apply as new version')) }}
       </button>
-      <button class="btn btn-sm" title="下载预览 STL" @click="dl('stl')"><Icon name="download" :size="14" />STL</button>
-      <button v-if="info.step_url" class="btn btn-sm" title="下载预览 STEP" @click="dl('step')"><Icon name="download" :size="14" />STEP</button>
-      <button v-if="code" class="btn btn-sm btn-ghost" :class="{ on: showCode }" title="查看预览对应的脚本" @click="showCode = !showCode"><Icon name="code" :size="14" />脚本</button>
+      <button class="btn btn-sm" :title="tr('下载预览 STL', 'Download preview STL')" @click="dl('stl')"><Icon name="download" :size="14" />STL</button>
+      <button v-if="info.step_url" class="btn btn-sm" :title="tr('下载预览 STEP', 'Download preview STEP')" @click="dl('step')"><Icon name="download" :size="14" />STEP</button>
+      <button v-if="code" class="btn btn-sm btn-ghost" :class="{ on: showCode }" :title="tr('查看预览对应的脚本', 'View script for this preview')" @click="showCode = !showCode"><Icon name="code" :size="14" />{{ tr('脚本', 'Script') }}</button>
     </div>
     <pre v-if="showCode && code" class="pv-code mono"><i v-for="(l, i) in codeLines" :key="i">{{ l || ' ' }}</i></pre>
-    <div v-if="canApply === false" class="pv-note"><Icon name="info" :size="12" />仅预览，不会修改当前项目</div>
+    <div v-if="canApply === false" class="pv-note"><Icon name="info" :size="12" />{{ tr('仅预览，不会修改当前项目', 'Preview only — the current project is not modified') }}</div>
   </div>
 </template>
 

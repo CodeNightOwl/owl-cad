@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Sketch, SketchConstraint, SketchEntity, SketchPoint } from '../../api'
 import Icon from '../Icon.vue'
+import { tr } from '../../i18n'
 
 const props = withDefaults(defineProps<{ sketch: Sketch; compact?: boolean; pathMode?: boolean }>(), {
   compact: false,
@@ -30,17 +31,17 @@ const polyN = ref('6')
 const history = ref<string[]>([])
 const redoStack = ref<string[]>([])
 
-const ALL_TOOLS: Array<{ key: Tool; label: string; icon: string; hint: string }> = [
-  { key: 'select', label: '选择', icon: 'target', hint: '拖动点改变位置；点击选中点或图元，Delete 删除；滚轮缩放，按住中键拖动平移' },
-  { key: 'line', label: '连续线', icon: 'ruler', hint: '依次点击画连续折线；右键/Enter 或再点当前起点结束' },
-  { key: 'rect', label: '矩形', icon: 'box', hint: '点击第一个角点，再点击对角点（自动加水平/竖直/宽高约束）' },
-  { key: 'circle', label: '圆', icon: 'target', hint: '先点圆心，再点圆周上一点确定半径（自动加半径约束）' },
-  { key: 'arc', label: '圆弧', icon: 'rotate', hint: '依次点圆心、起点、终点（终点自动投影到圆弧上，逆时针）' },
-  { key: 'slot', label: '槽口', icon: 'layers', hint: '依次点两个圆心，再点槽口一侧确定半径（长圆孔）' },
-  { key: 'polygon', label: '多边形', icon: 'cube', hint: '点中心，再点一个顶点生成正 N 边形（边数可在下方设置）' },
-  { key: 'point', label: '点', icon: 'dot', hint: '在空白处点击添加自由点（自动吸附到网格/已有点/原点）' },
-]
-const TOOLS = computed(() => (props.pathMode ? ALL_TOOLS.filter((t) => ['select', 'line', 'arc', 'point'].includes(t.key)) : ALL_TOOLS))
+const ALL_TOOLS = computed<Array<{ key: Tool; label: string; icon: string; hint: string }>>(() => [
+  { key: 'select', label: tr('选择', 'Select'), icon: 'target', hint: tr('拖动点改变位置；点击选中点或图元，Delete 删除；滚轮缩放，按住中键拖动平移', 'Drag points to move; click to select a point or entity, Delete to remove; scroll to zoom, middle-drag to pan') },
+  { key: 'line', label: tr('连续线', 'Polyline'), icon: 'ruler', hint: tr('依次点击画连续折线；右键/Enter 或再点当前起点结束', 'Click to draw connected segments; right-click/Enter or click the start point again to finish') },
+  { key: 'rect', label: tr('矩形', 'Rectangle'), icon: 'box', hint: tr('点击第一个角点，再点击对角点（自动加水平/竖直/宽高约束）', 'Click the first corner, then the opposite corner (adds horizontal/vertical and size constraints)') },
+  { key: 'circle', label: tr('圆', 'Circle'), icon: 'target', hint: tr('先点圆心，再点圆周上一点确定半径（自动加半径约束）', 'Click the center, then a point on the circle to set the radius (adds a radius constraint)') },
+  { key: 'arc', label: tr('圆弧', 'Arc'), icon: 'rotate', hint: tr('依次点圆心、起点、终点（终点自动投影到圆弧上，逆时针）', 'Click center, start and end points in order (end snaps to the arc, counter-clockwise)') },
+  { key: 'slot', label: tr('槽口', 'Slot'), icon: 'layers', hint: tr('依次点两个圆心，再点槽口一侧确定半径（长圆孔）', 'Click the two arc centers, then a point on one side to set the radius (obround slot)') },
+  { key: 'polygon', label: tr('多边形', 'Polygon'), icon: 'cube', hint: tr('点中心，再点一个顶点生成正 N 边形（边数可在下方设置）', 'Click the center, then a vertex to create a regular N-gon (set sides below)') },
+  { key: 'point', label: tr('点', 'Point'), icon: 'dot', hint: tr('在空白处点击添加自由点（自动吸附到网格/已有点/原点）', 'Click empty space to add a free point (snaps to grid/existing points/origin)') },
+])
+const TOOLS = computed(() => (props.pathMode ? ALL_TOOLS.value.filter((t) => ['select', 'line', 'arc', 'point'].includes(t.key)) : ALL_TOOLS.value))
 
 const pts = computed<SketchPoint[]>(() => props.sketch.points || [])
 const ents = computed<SketchEntity[]>(() => props.sketch.entities || [])
@@ -778,7 +779,7 @@ const readout = computed(() => {
   }
   if (t === 'polygon') {
     const c = ptMap.value[pending.value[0]]
-    return c ? `R ${fmt(hypot(c, p))} · ${Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))} 边` : ''
+    return c ? tr(`R ${fmt(hypot(c, p))} · ${Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))} 边`, `R ${fmt(hypot(c, p))} · ${Math.max(3, Math.min(24, Math.round(Number(polyN.value) || 6)))} sides`) : ''
   }
   return ''
 })
@@ -815,7 +816,7 @@ const selEntityText = computed(() => {
   if (!e) return ''
   if (e.type === 'line') {
     const l = linePts(e)
-    return l ? `${e.id} · 长 ${fmt(Math.hypot(l[2] - l[0], l[3] - l[1]))}` : e.id
+    return l ? tr(`${e.id} · 长 ${fmt(Math.hypot(l[2] - l[0], l[3] - l[1]))}`, `${e.id} · L ${fmt(Math.hypot(l[2] - l[0], l[3] - l[1]))}`) : e.id
   }
   if (e.type === 'circle') {
     const c = circleOf(e)
@@ -880,23 +881,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <Icon :name="t.icon" :size="14" />{{ t.label }}
       </button>
       <span v-if="tool === 'polygon' && !pathMode" class="sk-num">
-        <span>边数</span>
+        <span>{{ tr('边数', 'Sides') }}</span>
         <input v-model="polyN" class="input" type="number" min="3" max="24" step="1" />
       </span>
       <span class="grow"></span>
-      <button class="btn btn-sm btn-icon" title="缩小" @click="zoomBy(1 / 1.25)"><Icon name="zoom" :size="14" /></button>
-      <button class="btn btn-sm btn-icon" title="放大" @click="zoomBy(1.25)"><Icon name="zoom" :size="14" /></button>
-      <button class="btn btn-sm btn-icon" title="适应窗口" @click="fitView"><Icon name="fullscreen" :size="14" /></button>
-      <button class="btn btn-sm btn-icon" :disabled="!history.length" title="撤销 (Ctrl+Z)" @click="undo"><Icon name="reset" :size="14" /></button>
-      <button class="btn btn-sm btn-icon" :disabled="!redoStack.length" title="重做 (Ctrl+Y)" @click="redo"><Icon name="refresh" :size="14" /></button>
-      <button class="btn btn-sm" :class="{ active: snapGrid }" title="吸附到网格" @click="snapGrid = !snapGrid">
-        <Icon name="grid" :size="14" />吸附
+      <button class="btn btn-sm btn-icon" :title="tr('缩小', 'Zoom out')" @click="zoomBy(1 / 1.25)"><Icon name="zoom" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :title="tr('放大', 'Zoom in')" @click="zoomBy(1.25)"><Icon name="zoom" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :title="tr('适应窗口', 'Fit view')" @click="fitView"><Icon name="fullscreen" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :disabled="!history.length" :title="tr('撤销 (Ctrl+Z)', 'Undo (Ctrl+Z)')" @click="undo"><Icon name="reset" :size="14" /></button>
+      <button class="btn btn-sm btn-icon" :disabled="!redoStack.length" :title="tr('重做 (Ctrl+Y)', 'Redo (Ctrl+Y)')" @click="redo"><Icon name="refresh" :size="14" /></button>
+      <button class="btn btn-sm" :class="{ active: snapGrid }" :title="tr('吸附到网格', 'Snap to grid')" @click="snapGrid = !snapGrid">
+        <Icon name="grid" :size="14" />{{ tr('吸附', 'Snap') }}
       </button>
-      <button v-if="!pathMode" class="btn btn-sm" :class="{ active: showDims }" title="显示/隐藏尺寸标注" @click="showDims = !showDims">
-        <Icon name="ruler" :size="14" />标注
+      <button v-if="!pathMode" class="btn btn-sm" :class="{ active: showDims }" :title="tr('显示/隐藏尺寸标注', 'Show/hide dimensions')" @click="showDims = !showDims">
+        <Icon name="ruler" :size="14" />{{ tr('标注', 'Dims') }}
       </button>
-      <button class="btn btn-sm btn-danger" :disabled="!selKind" title="删除选中的点或图元 (Delete)" @click="deleteSelected">
-        <Icon name="trash" :size="14" />删除
+      <button class="btn btn-sm btn-danger" :disabled="!selKind" :title="tr('删除选中的点或图元 (Delete)', 'Delete selected point or entity (Delete)')" @click="deleteSelected">
+        <Icon name="trash" :size="14" />{{ tr('删除', 'Delete') }}
       </button>
     </div>
     <div class="sk-stage">
@@ -956,20 +957,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <Icon name="info" :size="12" />
         <span>{{ TOOLS.find((t) => t.key === tool)?.hint }}</span>
         <span v-if="readout" class="st-pill brand mono">{{ readout }}</span>
-        <span v-else-if="pending.length" class="st-pill brand">继续点击下一点…</span>
+        <span v-else-if="pending.length" class="st-pill brand">{{ tr('继续点击下一点…', 'Click to place the next point…') }}</span>
       </div>
     </div>
     <div class="sk-info">
-      <span class="dim">网格 {{ grid.step }}{{ snapGrid ? '（吸附开）' : '' }}</span>
+      <span class="dim">{{ tr(`网格 ${grid.step}${snapGrid ? '（吸附开）' : ''}`, `Grid ${grid.step}${snapGrid ? ' (snap on)' : ''}`) }}</span>
       <template v-if="selPoint">
-        <span class="st-pill brand mono">点 {{ selPoint.id }}</span>
+        <span class="st-pill brand mono">{{ tr(`点 ${selPoint.id}`, `Point ${selPoint.id}`) }}</span>
         <label class="sk-coord">X <input class="input" type="number" step="any" :value="selPoint.x" @change="setPointCoord('x', $event)" /></label>
         <label class="sk-coord">Y <input class="input" type="number" step="any" :value="selPoint.y" @change="setPointCoord('y', $event)" /></label>
       </template>
       <span v-else-if="selEntityText" class="st-pill brand mono">{{ selEntityText }}</span>
-      <span v-if="cursor && tool !== 'select'" class="dim mono">光标 ({{ fmt(cursor.x) }}, {{ fmt(cursor.y) }})</span>
+      <span v-if="cursor && tool !== 'select'" class="dim mono">{{ tr(`光标 (${fmt(cursor.x)}, ${fmt(cursor.y)})`, `Cursor (${fmt(cursor.x)}, ${fmt(cursor.y)})`) }}</span>
       <span class="grow"></span>
-      <span class="dim">{{ pts.length }} 点 · {{ ents.length }} 图元 · {{ sketch.constraints?.length || 0 }} 约束</span>
+      <span class="dim">{{ tr(`${pts.length} 点 · ${ents.length} 图元 · ${sketch.constraints?.length || 0} 约束`, `${pts.length} points · ${ents.length} entities · ${sketch.constraints?.length || 0} constraints`) }}</span>
     </div>
   </div>
 </template>

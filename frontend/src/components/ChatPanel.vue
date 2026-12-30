@@ -2,8 +2,66 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Category, Concept, Message, PickInfo } from '../api'
 import { fmtNum, shortTime } from '../api'
+import { tr } from '../i18n'
 import Icon from './Icon.vue'
 import ConceptCard from './ConceptCard.vue'
+
+// 分类欢迎语 / 提示 / 占位符的英文版本（按分类 key 匹配，英文模式下显示；后端返回的中文原文作为兜底）
+const WELCOME_EN: Record<string, string> = {
+  plastic_enclosure: "Hi! I'm your plastic enclosure modeling assistant. Just describe what you need, e.g. “Make a 120×80×45mm wall-mount enclosure, 2.5mm wall thickness, R6 corners, M3 standoffs at all four corners, cooling grilles on the sides, and a USB-C cutout on the end face”.\nYou can also “draft an appearance concept → confirm → generate the structural model”, then download STL / STEP / 2D drawings.",
+  sheet_metal: "Hi! I'm your sheet metal modeling assistant. I can design sheet metal boxes, chassis, covers, bent brackets, etc., e.g. “Make a 300×200×120mm sheet metal control box, 1.5mm thickness, four Ø6 mounting holes on the base plate, cooling louvers on both sides”.\nSheet metal parts automatically get flat patterns (DXF/SVG) and bend parameters for direct cutting and bending.",
+  mechanical: "Hi! I'm your mechanical part modeling assistant. I can design flanges, stepped shafts, gears, pulleys, couplings, bearing housings, heat sinks, bushings and other machined/standard parts, e.g. “Make a module 2, 24-tooth spur gear, 16 face width, Ø12 bore with hub”.\nThe current default sample is a flanged neck flange; just type your changes below, then download STL / STEP / 2D drawings.",
+  bracket: "Hi! I'm your bracket modeling assistant. I can design L/U-shaped brackets, mounting plates, corner gussets, motor/sensor mounts, etc., e.g. “Make a 100×70mm U-shaped motor bracket, 4mm thickness, Ø5.5 motor mounting holes on both sides”.\nThe current default sample is an L-shaped mounting bracket with a triangular gusset; just type your changes below.",
+  general: "Hi! I'm your general-purpose 3D modeling assistant. Anything beyond enclosures, mechanical parts, or brackets can be made here: phone stands, fixtures, jigs, knobs/handles, organizers, ornaments, etc., e.g. “Make a 90mm long, 60mm wide, 20mm high storage tray divided into 3 compartments”.\nThe current default sample is a desktop phone stand; just describe what you want to change.",
+}
+const NOTE_EN: Record<string, string> = {
+  plastic_enclosure: 'Default sample: 120×80×45mm rounded plastic enclosure, 2mm wall, M3 standoffs at four corners, USB cutout on the end face, side cooling grille',
+  sheet_metal: 'Default sample: 200×150×80mm sheet metal box, 2mm thickness, R2 inner bend radius, 2×Ø5 holes on the base plate (flat pattern included)',
+  mechanical: 'Default sample: Ø100×28mm flanged neck flange, 12mm flange thickness, Ø32 through bore, 6×Ø9 (M8) through holes on a Ø78 bolt circle, R4 fillet between neck and flange face',
+  bracket: 'Default sample: 80×60×60mm L-shaped mounting bracket, 6mm thickness, central triangular gusset, 2×Ø6.6 through holes + 2 slotted adjustment holes on the base plate, 2×Ø6.6 through holes on the upright plate',
+  general: 'Default sample: 80×76×73mm desktop phone stand, 6mm base + front lip + 18° reclined backrest, two cable cutouts at the bottom',
+}
+const PLACEHOLDER_EN: Record<string, string> = {
+  plastic_enclosure: 'Describe your requirements or changes, e.g. change height to 80mm, add four M3 standoffs',
+  sheet_metal: 'Describe your sheet metal part, e.g. change thickness to 2mm, add four Ø6 holes on the base plate',
+  mechanical: 'e.g. change to 6 bolt holes, change bore to Ø30, add a keyway',
+  bracket: 'e.g. change thickness to 4mm, add two more holes on the upright plate',
+  general: 'Describe the part you want, e.g. make a 3-compartment storage tray',
+}
+const CONCEPT_HINT_EN: Record<string, string> = {
+  plastic_enclosure: 'Draft an appearance concept (multi-view + PCB dimension drawing) first, then generate the structural model after confirmation',
+  sheet_metal: 'Draft an appearance concept to confirm overall dimensions and cutouts first, then generate the unfoldable sheet metal structure',
+}
+// 快捷建议按钮英文文案（发送给后端的仍是中文原词）
+const CHIP_EN: Record<string, string> = {
+  '加一个顶盖': 'Add a top cover',
+  '四角加 M3 螺丝柱': 'Add M3 standoffs at four corners',
+  '侧面加散热格栅': 'Add cooling grilles on the sides',
+  '端面开 USB-C 口': 'Add a USB-C cutout on the end face',
+  '壁厚改成 2.5mm': 'Change wall thickness to 2.5mm',
+  '出外观方案': 'Draft an appearance concept',
+  '板厚改成 2mm': 'Change thickness to 2mm',
+  '底板加 4 个 Ø6 孔': 'Add 4× Ø6 holes on the base plate',
+  '高度改成 100mm': 'Change height to 100mm',
+  '侧面加散热槽': 'Add cooling slots on the sides',
+  '做一个 L 形折弯件': 'Make an L-shaped bent part',
+  '螺栓孔改成 8 个': 'Change to 8 bolt holes',
+  '中心孔改成 Ø30': 'Change bore to Ø30',
+  '颈部加高 8mm': 'Raise the neck by 8mm',
+  '外径改成 120mm': 'Change outer diameter to 120mm',
+  '改成阶梯轴': 'Change to a stepped shaft',
+  '板厚改成 4mm': 'Change thickness to 4mm',
+  '立板再加两个孔': 'Add two more holes on the upright plate',
+  '加三角形加强筋': 'Add triangular gussets',
+  '做成 U 形支架': 'Make it a U-shaped bracket',
+  '高度改成 80mm': 'Change height to 80mm',
+  '重置': 'Reset',
+  '靠背加高 15mm': 'Raise the backrest by 15mm',
+  '后仰角度改成 25°': 'Change recline angle to 25°',
+  '宽度改成 100mm': 'Change width to 100mm',
+  '底座加一个圆孔': 'Add a round hole to the base',
+  '做成壁挂式': 'Make it wall-mounted',
+}
 
 const props = defineProps<{
   messages: Message[]
@@ -60,7 +118,15 @@ const pickLabel = computed(() => {
   const p = pickActive.value
   if (!p) return ''
   const c = (p.center || []).map((x) => fmtNum(Number(x), 2)).join(', ')
-  return `${p.kind === 'edge' ? '边' : '面'} ${p.type || ''} @(${c})`
+  return `${tr(p.kind === 'edge' ? '边' : '面', p.kind === 'edge' ? 'Edge' : 'Face')} ${p.type || ''} @(${c})`
+})
+
+const welcomeText = computed(() => tr(props.cat.welcome, WELCOME_EN[props.cat.key] || props.cat.welcome))
+const noteText = computed(() => tr(props.cat.note, NOTE_EN[props.cat.key] || props.cat.note))
+const placeholderText = computed(() => tr(props.cat.placeholder, PLACEHOLDER_EN[props.cat.key] || props.cat.placeholder))
+const conceptHintText = computed(() => {
+  if (!props.cat.concept_hint) return tr('先出外观方案，确认后再生成结构模型', 'Draft an appearance concept first, then generate the structural model after confirmation')
+  return tr(props.cat.concept_hint, CONCEPT_HINT_EN[props.cat.key] || props.cat.concept_hint)
 })
 
 function buildContext(): ChatContext {
@@ -111,10 +177,10 @@ function setMode(m: 'model' | 'concept') {
 }
 
 function kindLabel(kind: string): string {
-  if (kind === 'model') return '模型已更新'
-  if (kind === 'confirm') return '结构模型已生成'
-  if (kind === 'template') return '模板创建'
-  if (kind === 'error') return '生成失败'
+  if (kind === 'model') return tr('模型已更新', 'Model updated')
+  if (kind === 'confirm') return tr('结构模型已生成', 'Structural model generated')
+  if (kind === 'template') return tr('模板创建', 'Template created')
+  if (kind === 'error') return tr('生成失败', 'Generation failed')
   return ''
 }
 
@@ -130,8 +196,8 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
       <div class="welcome">
         <div class="welcome-ic" :style="{ background: cat.color + '26', color: cat.color, border: '1px solid ' + cat.color + '44' }"><Icon :name="cat.icon" :size="18" /></div>
         <div class="grow">
-          <div class="welcome-txt">{{ cat.welcome }}</div>
-          <div v-if="cat.note" class="welcome-note"><Icon name="info" :size="13" />{{ cat.note }}</div>
+          <div class="welcome-txt">{{ welcomeText }}</div>
+          <div v-if="cat.note" class="welcome-note"><Icon name="info" :size="13" />{{ noteText }}</div>
         </div>
       </div>
 
@@ -141,7 +207,7 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
         </template>
         <template v-else>
           <div v-if="m.kind === 'concept' && conceptMap[m.ref_id]" class="msg-ai wide">
-            <div class="ai-tag"><Icon name="image" :size="13" /><span>外观方案</span><time>{{ shortTime(m.created_at) }}</time></div>
+            <div class="ai-tag"><Icon name="image" :size="13" /><span>{{ tr('外观方案', 'Appearance Concept') }}</span><time>{{ shortTime(m.created_at) }}</time></div>
             <ConceptCard
               :concept="conceptMap[m.ref_id]"
               :confirming="confirmingId === m.ref_id"
@@ -154,7 +220,7 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
           <div v-else class="msg-ai" :class="{ wide: m.kind === 'confirm' || m.kind === 'template' }">
             <div class="ai-tag">
               <Icon :name="m.kind === 'error' ? 'warn' : m.kind === 'model' || m.kind === 'confirm' ? 'check' : 'chat'" :size="13" :class="m.kind === 'error' ? 'err' : m.kind === 'model' || m.kind === 'confirm' ? 'ok' : ''" />
-              <span>{{ kindLabel(m.kind) || '建模助手' }}</span>
+              <span>{{ kindLabel(m.kind) || tr('建模助手', 'Modeling Assistant') }}</span>
               <span v-if="(m.kind === 'model' || m.kind === 'confirm') && m.ref_id" class="badge badge-ok vpill">v{{ m.ref_id }}</span>
               <time>{{ shortTime(m.created_at) }}</time>
             </div>
@@ -165,10 +231,10 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
 
       <div v-if="busy" class="msg assistant">
         <div class="msg-ai">
-          <div class="ai-tag busy-tag"><Icon name="sparkle" :size="13" class="busy-ic" /><span class="busy-txt">{{ busyLabel || 'AI 正在思考' }}<span class="dots"></span><span class="caret"></span></span></div>
+          <div class="ai-tag busy-tag"><Icon name="sparkle" :size="13" class="busy-ic" /><span class="busy-txt">{{ busyLabel || tr('AI 正在思考', 'AI is thinking') }}<span class="dots"></span><span class="caret"></span></span></div>
           <div class="thinking">
             <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
-            <em>通常需要 10 ~ 90 秒，请稍候</em>
+            <em>{{ tr('通常需要 10 ~ 90 秒，请稍候', 'Usually takes 10–90 seconds, please wait') }}</em>
           </div>
         </div>
       </div>
@@ -177,20 +243,20 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
     <!-- 输入区 -->
     <div class="composer">
       <div v-if="cat.chips?.length" class="chips">
-        <button v-for="c in cat.chips" :key="c" class="qchip" :disabled="busy" @click="useChip(c)">{{ c }}</button>
+        <button v-for="c in cat.chips" :key="c" class="qchip" :disabled="busy" @click="useChip(c)">{{ tr(c, CHIP_EN[c] || c) }}</button>
       </div>
       <div v-if="version || pickLabel" class="ctx-bar">
-        <span class="ctx-chip" title="AI 会参考当前版本"><Icon name="history" :size="12" />v{{ version }}</span>
-        <button v-if="pickLabel" class="ctx-chip pick" :class="{ off: !useContext }" :title="useContext ? '点击不再引用拾取位置' : '点击引用当前拾取位置'" @click="useContext = !useContext">
+        <span class="ctx-chip" :title="tr('AI 会参考当前版本', 'AI will reference the current version')"><Icon name="history" :size="12" />v{{ version }}</span>
+        <button v-if="pickLabel" class="ctx-chip pick" :class="{ off: !useContext }" :title="useContext ? tr('点击不再引用拾取位置', 'Click to stop referencing the picked location') : tr('点击引用当前拾取位置', 'Click to reference the picked location')" @click="useContext = !useContext">
           <Icon :name="useContext ? 'target' : 'plus'" :size="12" />{{ pickLabel }}
         </button>
       </div>
       <div class="inputbox" :class="{ focus: false }">
         <div v-if="cat.supports_concept" class="modes">
-          <button class="mbtn" :class="{ on: mode === 'model' }" :disabled="busy" @click="setMode('model')"><Icon name="cube" :size="14" />直接建模 / 修改</button>
-          <button class="mbtn" :class="{ on: mode === 'concept' }" :disabled="busy" @click="setMode('concept')" :title="cat.concept_hint || ''"><Icon name="image" :size="14" />先出外观方案</button>
+          <button class="mbtn" :class="{ on: mode === 'model' }" :disabled="busy" @click="setMode('model')"><Icon name="cube" :size="14" />{{ tr('直接建模 / 修改', 'Model / Modify directly') }}</button>
+          <button class="mbtn" :class="{ on: mode === 'concept' }" :disabled="busy" @click="setMode('concept')" :title="cat.concept_hint ? conceptHintText : ''"><Icon name="image" :size="14" />{{ tr('先出外观方案', 'Draft appearance concept first') }}</button>
         </div>
-        <div v-if="cat.supports_concept && mode === 'concept'" class="mode-hint"><Icon name="info" :size="13" />{{ cat.concept_hint || '先出外观方案，确认后再生成结构模型' }}</div>
+        <div v-if="cat.supports_concept && mode === 'concept'" class="mode-hint"><Icon name="info" :size="13" />{{ conceptHintText }}</div>
         <textarea
           ref="inputEl"
           v-model="text"
@@ -198,17 +264,17 @@ watch(() => props.cat.key, () => { mode.value = 'model' })
           rows="1"
           enterkeyhint="send"
           autocapitalize="off"
-          :placeholder="busy ? 'AI 正在生成，请稍候…' : cat.placeholder"
+          :placeholder="busy ? tr('AI 正在生成，请稍候…', 'AI is generating, please wait…') : placeholderText"
           :disabled="busy"
           @input="autoGrow"
           @keydown="onKeydown"
         ></textarea>
         <div class="composer-foot">
-          <span class="muted tip">Enter 发送 · Shift+Enter 换行</span>
+          <span class="muted tip">{{ tr('Enter 发送 · Shift+Enter 换行', 'Enter to send · Shift+Enter for a new line') }}</span>
           <button class="send-btn" :disabled="busy || !text.trim()" @click="submit">
             <Icon v-if="busy" name="refresh" :size="16" class="spin" />
             <Icon v-else name="send" :size="16" />
-            <span>{{ busy ? '生成中' : '发送' }}</span>
+            <span>{{ busy ? tr('生成中', 'Generating') : tr('发送', 'Send') }}</span>
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { downloadFile, fetchBlob, type SvgDownload } from '../api'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
+import { tr } from '../i18n'
 
 const props = defineProps<{ title: string; subtitle?: string; url: string; width?: string; downloads?: SvgDownload[] }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -18,7 +19,7 @@ onMounted(async () => {
     const blob = await fetchBlob(props.url)
     objUrl.value = URL.createObjectURL(new Blob([blob], { type: 'image/svg+xml' }))
   } catch (e: any) {
-    err.value = e?.message || '加载失败'
+    err.value = e?.message || tr('加载失败', 'Failed to load')
   } finally {
     loading.value = false
   }
@@ -37,7 +38,7 @@ async function doDownload(d: SvgDownload) {
   try {
     await downloadFile(d.url, d.filename)
   } catch (e: any) {
-    toast(e?.message || '下载失败', 'error')
+    toast(e?.message || tr('下载失败', 'Download failed'), 'error')
   } finally {
     dl.value = ''
   }
@@ -52,18 +53,18 @@ async function doDownload(d: SvgDownload) {
           <Icon name="image" :size="18" />
           <h3>{{ title }}<span v-if="subtitle" class="sub">{{ subtitle }}</span></h3>
           <div class="zoom">
-            <button class="btn btn-sm btn-icon" title="缩小" @click="setZoom(zoom - 0.25)"><span style="font-size: 16px; line-height: 1">−</span></button>
+            <button class="btn btn-sm btn-icon" :title="tr('缩小', 'Zoom out')" @click="setZoom(zoom - 0.25)"><span style="font-size: 16px; line-height: 1">−</span></button>
             <span class="zval mono">{{ Math.round(zoom * 100) }}%</span>
-            <button class="btn btn-sm btn-icon" title="放大" @click="setZoom(zoom + 0.25)"><span style="font-size: 16px; line-height: 1">+</span></button>
-            <button class="btn btn-sm" title="适应窗口" @click="setZoom(1)">适应</button>
+            <button class="btn btn-sm btn-icon" :title="tr('放大', 'Zoom in')" @click="setZoom(zoom + 0.25)"><span style="font-size: 16px; line-height: 1">+</span></button>
+            <button class="btn btn-sm" :title="tr('适应窗口', 'Fit to window')" @click="setZoom(1)">{{ tr('适应', 'Fit') }}</button>
           </div>
           <button v-for="d in downloads" :key="d.label" class="btn btn-sm" :class="{ 'btn-primary': d.primary }" :disabled="dl === d.label" @click="doDownload(d)">
             <Icon :name="dl === d.label ? 'refresh' : 'download'" :size="15" :class="{ spin: dl === d.label }" />{{ d.label }}
           </button>
-          <button class="btn btn-sm btn-icon" title="关闭" @click="emit('close')"><Icon name="close" :size="17" /></button>
+          <button class="btn btn-sm btn-icon" :title="tr('关闭', 'Close')" @click="emit('close')"><Icon name="close" :size="17" /></button>
         </div>
         <div class="svg-body">
-          <div v-if="loading" class="svg-state"><Icon name="refresh" :size="24" class="spin" />正在加载图形…</div>
+          <div v-if="loading" class="svg-state"><Icon name="refresh" :size="24" class="spin" />{{ tr('正在加载图形…', 'Loading graphic…') }}</div>
           <div v-else-if="err" class="svg-state err"><Icon name="warn" :size="20" />{{ err }}</div>
           <div v-else class="svg-scroll">
             <img :src="objUrl" :style="{ width: zoom * 100 + '%' }" alt="preview" draggable="false" />

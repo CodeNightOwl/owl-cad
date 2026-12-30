@@ -5,15 +5,17 @@ export interface ThemeDef {
   key: string
   name: string
   desc: string
+  nameEn: string
+  descEn: string
   colors: string[]
   bg: string
 }
 
 export const THEMES: ThemeDef[] = [
-  { key: 'aurora', name: '深空极光', desc: '靛蓝 × 青 · 默认', colors: ['#6366f1', '#22d3ee', '#a78bfa'], bg: '#070b16' },
-  { key: 'quantum', name: '量子青绿', desc: '翡翠霓虹', colors: ['#10b981', '#22d3ee', '#34d399'], bg: '#04120f' },
-  { key: 'cyber', name: '赛博紫红', desc: '紫红霓虹', colors: ['#d946ef', '#fb7185', '#8b5cf6'], bg: '#100612' },
-  { key: 'holo', name: '全息蓝', desc: '冷蓝 HUD', colors: ['#3b82f6', '#38bdf8', '#60a5fa'], bg: '#050b16' },
+  { key: 'aurora', name: '深空极光', desc: '靛蓝 × 青 · 默认', nameEn: 'Deep Space Aurora', descEn: 'Indigo × Cyan · Default', colors: ['#6366f1', '#22d3ee', '#a78bfa'], bg: '#070b16' },
+  { key: 'quantum', name: '量子青绿', desc: '翡翠霓虹', nameEn: 'Quantum Teal', descEn: 'Emerald Neon', colors: ['#10b981', '#22d3ee', '#34d399'], bg: '#04120f' },
+  { key: 'cyber', name: '赛博紫红', desc: '紫红霓虹', nameEn: 'Cyber Magenta', descEn: 'Magenta Neon', colors: ['#d946ef', '#fb7185', '#8b5cf6'], bg: '#100612' },
+  { key: 'holo', name: '全息蓝', desc: '冷蓝 HUD', nameEn: 'Holo Blue', descEn: 'Cool Blue HUD', colors: ['#3b82f6', '#38bdf8', '#60a5fa'], bg: '#050b16' },
 ]
 
 const KEY = 'cadforge_theme'
@@ -46,6 +48,14 @@ export function applyTheme(key: string) {
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta && t) meta.setAttribute('content', t.bg)
   window.dispatchEvent(new CustomEvent('cadforge-theme', { detail: k }))
+}
+
+export function themeLabel(t: ThemeDef, en = false): string {
+  return en ? t.nameEn : t.name
+}
+
+export function themeDesc(t: ThemeDef, en = false): string {
+  return en ? t.descEn : t.desc
 }
 
 export function cycleTheme(): string {

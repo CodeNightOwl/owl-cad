@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { ApiError } from '../api'
 import Icon from '../components/Icon.vue'
+import LangToggle from '../components/LangToggle.vue'
+import { lang, tr } from '../i18n'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -23,12 +25,12 @@ const loading = ref(false)
 
 async function submit() {
   err.value = ''
-  if (!username.value.trim()) { err.value = '请输入用户名'; return }
-  if (!password.value) { err.value = '请输入密码'; return }
+  if (!username.value.trim()) { err.value = tr('请输入用户名', 'Please enter a username'); return }
+  if (!password.value) { err.value = tr('请输入密码', 'Please enter a password'); return }
   if (mode.value === 'register') {
-    if (username.value.trim().length < 2) { err.value = '用户名至少 2 个字符'; return }
-    if (password.value.length < 6) { err.value = '密码至少 6 位'; return }
-    if (password.value !== password2.value) { err.value = '两次输入的密码不一致'; return }
+    if (username.value.trim().length < 2) { err.value = tr('用户名至少 2 个字符', 'Username must be at least 2 characters'); return }
+    if (password.value.length < 6) { err.value = tr('密码至少 6 位', 'Password must be at least 6 characters'); return }
+    if (password.value !== password2.value) { err.value = tr('两次输入的密码不一致', 'The two passwords do not match'); return }
   }
   loading.value = true
   try {
@@ -40,7 +42,7 @@ async function submit() {
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     router.replace(redirect || '/')
   } catch (e) {
-    err.value = e instanceof ApiError ? e.message : '操作失败，请重试'
+    err.value = e instanceof ApiError ? e.message : tr('操作失败，请重试', 'Operation failed, please try again')
   } finally {
     loading.value = false
   }
@@ -63,22 +65,23 @@ function switchMode(m: 'login' | 'register') {
 
 <template>
   <div class="login-page">
+    <div class="login-lang"><LangToggle /></div>
     <div class="login-left">
       <div class="brand">
         <div class="logo"><Icon name="cube" :size="30" /></div>
         <div>
           <div class="brand-name">Owl-cad</div>
-          <div class="brand-sub">AI 驱动的 3D 建模工作台</div>
+          <div class="brand-sub">{{ tr('AI 驱动的 3D 建模工作台', 'AI-powered 3D modeling workbench') }}</div>
         </div>
       </div>
       <div class="features">
-        <div class="feat"><div class="feat-ic"><Icon name="box" :size="20" /></div><div><b>塑胶外壳</b><span>圆角壳体、螺丝柱、加强筋、散热格栅、接口开孔</span></div></div>
-        <div class="feat"><div class="feat-ic"><Icon name="layers" :size="20" /></div><div><b>钣金外壳</b><span>折弯盒体与支架，自动生成展开图 DXF / SVG 与折弯参数</span></div></div>
-        <div class="feat"><div class="feat-ic"><Icon name="gear" :size="20" /></div><div><b>机械零件</b><span>法兰、轴、齿轮、带轮、轴承座、散热片，内置 GB 标准孔表</span></div></div>
-        <div class="feat"><div class="feat-ic"><Icon name="wrench" :size="20" /></div><div><b>支架 / 通用件</b><span>L/U 形支架、安装板、工装夹具与任意创意零件</span></div></div>
-        <div class="feat"><div class="feat-ic"><Icon name="doc" :size="20" /></div><div><b>导出即用</b><span>STL 打印、STEP 编辑、展开图下料、带尺寸标注的 2D 工程图</span></div></div>
+        <div class="feat"><div class="feat-ic"><Icon name="box" :size="20" /></div><div><b>{{ tr('塑胶外壳', 'Plastic Enclosures') }}</b><span>{{ tr('圆角壳体、螺丝柱、加强筋、散热格栅、接口开孔', 'Rounded shells, screw bosses, ribs, cooling vents and port cutouts') }}</span></div></div>
+        <div class="feat"><div class="feat-ic"><Icon name="layers" :size="20" /></div><div><b>{{ tr('钣金外壳', 'Sheet Metal Enclosures') }}</b><span>{{ tr('折弯盒体与支架，自动生成展开图 DXF / SVG 与折弯参数', 'Bent boxes and brackets with automatic flat patterns (DXF / SVG) and bend parameters') }}</span></div></div>
+        <div class="feat"><div class="feat-ic"><Icon name="gear" :size="20" /></div><div><b>{{ tr('机械零件', 'Mechanical Parts') }}</b><span>{{ tr('法兰、轴、齿轮、带轮、轴承座、散热片，内置 GB 标准孔表', 'Flanges, shafts, gears, pulleys, bearing housings and heatsinks with built-in GB hole tables') }}</span></div></div>
+        <div class="feat"><div class="feat-ic"><Icon name="wrench" :size="20" /></div><div><b>{{ tr('支架 / 通用件', 'Brackets / General Parts') }}</b><span>{{ tr('L/U 形支架、安装板、工装夹具与任意创意零件', 'L/U brackets, mounting plates, fixtures and custom parts') }}</span></div></div>
+        <div class="feat"><div class="feat-ic"><Icon name="doc" :size="20" /></div><div><b>{{ tr('导出即用', 'Ready-to-Use Exports') }}</b><span>{{ tr('STL 打印、STEP 编辑、展开图下料、带尺寸标注的 2D 工程图', 'STL for printing, STEP for editing, flat patterns for cutting and dimensioned 2D drawings') }}</span></div></div>
       </div>
-      <div class="foot">Owl-cad · 自用工程建模工具 · <a class="gh" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer">GitHub 开源仓库</a></div>
+      <div class="foot">Owl-cad · {{ tr('自用工程建模工具', 'Engineering modeling tool') }} · <a class="gh" href="https://github.com/CodeNightOwl/owl-cad" target="_blank" rel="noopener noreferrer">{{ tr('GitHub 开源仓库', 'GitHub Repository') }}</a></div>
     </div>
 
     <div class="login-right">
@@ -87,45 +90,46 @@ function switchMode(m: 'login' | 'register') {
         <div class="m-logo"><Icon name="cube" :size="24" /></div>
         <div>
           <div class="m-name">Owl-cad</div>
-          <div class="m-sub">AI 驱动的 3D 建模工作台</div>
+          <div class="m-sub">{{ tr('AI 驱动的 3D 建模工作台', 'AI-powered 3D modeling workbench') }}</div>
         </div>
       </div>
       <form class="login-card card" @submit.prevent="submit">
         <div class="tabs">
-          <button type="button" :class="{ on: mode === 'login' }" @click="switchMode('login')">登录</button>
-          <button type="button" :class="{ on: mode === 'register' }" @click="switchMode('register')">注册新账号</button>
+          <button type="button" :class="{ on: mode === 'login' }" @click="switchMode('login')">{{ tr('登录', 'Sign In') }}</button>
+          <button type="button" :class="{ on: mode === 'register' }" @click="switchMode('register')">{{ tr('注册新账号', 'Create Account') }}</button>
         </div>
 
         <label class="field">
-          <span>用户名</span>
-          <input v-model="username" class="input" autocomplete="username" placeholder="字母、数字、中文均可" maxlength="32" :autofocus="mode === 'login'" />
+          <span>{{ tr('用户名', 'Username') }}</span>
+          <input v-model="username" class="input" autocomplete="username" :placeholder="tr('字母、数字、中文均可', 'Letters, digits or Chinese characters')" maxlength="32" :autofocus="mode === 'login'" />
         </label>
         <label v-if="mode === 'register'" class="field">
-          <span>显示名称（可选）</span>
-          <input v-model="displayName" class="input" maxlength="32" placeholder="例如：张工" />
+          <span>{{ tr('显示名称（可选）', 'Display Name (optional)') }}</span>
+          <input v-model="displayName" class="input" maxlength="32" :placeholder="tr('例如：张工', 'e.g. Alex Chen')" />
         </label>
         <label class="field">
-          <span>密码</span>
-          <input v-model="password" class="input" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" placeholder="至少 6 位" maxlength="128" />
+          <span>{{ tr('密码', 'Password') }}</span>
+          <input v-model="password" class="input" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :placeholder="tr('至少 6 位', 'At least 6 characters')" maxlength="128" />
         </label>
         <label v-if="mode === 'register'" class="field">
-          <span>确认密码</span>
-          <input v-model="password2" class="input" type="password" autocomplete="new-password" placeholder="再次输入密码" maxlength="128" />
+          <span>{{ tr('确认密码', 'Confirm Password') }}</span>
+          <input v-model="password2" class="input" type="password" autocomplete="new-password" :placeholder="tr('再次输入密码', 'Re-enter password')" maxlength="128" />
         </label>
 
         <div v-if="err" class="err-box"><Icon name="warn" :size="16" />{{ err }}</div>
 
         <button class="btn btn-primary btn-lg submit" type="submit" :disabled="loading">
           <Icon v-if="loading" name="refresh" :size="18" class="spin" />
-          {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '注册并登录' }}
+          {{ loading ? tr('请稍候…', 'Please wait…') : mode === 'login' ? tr('登录', 'Sign In') : tr('注册并登录', 'Sign Up & Sign In') }}
         </button>
         <div class="hint">
-          {{ mode === 'login' ? '还没有账号？' : '已有账号？' }}
-          <a href="javascript:void(0)" @click="switchMode(mode === 'login' ? 'register' : 'login')">{{ mode === 'login' ? '注册一个' : '去登录' }}</a>
+          {{ mode === 'login' ? tr('还没有账号？', "Don't have an account?") : tr('已有账号？', 'Already have an account?') }}
+          <a href="javascript:void(0)" @click="switchMode(mode === 'login' ? 'register' : 'login')">{{ mode === 'login' ? tr('注册一个', 'Sign up') : tr('去登录', 'Sign in') }}</a>
         </div>
         <div v-if="mode === 'login'" class="def-hint">
           <Icon name="lock" :size="14" />
-          <span>默认账号 <code>{{ DEFAULT_USER }}</code> 密码 <code>{{ DEFAULT_PWD }}</code> 已填好，直接点「登录」即可；登录后可在右上角菜单「修改密码」</span>
+          <span v-if="lang === 'zh'">默认账号 <code>{{ DEFAULT_USER }}</code> 密码 <code>{{ DEFAULT_PWD }}</code> 已填好，直接点「登录」即可；登录后可在右上角菜单「修改密码」</span>
+          <span v-else>Default account <code>{{ DEFAULT_USER }}</code> / password <code>{{ DEFAULT_PWD }}</code> are pre-filled — just click Sign In; you can change the password from the top-right menu after signing in</span>
         </div>
       </form>
       </div>
@@ -135,6 +139,7 @@ function switchMode(m: 'login' | 'register') {
 
 <style scoped>
 .login-page { display: flex; height: 100%; min-height: 100vh; position: relative; overflow: hidden; }
+.login-lang { position: absolute; right: 18px; top: 16px; z-index: 5; }
 .login-left {
   flex: 1.08; color: #e2e8f0; padding: 56px 64px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden;
   background:

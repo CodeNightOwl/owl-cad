@@ -5,6 +5,7 @@ import {
   api, ApiError, copyText, fmtNum, fmtTime, shortTime,
   type ActivityItem, type Category, type ProjectDetail, type ProjectSummary, type TokenItem, type WebhookItem,
 } from '../api'
+import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
@@ -44,7 +45,7 @@ async function load() {
     categories.value = c.categories
     projects.value = p.projects
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载失败', 'Failed to load'), 'error')
   } finally {
     loading.value = false
   }
@@ -68,20 +69,20 @@ async function create() {
     showNew.value = false
     router.push('/p/' + p.id)
   } catch (e) {
-    createErr.value = e instanceof ApiError ? e.message : '创建失败'
+    createErr.value = e instanceof ApiError ? e.message : tr('创建失败', 'Failed to create')
   } finally {
     creating.value = false
   }
 }
 
 async function remove(p: ProjectSummary) {
-  if (!window.confirm(`确定删除项目「${p.name}」吗？所有版本与文件将一并删除，无法恢复。`)) return
+  if (!window.confirm(tr(`确定删除项目「${p.name}」吗？所有版本与文件将一并删除，无法恢复。`, `Delete project "${p.name}"? All versions and files will be permanently removed.`))) return
   try {
     await api.del('/api/projects/' + p.id)
     projects.value = projects.value.filter((x) => x.id !== p.id)
-    toast('项目已删除', 'ok')
+    toast(tr('项目已删除', 'Project deleted'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '删除失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('删除失败', 'Failed to delete'), 'error')
   }
 }
 
@@ -104,14 +105,14 @@ async function onImportFile(ev: Event) {
   inp.value = ''
   if (!file) return
   if (file.size > 30 * 1024 * 1024) {
-    toast('备份文件过大（超过 30 MB）', 'error')
+    toast(tr('备份文件过大（超过 30 MB）', 'Backup file too large (over 30 MB)'), 'error')
     return
   }
   let data: unknown
   try {
     data = JSON.parse(await file.text())
   } catch {
-    toast('文件不是有效的 JSON 备份（应为 .cadforge.json）', 'error')
+    toast(tr('文件不是有效的 JSON 备份（应为 .cadforge.json）', 'Not a valid JSON backup (expected .cadforge.json)'), 'error')
     return
   }
   importing.value = true
@@ -123,10 +124,10 @@ async function onImportFile(ev: Event) {
       versions: r.imported_versions || 0,
       errors: r.errors || [],
     }
-    toast(`已导入项目「${importResult.value.name}」`, 'ok')
+    toast(tr(`已导入项目「${importResult.value.name}」`, `Imported project "${importResult.value.name}"`), 'ok')
     await load()
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '导入失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('导入失败', 'Import failed'), 'error')
   } finally {
     importing.value = false
   }
@@ -154,15 +155,15 @@ function onModelFile(ev: Event) {
   if (!file) return
   const lower = file.name.toLowerCase()
   if (!/\.(step|stp|stl)$/.test(lower)) {
-    toast('仅支持 .step / .stp / .stl 文件', 'error')
+    toast(tr('仅支持 .step / .stp / .stl 文件', 'Only .step / .stp / .stl files are supported'), 'error')
     return
   }
   if (file.size > 40 * 1024 * 1024) {
-    toast('模型文件过大（超过 40 MB）', 'error')
+    toast(tr('模型文件过大（超过 40 MB）', 'Model file too large (over 40 MB)'), 'error')
     return
   }
   if (!file.size) {
-    toast('文件为空', 'error')
+    toast(tr('文件为空', 'File is empty'), 'error')
     return
   }
   modelFile.value = file
@@ -181,7 +182,7 @@ function readAsBase64(file: File): Promise<string> {
       const i = s.indexOf(',')
       resolve(i >= 0 ? s.slice(i + 1) : s)
     }
-    fr.onerror = () => reject(new Error('读取文件失败'))
+    fr.onerror = () => reject(new Error(tr('读取文件失败', 'Failed to read file')))
     fr.readAsDataURL(file)
   })
 }
@@ -202,11 +203,11 @@ async function submitModelImport() {
     const fname = modelFile.value.name
     modelOpen.value = false
     modelFile.value = null
-    toast(`已导入模型「${r.project?.name || fname}」`, 'ok')
+    toast(tr(`已导入模型「${r.project?.name || fname}」`, `Imported model "${r.project?.name || fname}"`), 'ok')
     await load()
     if (r.project?.id) router.push('/p/' + r.project.id)
   } catch (e) {
-    modelErr.value = e instanceof ApiError ? e.message : '导入模型失败'
+    modelErr.value = e instanceof ApiError ? e.message : tr('导入模型失败', 'Failed to import model')
   } finally {
     modelBusy.value = false
   }
@@ -228,7 +229,7 @@ async function loadWebhooks() {
     const r = await api.get<{ webhooks: WebhookItem[] }>('/api/webhooks')
     webhooks.value = r.webhooks || []
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载 Webhook 失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载 Webhook 失败', 'Failed to load webhooks'), 'error')
   } finally {
     whLoading.value = false
   }
@@ -245,7 +246,7 @@ function openWebhooks() {
 async function createWebhook() {
   const url = whUrl.value.trim()
   if (!url) {
-    toast('请填写 Webhook 地址', 'error')
+    toast(tr('请填写 Webhook 地址', 'Please enter a webhook URL'), 'error')
     return
   }
   whBusy.value = true
@@ -255,22 +256,22 @@ async function createWebhook() {
     whEvents.value = '*'
     whSecret.value = ''
     await loadWebhooks()
-    toast('Webhook 已添加', 'ok')
+    toast(tr('Webhook 已添加', 'Webhook added'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '添加 Webhook 失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('添加 Webhook 失败', 'Failed to add webhook'), 'error')
   } finally {
     whBusy.value = false
   }
 }
 
 async function delWebhook(w: WebhookItem) {
-  if (!window.confirm(`确定删除 Webhook「${w.url}」吗？`)) return
+  if (!window.confirm(tr(`确定删除 Webhook「${w.url}」吗？`, `Delete webhook "${w.url}"?`))) return
   try {
     await api.del('/api/webhooks/' + w.id)
     await loadWebhooks()
-    toast('Webhook 已删除', 'ok')
+    toast(tr('Webhook 已删除', 'Webhook deleted'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '删除失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('删除失败', 'Failed to delete'), 'error')
   }
 }
 
@@ -279,9 +280,11 @@ async function testWebhook(w: WebhookItem) {
   whTesting.value = w.id
   try {
     const r = await api.post<{ ok: boolean; status: number; message: string }>(`/api/webhooks/${w.id}/test`, {})
-    toast(r.ok ? `测试推送成功（HTTP ${r.status}）` : `测试推送失败：${r.message || 'HTTP ' + r.status}`, r.ok ? 'ok' : 'error')
+    toast(r.ok
+      ? tr(`测试推送成功（HTTP ${r.status}）`, `Test push succeeded (HTTP ${r.status})`)
+      : tr(`测试推送失败：${r.message || 'HTTP ' + r.status}`, `Test push failed: ${r.message || 'HTTP ' + r.status}`), r.ok ? 'ok' : 'error')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '测试失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('测试失败', 'Test failed'), 'error')
   } finally {
     whTesting.value = 0
   }
@@ -292,40 +295,40 @@ const actOpen = ref(false)
 const actLoading = ref(false)
 const acts = ref<ActivityItem[]>([])
 const actKind = ref('all')
-const ACT_KIND_OPTIONS: Array<{ key: string; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'create', label: '新建项目' },
-  { key: 'param', label: '参数调整' },
-  { key: 'template', label: '模板创建' },
-  { key: 'chat', label: 'AI 对话' },
-  { key: 'export', label: '导出' },
-  { key: 'share', label: '分享' },
-  { key: 'review', label: '审图' },
-  { key: 'process', label: '工艺文档' },
-  { key: 'import', label: '导入' },
+const ACT_KIND_OPTIONS = computed<Array<{ key: string; label: string }>>(() => [
+  { key: 'all', label: tr('全部', 'All') },
+  { key: 'create', label: tr('新建项目', 'New project') },
+  { key: 'param', label: tr('参数调整', 'Parameter change') },
+  { key: 'template', label: tr('模板创建', 'Template created') },
+  { key: 'chat', label: tr('AI 对话', 'AI chat') },
+  { key: 'export', label: tr('导出', 'Export') },
+  { key: 'share', label: tr('分享', 'Share') },
+  { key: 'review', label: tr('审图', 'Drawing review') },
+  { key: 'process', label: tr('工艺文档', 'Process doc') },
+  { key: 'import', label: tr('导入', 'Import') },
   { key: 'webhook', label: 'Webhook' },
-  { key: 'delete', label: '删除' },
-]
-const ACT_META: Record<string, { label: string; icon: string; color: string }> = {
-  create: { label: '新建项目', icon: 'plus', color: '#34d399' },
-  param: { label: '参数调整', icon: 'sliders', color: '#818cf8' },
-  template: { label: '模板创建', icon: 'template', color: '#60a5fa' },
-  export: { label: '导出文件', icon: 'download', color: '#22d3ee' },
-  import: { label: '导入备份', icon: 'upload', color: '#34d399' },
-  share: { label: '分享', icon: 'share', color: '#a78bfa' },
+  { key: 'delete', label: tr('删除', 'Delete') },
+])
+const ACT_META = computed<Record<string, { label: string; icon: string; color: string }>>(() => ({
+  create: { label: tr('新建项目', 'New project'), icon: 'plus', color: '#34d399' },
+  param: { label: tr('参数调整', 'Parameter change'), icon: 'sliders', color: '#818cf8' },
+  template: { label: tr('模板创建', 'Template created'), icon: 'template', color: '#60a5fa' },
+  export: { label: tr('导出文件', 'Export file'), icon: 'download', color: '#22d3ee' },
+  import: { label: tr('导入备份', 'Import backup'), icon: 'upload', color: '#34d399' },
+  share: { label: tr('分享', 'Share'), icon: 'share', color: '#a78bfa' },
   token: { label: 'API Token', icon: 'key', color: '#fbbf24' },
-  review: { label: '审图报告', icon: 'target', color: '#f472b6' },
-  process: { label: '工艺文档', icon: 'doc', color: '#f472b6' },
-  delete: { label: '删除项目', icon: 'trash', color: '#f87171' },
-  chat: { label: 'AI 对话', icon: 'chat', color: '#818cf8' },
-  concept: { label: '外观方案', icon: 'image', color: '#c084fc' },
-  restore: { label: '版本恢复', icon: 'reset', color: '#fbbf24' },
-  run: { label: '脚本运行', icon: 'play', color: '#22d3ee' },
+  review: { label: tr('审图报告', 'Review report'), icon: 'target', color: '#f472b6' },
+  process: { label: tr('工艺文档', 'Process doc'), icon: 'doc', color: '#f472b6' },
+  delete: { label: tr('删除项目', 'Delete project'), icon: 'trash', color: '#f87171' },
+  chat: { label: tr('AI 对话', 'AI chat'), icon: 'chat', color: '#818cf8' },
+  concept: { label: tr('外观方案', 'Concept design'), icon: 'image', color: '#c084fc' },
+  restore: { label: tr('版本恢复', 'Version restore'), icon: 'reset', color: '#fbbf24' },
+  run: { label: tr('脚本运行', 'Script run'), icon: 'play', color: '#22d3ee' },
   webhook: { label: 'Webhook', icon: 'link', color: '#38bdf8' },
-}
+}))
 
 function actMeta(kind: string) {
-  return ACT_META[kind] || { label: kind || '操作', icon: 'dot', color: '#94a3b8' }
+  return ACT_META.value[kind] || { label: kind || tr('操作', 'Action'), icon: 'dot', color: '#94a3b8' }
 }
 
 async function loadActs() {
@@ -337,7 +340,7 @@ async function loadActs() {
     const r = await api.get<{ activities: ActivityItem[] }>('/api/activity?' + qs.toString())
     acts.value = r.activities || []
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载操作日志失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载操作日志失败', 'Failed to load activity log'), 'error')
   } finally {
     actLoading.value = false
   }
@@ -368,7 +371,7 @@ async function loadTokens() {
     const r = await api.get<{ tokens: TokenItem[] }>('/api/tokens')
     tokens.value = r.tokens || []
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载 Token 失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载 Token 失败', 'Failed to load tokens'), 'error')
   } finally {
     tokLoading.value = false
   }
@@ -390,7 +393,7 @@ async function createToken() {
     tokName.value = ''
     await loadTokens()
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '创建 Token 失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('创建 Token 失败', 'Failed to create token'), 'error')
   } finally {
     tokBusy.value = false
   }
@@ -399,18 +402,18 @@ async function createToken() {
 async function copyTok() {
   if (!tokNew.value) return
   const ok = await copyText(tokNew.value.token)
-  toast(ok ? 'Token 已复制到剪贴板' : '复制失败，请手动选择复制', ok ? 'ok' : 'error')
+  toast(ok ? tr('Token 已复制到剪贴板', 'Token copied to clipboard') : tr('复制失败，请手动选择复制', 'Copy failed, please select and copy manually'), ok ? 'ok' : 'error')
 }
 
 async function delToken(t: TokenItem) {
-  if (!window.confirm(`确定吊销 Token「${t.name}」吗？使用它的脚本或集成将立即失效。`)) return
+  if (!window.confirm(tr(`确定吊销 Token「${t.name}」吗？使用它的脚本或集成将立即失效。`, `Revoke token "${t.name}"? Scripts or integrations using it will stop working immediately.`))) return
   try {
     await api.del('/api/tokens/' + t.id)
     if (tokNew.value?.item.id === t.id) tokNew.value = null
     await loadTokens()
-    toast('Token 已吊销', 'ok')
+    toast(tr('Token 已吊销', 'Token revoked'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '吊销失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('吊销失败', 'Failed to revoke'), 'error')
   }
 }
 
@@ -438,42 +441,42 @@ onMounted(() => {
     <main class="main">
       <div class="head">
         <div>
-          <h1>我的项目</h1>
-          <p class="dim">共 {{ projects.length }} 个项目 · 描述需求即可让 AI 生成并持续修改 3D 模型</p>
+          <h1>{{ tr('我的项目', 'My Projects') }}</h1>
+          <p class="dim">{{ tr(`共 ${projects.length} 个项目 · 描述需求即可让 AI 生成并持续修改 3D 模型`, `${projects.length} projects · Describe your requirements and let AI generate and refine 3D models`) }}</p>
         </div>
         <div class="row">
           <div class="search">
             <Icon name="zoom" :size="16" />
-            <input v-model="q" placeholder="搜索项目…" />
+            <input v-model="q" :placeholder="tr('搜索项目…', 'Search projects…')" />
           </div>
-          <button class="btn" :disabled="importing" title="导入 .cadforge.json 项目备份文件" @click="pickImport">
-            <Icon :name="importing ? 'refresh' : 'upload'" :size="16" :class="{ spin: importing }" /><span>{{ importing ? '导入中…' : '导入备份' }}</span>
+          <button class="btn" :disabled="importing" :title="tr('导入 .cadforge.json 项目备份文件', 'Import a .cadforge.json project backup')" @click="pickImport">
+            <Icon :name="importing ? 'refresh' : 'upload'" :size="16" :class="{ spin: importing }" /><span>{{ importing ? tr('导入中…', 'Importing…') : tr('导入备份', 'Import backup') }}</span>
           </button>
-          <button class="btn" title="导入 STEP / STP / STL 外部模型为新项目" @click="pickModel">
-            <Icon name="cube" :size="16" /><span>导入模型</span>
+          <button class="btn" :title="tr('导入 STEP / STP / STL 外部模型为新项目', 'Import an external STEP / STP / STL model as a new project')" @click="pickModel">
+            <Icon name="cube" :size="16" /><span>{{ tr('导入模型', 'Import model') }}</span>
           </button>
-          <button class="btn" title="查看最近的操作记录" @click="openActs"><Icon name="activity" :size="16" /><span>操作日志</span></button>
-          <button class="btn" title="管理 API Token（用于脚本 / 自动化调用）" @click="openTokens"><Icon name="key" :size="16" /><span>API Token</span></button>
-          <button class="btn" title="配置 Webhook：项目活动自动推送到外部系统" @click="openWebhooks"><Icon name="link" :size="16" /><span>Webhook</span></button>
-          <button class="btn" @click="router.push('/templates')"><Icon name="template" :size="16" /><span>从模板创建</span></button>
-          <button class="btn btn-primary" @click="openNew()"><Icon name="plus" :size="16" /><span>新建项目</span></button>
+          <button class="btn" :title="tr('查看最近的操作记录', 'View recent activity')" @click="openActs"><Icon name="activity" :size="16" /><span>{{ tr('操作日志', 'Activity Log') }}</span></button>
+          <button class="btn" :title="tr('管理 API Token（用于脚本 / 自动化调用）', 'Manage API tokens (for scripts / automation)')" @click="openTokens"><Icon name="key" :size="16" /><span>API Token</span></button>
+          <button class="btn" :title="tr('配置 Webhook：项目活动自动推送到外部系统', 'Configure webhooks: push project activity to external systems')" @click="openWebhooks"><Icon name="link" :size="16" /><span>Webhook</span></button>
+          <button class="btn" @click="router.push('/templates')"><Icon name="template" :size="16" /><span>{{ tr('从模板创建', 'New from Template') }}</span></button>
+          <button class="btn btn-primary" @click="openNew()"><Icon name="plus" :size="16" /><span>{{ tr('新建项目', 'New Project') }}</span></button>
           <input ref="importInput" type="file" accept=".json,application/json" class="hidden-input" @change="onImportFile" />
           <input ref="modelInput" type="file" accept=".step,.stp,.stl,model/step,model/stl" class="hidden-input" @change="onModelFile" />
         </div>
       </div>
 
-      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />加载中…</div>
+      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />{{ tr('加载中…', 'Loading…') }}</div>
       <div v-else-if="!projects.length" class="empty card empty-card">
         <div class="empty-icon"><Icon name="box" :size="34" /></div>
-        <h3>还没有项目</h3>
-        <p>选择一个分类开始：塑胶外壳、钣金外壳、机械零件、支架或任意通用零件</p>
+        <h3>{{ tr('还没有项目', 'No projects yet') }}</h3>
+        <p>{{ tr('选择一个分类开始：塑胶外壳、钣金外壳、机械零件、支架或任意通用零件', 'Pick a category to get started: plastic enclosure, sheet metal enclosure, mechanical part, bracket, or any general part') }}</p>
         <div class="row" style="margin-top: 8px">
           <button v-for="c in categories" :key="c.key" class="btn btn-sm" @click="openNew(c.key)">
             <span class="dot" :style="{ background: c.color }"></span>{{ c.name }}
           </button>
         </div>
       </div>
-      <div v-else-if="!filtered.length" class="empty card empty-card"><p>没有匹配「{{ q }}」的项目</p></div>
+      <div v-else-if="!filtered.length" class="empty card empty-card"><p>{{ tr(`没有匹配「${q}」的项目`, `No projects matching "${q}"`) }}</p></div>
       <div v-else class="grid">
         <div v-for="p in filtered" :key="p.id" class="pcard card" @click="open(p)">
           <div class="pcard-top">
@@ -483,12 +486,12 @@ onMounted(() => {
               <div class="row" style="gap: 6px; margin-top: 2px">
                 <span class="badge" :style="{ color: p.category_color, borderColor: p.category_color + '55', background: p.category_color + '12' }">{{ p.category_name }}</span>
                 <span class="badge">v{{ p.current_version }}</span>
-                <span v-if="p.has_flat" class="badge badge-warn">含展开图</span>
+                <span v-if="p.has_flat" class="badge badge-warn">{{ tr('含展开图', 'Flat pattern') }}</span>
               </div>
             </div>
-            <button class="btn btn-ghost btn-icon btn-sm del" title="删除项目" @click.stop="remove(p)"><Icon name="trash" :size="15" /></button>
+            <button class="btn btn-ghost btn-icon btn-sm del" :title="tr('删除项目', 'Delete project')" @click.stop="remove(p)"><Icon name="trash" :size="15" /></button>
           </div>
-          <p class="pdesc">{{ p.description || '（无备注）' }}</p>
+          <p class="pdesc">{{ p.description || tr('（无备注）', '(No notes)') }}</p>
           <div class="pmeta">
             <span v-if="p.bbox && p.bbox.length === 3"><Icon name="ruler" :size="13" />{{ fmtNum(p.bbox[0]) }} × {{ fmtNum(p.bbox[1]) }} × {{ fmtNum(p.bbox[2]) }} mm</span>
             <span><Icon name="history" :size="13" />{{ shortTime(p.updated_at) }}</span>
@@ -501,11 +504,11 @@ onMounted(() => {
       <div v-if="showNew" class="modal-mask" @click.self="showNew = false">
         <div class="modal" style="width: 760px">
           <div class="modal-head">
-            <h3>新建项目</h3>
+            <h3>{{ tr('新建项目', 'New Project') }}</h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="showNew = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
-            <div class="label">选择产品分类</div>
+            <div class="label">{{ tr('选择产品分类', 'Choose a product category') }}</div>
             <div class="cat-grid">
               <div v-for="c in categories" :key="c.key" class="cat card" :class="{ on: newCat === c.key }" :style="newCat === c.key ? { borderColor: c.color, boxShadow: '0 0 0 3px ' + c.color + '22' } : {}" @click="newCat = c.key">
                 <div class="cat-head">
@@ -516,17 +519,17 @@ onMounted(() => {
                 <p>{{ c.desc }}</p>
               </div>
             </div>
-            <div class="label" style="margin-top: 16px">项目名称</div>
-            <input v-model="newName" class="input" maxlength="120" :placeholder="selectedCat ? '留空则自动命名，例如：' + selectedCat.name + ' 01-01 12:00' : '项目名称'" @keyup.enter="create" />
-            <div class="label" style="margin-top: 12px">备注 / 需求说明（可选，会提供给 AI 作为背景）</div>
-            <textarea v-model="newDesc" class="textarea" rows="2" maxlength="4000" placeholder="例如：壁挂式温控器外壳，正面 OLED 窗 + 三个按键，右侧 USB-C 口，用 M3 自攻螺丝固定顶盖"></textarea>
+            <div class="label" style="margin-top: 16px">{{ tr('项目名称', 'Project name') }}</div>
+            <input v-model="newName" class="input" maxlength="120" :placeholder="selectedCat ? tr('留空则自动命名，例如：', 'Leave blank to auto-name, e.g. ') + selectedCat.name + ' 01-01 12:00' : tr('项目名称', 'Project name')" @keyup.enter="create" />
+            <div class="label" style="margin-top: 12px">{{ tr('备注 / 需求说明（可选，会提供给 AI 作为背景）', 'Notes / requirements (optional, given to AI as context)') }}</div>
+            <textarea v-model="newDesc" class="textarea" rows="2" maxlength="4000" :placeholder="tr('例如：壁挂式温控器外壳，正面 OLED 窗 + 三个按键，右侧 USB-C 口，用 M3 自攻螺丝固定顶盖', 'e.g. Wall-mounted thermostat enclosure, front OLED window + 3 buttons, USB-C port on the right, top cover fixed with M3 self-tapping screws')"></textarea>
             <div v-if="createErr" class="badge badge-err" style="height: auto; padding: 8px 10px; margin-top: 12px; white-space: normal">{{ createErr }}</div>
           </div>
           <div class="modal-foot">
-            <div class="dim" style="flex: 1; font-size: 13px; align-self: center">创建后先按该分类的默认示例生成 v1 模型，再在对话里修改</div>
-            <button class="btn" @click="showNew = false">取消</button>
+            <div class="dim" style="flex: 1; font-size: 13px; align-self: center">{{ tr('创建后先按该分类的默认示例生成 v1 模型，再在对话里修改', 'Creates a v1 model from the category default, then refine it in chat') }}</div>
+            <button class="btn" @click="showNew = false">{{ tr('取消', 'Cancel') }}</button>
             <button class="btn btn-primary" :disabled="creating" @click="create">
-              <Icon v-if="creating" name="refresh" :size="16" class="spin" />{{ creating ? '正在生成示例模型…' : '创建项目' }}
+              <Icon v-if="creating" name="refresh" :size="16" class="spin" />{{ creating ? tr('正在生成示例模型…', 'Generating sample model…') : tr('创建项目', 'Create Project') }}
             </button>
           </div>
         </div>
@@ -536,7 +539,7 @@ onMounted(() => {
       <div v-if="importResult" class="modal-mask" @click.self="importResult = null">
         <div class="modal" style="width: 520px">
           <div class="modal-head">
-            <h3><Icon name="check" :size="17" style="color: var(--ok); margin-right: 6px" />导入完成</h3>
+            <h3><Icon name="check" :size="17" style="color: var(--ok); margin-right: 6px" />{{ tr('导入完成', 'Import Complete') }}</h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="importResult = null"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
@@ -544,19 +547,19 @@ onMounted(() => {
               <div class="imp-icon"><Icon name="box" :size="22" /></div>
               <div class="grow">
                 <div class="imp-name ellipsis" :title="importResult.name">{{ importResult.name }}</div>
-                <div class="dim" style="font-size: 12.5px; margin-top: 3px">成功恢复 {{ importResult.versions }} 个版本（历史版本与参数已一并导入）</div>
+                <div class="dim" style="font-size: 12.5px; margin-top: 3px">{{ tr(`成功恢复 ${importResult.versions} 个版本（历史版本与参数已一并导入）`, `Restored ${importResult.versions} versions (version history and parameters included)`) }}</div>
               </div>
             </div>
             <div v-if="importResult.errors.length" class="imp-errs">
-              <div class="label" style="margin-bottom: 6px"><Icon name="warn" :size="14" style="color: var(--warn); margin-right: 4px" />部分内容未能导入（{{ importResult.errors.length }} 项）</div>
+              <div class="label" style="margin-bottom: 6px"><Icon name="warn" :size="14" style="color: var(--warn); margin-right: 4px" />{{ tr(`部分内容未能导入（${importResult.errors.length} 项）`, `Some items could not be imported (${importResult.errors.length})`) }}</div>
               <ul>
                 <li v-for="(er, i) in importResult.errors" :key="i">{{ er }}</li>
               </ul>
             </div>
           </div>
           <div class="modal-foot">
-            <button class="btn" @click="importResult = null">留在列表</button>
-            <button v-if="importResult.id" class="btn btn-primary" @click="router.push('/p/' + importResult.id)"><Icon name="cube" :size="16" />打开项目</button>
+            <button class="btn" @click="importResult = null">{{ tr('留在列表', 'Back to List') }}</button>
+            <button v-if="importResult.id" class="btn btn-primary" @click="router.push('/p/' + importResult.id)"><Icon name="cube" :size="16" />{{ tr('打开项目', 'Open Project') }}</button>
           </div>
         </div>
       </div>
@@ -565,15 +568,15 @@ onMounted(() => {
       <div v-if="actOpen" class="modal-mask" @click.self="actOpen = false">
         <div class="modal" style="width: 660px">
           <div class="modal-head">
-            <h3><Icon name="activity" :size="17" style="margin-right: 6px" />操作日志</h3>
+            <h3><Icon name="activity" :size="17" style="margin-right: 6px" />{{ tr('操作日志', 'Activity Log') }}</h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="actOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
             <div class="act-chips">
               <button v-for="o in ACT_KIND_OPTIONS" :key="o.key" class="chip" :class="{ on: actKind === o.key }" @click="setActKind(o.key)">{{ o.label }}</button>
             </div>
-            <div v-if="actLoading" class="empty" style="padding: 36px 0"><Icon name="refresh" :size="22" class="spin" />加载中…</div>
-            <div v-else-if="!acts.length" class="empty" style="padding: 36px 0"><Icon name="activity" :size="26" />暂无相关操作记录</div>
+            <div v-if="actLoading" class="empty" style="padding: 36px 0"><Icon name="refresh" :size="22" class="spin" />{{ tr('加载中…', 'Loading…') }}</div>
+            <div v-else-if="!acts.length" class="empty" style="padding: 36px 0"><Icon name="activity" :size="26" />{{ tr('暂无相关操作记录', 'No matching activity') }}</div>
             <div v-else class="act-list">
               <div v-for="a in acts" :key="a.id" class="act-item">
                 <span class="act-ic" :style="{ color: actMeta(a.kind).color, background: actMeta(a.kind).color + '1c', border: '1px solid ' + actMeta(a.kind).color + '3a' }"><Icon :name="actMeta(a.kind).icon" :size="15" /></span>
@@ -589,9 +592,9 @@ onMounted(() => {
             </div>
           </div>
           <div class="modal-foot">
-            <div class="dim" style="flex: 1; font-size: 12.5px; align-self: center">显示最近 {{ acts.length }} 条记录</div>
-            <button class="btn" :disabled="actLoading" @click="loadActs"><Icon name="refresh" :size="15" :class="{ spin: actLoading }" />刷新</button>
-            <button class="btn btn-primary" @click="actOpen = false">关闭</button>
+            <div class="dim" style="flex: 1; font-size: 12.5px; align-self: center">{{ tr(`显示最近 ${acts.length} 条记录`, `Showing latest ${acts.length} records`) }}</div>
+            <button class="btn" :disabled="actLoading" @click="loadActs"><Icon name="refresh" :size="15" :class="{ spin: actLoading }" />{{ tr('刷新', 'Refresh') }}</button>
+            <button class="btn btn-primary" @click="actOpen = false">{{ tr('关闭', 'Close') }}</button>
           </div>
         </div>
       </div>
@@ -604,38 +607,38 @@ onMounted(() => {
             <button class="btn btn-ghost btn-icon btn-sm" @click="tokOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
-            <p class="tok-hint">用于脚本 / 自动化 / CI 调用开放接口。请求时在请求头携带 <code>Authorization: Bearer &lt;token&gt;</code>（与登录态等效，请妥善保管）。</p>
+            <p class="tok-hint">{{ tr('用于脚本 / 自动化 / CI 调用开放接口。请求时在请求头携带 ', 'For scripts / automation / CI calling the open API. Send ') }}<code>Authorization: Bearer &lt;token&gt;</code>{{ tr('（与登录态等效，请妥善保管）。', ' in the request header (equivalent to a signed-in session; keep it safe).') }}</p>
             <div class="tok-form">
-              <input v-model="tokName" class="input" maxlength="60" placeholder="Token 名称（可选），例如：CI 构建脚本" @keyup.enter="createToken" />
+              <input v-model="tokName" class="input" maxlength="60" :placeholder="tr('Token 名称（可选），例如：CI 构建脚本', 'Token name (optional), e.g. CI build script')" @keyup.enter="createToken" />
               <button class="btn btn-primary" :disabled="tokBusy" @click="createToken">
-                <Icon :name="tokBusy ? 'refresh' : 'plus'" :size="16" :class="{ spin: tokBusy }" />生成 Token
+                <Icon :name="tokBusy ? 'refresh' : 'plus'" :size="16" :class="{ spin: tokBusy }" />{{ tr('生成 Token', 'Generate Token') }}
               </button>
             </div>
             <div v-if="tokNew" class="tok-new">
-              <div class="tok-new-head"><Icon name="warn" :size="14" /><span>请立即复制保存，明文仅显示这一次，关闭后无法再次查看</span></div>
+              <div class="tok-new-head"><Icon name="warn" :size="14" /><span>{{ tr('请立即复制保存，明文仅显示这一次，关闭后无法再次查看', 'Copy and save it now — the plaintext is shown only once and cannot be viewed again after closing') }}</span></div>
               <div class="tok-new-row">
                 <code class="tok-plain">{{ tokNew.token }}</code>
-                <button class="btn btn-sm" @click="copyTok"><Icon name="copy" :size="14" />复制</button>
+                <button class="btn btn-sm" @click="copyTok"><Icon name="copy" :size="14" />{{ tr('复制', 'Copy') }}</button>
               </div>
             </div>
-            <div class="label" style="margin-top: 16px">已有 Token</div>
-            <div v-if="tokLoading" class="empty" style="padding: 28px 0"><Icon name="refresh" :size="22" class="spin" />加载中…</div>
-            <div v-else-if="!tokens.length" class="empty" style="padding: 28px 0"><Icon name="key" :size="24" />还没有创建任何 Token</div>
+            <div class="label" style="margin-top: 16px">{{ tr('已有 Token', 'Existing Tokens') }}</div>
+            <div v-if="tokLoading" class="empty" style="padding: 28px 0"><Icon name="refresh" :size="22" class="spin" />{{ tr('加载中…', 'Loading…') }}</div>
+            <div v-else-if="!tokens.length" class="empty" style="padding: 28px 0"><Icon name="key" :size="24" />{{ tr('还没有创建任何 Token', 'No tokens created yet') }}</div>
             <div v-else class="tok-list">
               <div v-for="t in tokens" :key="t.id" class="tok-item">
                 <div class="grow">
                   <div class="tok-name"><Icon name="key" :size="14" />{{ t.name }}<code class="tok-prefix">{{ t.prefix }}…</code></div>
                   <div class="tok-meta">
-                    <span><Icon name="clock" :size="12" />创建于 {{ fmtTime(t.created_at) }}</span>
-                    <span><Icon name="activity" :size="12" />上次使用：{{ t.last_used ? fmtTime(t.last_used) : '从未' }}</span>
+                    <span><Icon name="clock" :size="12" />{{ tr(`创建于 ${fmtTime(t.created_at)}`, `Created ${fmtTime(t.created_at)}`) }}</span>
+                    <span><Icon name="activity" :size="12" />{{ tr('上次使用：', 'Last used: ') }}{{ t.last_used ? fmtTime(t.last_used) : tr('从未', 'Never') }}</span>
                   </div>
                 </div>
-                <button class="btn btn-sm btn-ghost tok-del" title="吊销此 Token" @click="delToken(t)"><Icon name="trash" :size="14" />吊销</button>
+                <button class="btn btn-sm btn-ghost tok-del" :title="tr('吊销此 Token', 'Revoke this token')" @click="delToken(t)"><Icon name="trash" :size="14" />{{ tr('吊销', 'Revoke') }}</button>
               </div>
             </div>
           </div>
           <div class="modal-foot">
-            <button class="btn btn-primary" @click="tokOpen = false">完成</button>
+            <button class="btn btn-primary" @click="tokOpen = false">{{ tr('完成', 'Done') }}</button>
           </div>
         </div>
       </div>
@@ -644,7 +647,7 @@ onMounted(() => {
       <div v-if="modelOpen" class="modal-mask" @click.self="!modelBusy && (modelOpen = false)">
         <div class="modal" style="width: 520px">
           <div class="modal-head">
-            <h3><Icon name="cube" :size="17" style="margin-right: 6px" />导入外部模型</h3>
+            <h3><Icon name="cube" :size="17" style="margin-right: 6px" />{{ tr('导入外部模型', 'Import External Model') }}</h3>
             <button class="btn btn-ghost btn-icon btn-sm" :disabled="modelBusy" @click="modelOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
@@ -652,15 +655,15 @@ onMounted(() => {
               <div class="imp-icon"><Icon name="file" :size="22" /></div>
               <div class="grow">
                 <div class="imp-name ellipsis" :title="modelFile?.name">{{ modelFile?.name }}</div>
-                <div class="dim" style="font-size: 12.5px; margin-top: 3px">{{ modelSizeMB.toFixed(2) }} MB · {{ /\.stl$/i.test(modelFile?.name || '') ? 'STL 网格模型（仅预览与导出，无参数化脚本）' : 'STEP 实体模型（可测量、导出与剖分）' }}</div>
+                <div class="dim" style="font-size: 12.5px; margin-top: 3px">{{ modelSizeMB.toFixed(2) }} MB · {{ /\.stl$/i.test(modelFile?.name || '') ? tr('STL 网格模型（仅预览与导出，无参数化脚本）', 'STL mesh (preview and export only, no parametric script)') : tr('STEP 实体模型（可测量、导出与剖分）', 'STEP solid model (measure, export and slice)') }}</div>
               </div>
             </div>
             <label class="field">
-              <span class="label" style="margin-bottom: 0">项目名称</span>
-              <input v-model="modelName" class="input" maxlength="120" placeholder="导入后的项目名称" />
+              <span class="label" style="margin-bottom: 0">{{ tr('项目名称', 'Project name') }}</span>
+              <input v-model="modelName" class="input" maxlength="120" :placeholder="tr('导入后的项目名称', 'Project name after import')" />
             </label>
             <div>
-              <div class="label">分类</div>
+              <div class="label">{{ tr('分类', 'Category') }}</div>
               <div class="cat-grid">
                 <div v-for="c in categories" :key="c.key" class="cat card" :class="{ on: modelCat === c.key }" :style="modelCat === c.key ? { borderColor: c.color, boxShadow: '0 0 0 2px ' + c.color + '33' } : {}" @click="modelCat = c.key">
                   <div class="cat-head">
@@ -671,18 +674,18 @@ onMounted(() => {
               </div>
             </div>
             <label class="field">
-              <span class="label" style="margin-bottom: 0">备注（可选）</span>
-              <textarea v-model="modelDesc" class="textarea" rows="2" maxlength="2000" placeholder="来源、材料、用途等说明" />
+              <span class="label" style="margin-bottom: 0">{{ tr('备注（可选）', 'Notes (optional)') }}</span>
+              <textarea v-model="modelDesc" class="textarea" rows="2" maxlength="2000" :placeholder="tr('来源、材料、用途等说明', 'Source, material, intended use, etc.')" />
             </label>
             <p class="tok-hint" style="margin: 0">
-              <Icon name="info" :size="13" /> 导入后生成 v1 版本：STEP 支持在线查看、测量、STL 导出与报价；STL 仅支持查看、重新切片与导出。导入的模型不支持参数重建 / AI 改码。
+              <Icon name="info" :size="13" /> {{ tr('导入后生成 v1 版本：STEP 支持在线查看、测量、STL 导出与报价；STL 仅支持查看、重新切片与导出。导入的模型不支持参数重建 / AI 改码。', 'Creates a v1 version on import: STEP supports online viewing, measurement, STL export and quoting; STL supports viewing, re-slicing and export only. Imported models do not support parametric rebuild / AI code edits.') }}
             </p>
             <div v-if="modelErr" class="badge badge-err" style="height: auto; padding: 8px 10px; white-space: normal">{{ modelErr }}</div>
           </div>
           <div class="modal-foot">
-            <button class="btn" :disabled="modelBusy" @click="modelOpen = false">取消</button>
+            <button class="btn" :disabled="modelBusy" @click="modelOpen = false">{{ tr('取消', 'Cancel') }}</button>
             <button class="btn btn-primary" :disabled="modelBusy" @click="submitModelImport">
-              <Icon :name="modelBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: modelBusy }" />{{ modelBusy ? '正在导入解析…' : '导入为新项目' }}
+              <Icon :name="modelBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: modelBusy }" />{{ modelBusy ? tr('正在导入解析…', 'Importing and parsing…') : tr('导入为新项目', 'Import as New Project') }}
             </button>
           </div>
         </div>
@@ -697,38 +700,38 @@ onMounted(() => {
           </div>
           <div class="modal-body">
             <p class="tok-hint">
-              项目活动（新建、参数调整、导出、分享、审图、导入等）发生时，以 HTTP POST 推送 JSON 到你的地址。事件填 <code>*</code> 表示全部，或用逗号分隔指定类型（如 <code>create,param,export</code>）。配置密钥后，请求头会带 <code>X-OwlCAD-Signature: sha256=&lt;HMAC-SHA256(请求体)&gt;</code>。
+              {{ tr('项目活动（新建、参数调整、导出、分享、审图、导入等）发生时，以 HTTP POST 推送 JSON 到你的地址。事件填 ', 'When project activity occurs (create, parameter change, export, share, review, import, etc.), JSON is pushed to your URL via HTTP POST. Use ') }}<code>*</code>{{ tr(' 表示全部，或用逗号分隔指定类型（如 ', ' for all events, or a comma-separated list of types (e.g. ') }}<code>create,param,export</code>{{ tr('）。配置密钥后，请求头会带 ', '). If a secret is set, the request includes the header ') }}<code>{{ tr('X-OwlCAD-Signature: sha256=<HMAC-SHA256(请求体)>', 'X-OwlCAD-Signature: sha256=<HMAC-SHA256(request body)>') }}</code>{{ tr('。', '.') }}
             </p>
             <div class="wh-form">
               <input v-model="whUrl" class="input" maxlength="500" placeholder="https://example.com/hooks/owlcad" @keyup.enter="createWebhook" />
-              <input v-model="whEvents" class="input" maxlength="300" placeholder="事件：* 或 create,param,export" />
-              <input v-model="whSecret" class="input" maxlength="120" type="password" placeholder="签名密钥（可选）" autocomplete="new-password" />
+              <input v-model="whEvents" class="input" maxlength="300" :placeholder="tr('事件：* 或 create,param,export', 'Events: * or create,param,export')" />
+              <input v-model="whSecret" class="input" maxlength="120" type="password" :placeholder="tr('签名密钥（可选）', 'Signing secret (optional)')" autocomplete="new-password" />
               <button class="btn btn-primary" :disabled="whBusy" @click="createWebhook">
-                <Icon :name="whBusy ? 'refresh' : 'plus'" :size="16" :class="{ spin: whBusy }" />添加
+                <Icon :name="whBusy ? 'refresh' : 'plus'" :size="16" :class="{ spin: whBusy }" />{{ tr('添加', 'Add') }}
               </button>
             </div>
-            <div class="label" style="margin-top: 16px">已配置的 Webhook</div>
-            <div v-if="whLoading" class="empty" style="padding: 28px 0"><Icon name="refresh" :size="22" class="spin" />加载中…</div>
-            <div v-else-if="!webhooks.length" class="empty" style="padding: 28px 0"><Icon name="link" :size="24" />还没有配置任何 Webhook</div>
+            <div class="label" style="margin-top: 16px">{{ tr('已配置的 Webhook', 'Configured Webhooks') }}</div>
+            <div v-if="whLoading" class="empty" style="padding: 28px 0"><Icon name="refresh" :size="22" class="spin" />{{ tr('加载中…', 'Loading…') }}</div>
+            <div v-else-if="!webhooks.length" class="empty" style="padding: 28px 0"><Icon name="link" :size="24" />{{ tr('还没有配置任何 Webhook', 'No webhooks configured yet') }}</div>
             <div v-else class="tok-list">
               <div v-for="w in webhooks" :key="w.id" class="tok-item">
                 <div class="grow" style="min-width: 0">
                   <div class="tok-name"><Icon name="link" :size="14" /><span class="ellipsis" :title="w.url">{{ w.url }}</span></div>
                   <div class="tok-meta">
-                    <span><Icon name="activity" :size="12" />事件：{{ w.events || '*' }}</span>
-                    <span><Icon name="lock" :size="12" />{{ w.secret_set ? '已配置签名密钥' : '无签名' }}</span>
+                    <span><Icon name="activity" :size="12" />{{ tr('事件：', 'Events: ') }}{{ w.events || '*' }}</span>
+                    <span><Icon name="lock" :size="12" />{{ w.secret_set ? tr('已配置签名密钥', 'Secret configured') : tr('无签名', 'Unsigned') }}</span>
                     <span><Icon name="clock" :size="12" />{{ fmtTime(w.created_at) }}</span>
                   </div>
                 </div>
-                <button class="btn btn-sm" :disabled="whTesting === w.id" title="发送一条测试事件" @click="testWebhook(w)">
-                  <Icon :name="whTesting === w.id ? 'refresh' : 'send'" :size="14" :class="{ spin: whTesting === w.id }" />测试
+                <button class="btn btn-sm" :disabled="whTesting === w.id" :title="tr('发送一条测试事件', 'Send a test event')" @click="testWebhook(w)">
+                  <Icon :name="whTesting === w.id ? 'refresh' : 'send'" :size="14" :class="{ spin: whTesting === w.id }" />{{ tr('测试', 'Test') }}
                 </button>
-                <button class="btn btn-sm btn-ghost tok-del" title="删除此 Webhook" @click="delWebhook(w)"><Icon name="trash" :size="14" />删除</button>
+                <button class="btn btn-sm btn-ghost tok-del" :title="tr('删除此 Webhook', 'Delete this webhook')" @click="delWebhook(w)"><Icon name="trash" :size="14" />{{ tr('删除', 'Delete') }}</button>
               </div>
             </div>
           </div>
           <div class="modal-foot">
-            <button class="btn btn-primary" @click="whOpen = false">完成</button>
+            <button class="btn btn-primary" @click="whOpen = false">{{ tr('完成', 'Done') }}</button>
           </div>
         </div>
       </div>

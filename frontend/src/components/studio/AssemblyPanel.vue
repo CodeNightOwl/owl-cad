@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, fmtNum, type AssemblyFeature, type AssemblyItem, type AssemblyMate, type AssemblyPayload } from '../../api'
+import { tr } from '../../i18n'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText, clone } from './ctx'
@@ -28,7 +29,7 @@ async function load() {
     mates.value = clone((r.mates && r.mates.length) ? r.mates : (r.saved?.mates || []))
     if (!addId.value && projects.value.length) addId.value = projects.value[0].id
   } catch (e) {
-    error.value = errText(e, '加载装配失败')
+    error.value = errText(e, tr('加载装配失败', 'Failed to load assembly'))
   } finally {
     loading.value = false
   }
@@ -53,11 +54,11 @@ const interferences = computed(() => data.value?.interferences || [])
 function addItem() {
   const p = projects.value.find((x) => x.id === addId.value)
   if (!p) {
-    toast('请选择要添加的项目', 'info')
+    toast(tr('请选择要添加的项目', 'Please select a project to add'), 'info')
     return
   }
   if (items.value.length >= 40) {
-    toast('装配零件数量不能超过 40', 'info')
+    toast(tr('装配零件数量不能超过 40', 'An assembly can contain at most 40 parts'), 'info')
     return
   }
   items.value.push({
@@ -65,13 +66,13 @@ function addItem() {
     name: p.name, project: p.id, version: p.version, color: '', density: 1,
     x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, visible: true,
   })
-  toast('已添加零件，调整位置后点击「保存并检查」', 'ok')
+  toast(tr('已添加零件，调整位置后点击「保存并检查」', 'Part added. Adjust its position, then click "Save & Check"'), 'ok')
 }
 
 function dupItem(it: AssemblyItem, i: number) {
   const c = clone(it)
   c.id = 'it' + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36)
-  c.name = it.name + ' 副本'
+  c.name = it.name + tr(' 副本', ' copy')
   c.x = Number(it.x || 0) + 10
   items.value.splice(i + 1, 0, c)
 }
@@ -84,7 +85,7 @@ function removeItem(i: number) {
 
 function addMate() {
   if (items.value.length < 2) {
-    toast('至少需要两个零件才能添加配合', 'info')
+    toast(tr('至少需要两个零件才能添加配合', 'At least two parts are required to add a mate'), 'info')
     return
   }
   mates.value.push({ a: items.value[0].id, b: items.value[1].id, type: 'align', axis: 'z', value: 0, af: '', bf: '' })
@@ -109,10 +110,16 @@ function featList(id: string, types: string[]): AssemblyFeature[] {
 function featLabel(f: AssemblyFeature) {
   if (f.k === 'cyl') {
     const d = fmtNum((Number(f.r) || 0) * 2, 1)
-    return `#${f.i} 圆柱${f.boss ? '凸台' : '孔'} Ø${d} @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)})`
+    return tr(
+      `#${f.i} 圆柱${f.boss ? '凸台' : '孔'} Ø${d} @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)})`,
+      `#${f.i} cylinder ${f.boss ? 'boss' : 'hole'} Ø${d} @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)})`,
+    )
   }
   const n = f.n || [0, 0, 0]
-  return `#${f.i} 平面 @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)}) 法向(${fmtNum(n[0], 0)}, ${fmtNum(n[1], 0)}, ${fmtNum(n[2], 0)})`
+  return tr(
+    `#${f.i} 平面 @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)}) 法向(${fmtNum(n[0], 0)}, ${fmtNum(n[1], 0)}, ${fmtNum(n[2], 0)})`,
+    `#${f.i} plane @(${fmtNum(f.p[0], 1)}, ${fmtNum(f.p[1], 1)}, ${fmtNum(f.p[2], 1)}) normal (${fmtNum(n[0], 0)}, ${fmtNum(n[1], 0)}, ${fmtNum(n[2], 0)})`,
+  )
 }
 function firstFeat(id: string, types: string[]): number | '' {
   const f = featList(id, types)[0]
@@ -146,12 +153,12 @@ async function saveCheck(silent = false): Promise<AssemblyPayload | null> {
     const r = await api.put<AssemblyPayload>(`/api/projects/${ctx.pid.value}/assembly`, { items: items.value, mates: mates.value, check: true })
     applyResult(r)
     if (!silent) {
-      if (r.interferences?.length) toast(`已保存，但检测到 ${r.interferences.length} 处干涉`, 'error', 4500)
-      else toast(r.items?.length ? '装配已保存，未检测到干涉' : '装配为空（已清空）', 'ok')
+      if (r.interferences?.length) toast(tr(`已保存，但检测到 ${r.interferences.length} 处干涉`, `Saved, but ${r.interferences.length} interference(s) detected`), 'error', 4500)
+      else toast(r.items?.length ? tr('装配已保存，未检测到干涉', 'Assembly saved; no interference detected') : tr('装配为空（已清空）', 'Assembly is empty (cleared)'), 'ok')
     }
     return r
   } catch (e) {
-    toast(errText(e, '保存失败'), 'error', 5500)
+    toast(errText(e, tr('保存失败', 'Save failed')), 'error', 5500)
     return null
   } finally {
     busy.value = ''
@@ -161,7 +168,7 @@ async function saveCheck(silent = false): Promise<AssemblyPayload | null> {
 async function doExplode() {
   const f = Number(explode.factor)
   if (!Number.isFinite(f)) {
-    toast('爆炸系数无效', 'info')
+    toast(tr('爆炸系数无效', 'Invalid explode factor'), 'info')
     return
   }
   busy.value = 'explode'
@@ -170,14 +177,14 @@ async function doExplode() {
     const saved = await api.put<AssemblyPayload>(`/api/projects/${ctx.pid.value}/assembly`, { items: items.value, mates: mates.value, check: false })
     applyResult(saved)
     if (!items.value.length) {
-      toast('装配为空', 'info')
+      toast(tr('装配为空', 'Assembly is empty'), 'info')
       return
     }
     const r = await api.post<AssemblyPayload>(`/api/projects/${ctx.pid.value}/assembly/explode`, { factor: f })
     applyResult(r)
-    toast('已爆炸视图并保存', 'ok')
+    toast(tr('已爆炸视图并保存', 'Exploded view saved'), 'ok')
   } catch (e) {
-    toast(errText(e, '爆炸失败'), 'error', 5500)
+    toast(errText(e, tr('爆炸失败', 'Explode failed')), 'error', 5500)
   } finally {
     busy.value = ''
   }
@@ -185,16 +192,16 @@ async function doExplode() {
 
 async function doApplyMates() {
   if (!mates.value.length) {
-    toast('还没有配合', 'info')
+    toast(tr('还没有配合', 'No mates yet'), 'info')
     return
   }
   busy.value = 'mates'
   try {
     const r = await api.post<AssemblyPayload>(`/api/projects/${ctx.pid.value}/assembly/mates/apply`, { items: items.value, mates: mates.value })
     applyResult(r)
-    toast('已按配合关系重新定位零件', 'ok')
+    toast(tr('已按配合关系重新定位零件', 'Parts repositioned according to mates'), 'ok')
   } catch (e) {
-    toast(errText(e, '配合失败'), 'error', 5500)
+    toast(errText(e, tr('配合失败', 'Failed to apply mates')), 'error', 5500)
   } finally {
     busy.value = ''
   }
@@ -219,11 +226,11 @@ async function preview() {
           count: r.total?.count, volume_cm3: r.total?.volume_cm3, mass_g: r.total?.mass_g, bbox: r.total?.bbox,
         },
       },
-      title: `装配预览（${r.triangles} 三角面）`,
+      title: tr(`装配预览（${r.triangles} 三角面）`, `Assembly preview (${r.triangles} triangles)`),
       canApply: false,
     })
   } catch (e) {
-    toast(errText(e, '预览失败'), 'error', 5500)
+    toast(errText(e, tr('预览失败', 'Preview failed')), 'error', 5500)
   } finally {
     busy.value = ''
   }
@@ -235,53 +242,53 @@ async function preview() {
     <div v-if="error" class="st-err">{{ error }}</div>
     <div class="st-sec">
       <h4>
-        <Icon name="package" :size="15" />装配零件
-        <span class="st-pill">{{ items.length }} 个</span>
+        <Icon name="package" :size="15" />{{ tr('装配零件', 'Assembly parts') }}
+        <span class="st-pill">{{ tr(`${items.length} 个`, `${items.length} parts`) }}</span>
         <span class="grow"></span>
-        <button class="btn btn-sm btn-icon" title="刷新" :disabled="loading" @click="load"><Icon name="refresh" :size="14" :class="{ spin: loading }" /></button>
+        <button class="btn btn-sm btn-icon" :title="tr('刷新', 'Refresh')" :disabled="loading" @click="load"><Icon name="refresh" :size="14" :class="{ spin: loading }" /></button>
       </h4>
       <div class="ap-add">
         <select v-model="addId" class="select">
-          <option v-if="!projects.length" value="">没有其他项目可引用</option>
+          <option v-if="!projects.length" value="">{{ tr('没有其他项目可引用', 'No other projects available') }}</option>
           <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }} · v{{ p.version }}</option>
         </select>
-        <button class="btn btn-sm btn-primary" :disabled="!projects.length" @click="addItem"><Icon name="plus" :size="13" />添加零件</button>
+        <button class="btn btn-sm btn-primary" :disabled="!projects.length" @click="addItem"><Icon name="plus" :size="13" />{{ tr('添加零件', 'Add part') }}</button>
       </div>
-      <div v-if="loading && !items.length" class="st-empty"><span class="dots">正在读取装配…</span></div>
-      <div v-else-if="!items.length" class="st-empty">装配为空。从上方选择项目添加零件（最多 40 个），再设置位置与配合关系。</div>
+      <div v-if="loading && !items.length" class="st-empty"><span class="dots">{{ tr('正在读取装配…', 'Loading assembly…') }}</span></div>
+      <div v-else-if="!items.length" class="st-empty">{{ tr('装配为空。从上方选择项目添加零件（最多 40 个），再设置位置与配合关系。', 'Assembly is empty. Pick a project above to add parts (up to 40), then set positions and mates.') }}</div>
       <div v-else class="st-list">
         <div v-for="(it, i) in items" :key="it.id" class="st-card ap-item">
           <div class="ap-head">
-            <input v-model="it.name" class="input st-input-sm ap-name" title="零件名称" />
-            <span class="st-pill mono" title="引用项目 / 版本">v{{ it.version }}</span>
+            <input v-model="it.name" class="input st-input-sm ap-name" :title="tr('零件名称', 'Part name')" />
+            <span class="st-pill mono" :title="tr('引用项目 / 版本', 'Referenced project / version')">v{{ it.version }}</span>
             <span class="grow"></span>
-            <label class="ap-vis" title="是否参与预览与统计"><input v-model="it.visible" type="checkbox" />显示</label>
-            <button class="btn btn-sm btn-icon btn-ghost" title="复制零件" @click="dupItem(it, i)"><Icon name="copy" :size="13" /></button>
-            <button class="btn btn-sm btn-icon btn-ghost" title="移除零件" @click="removeItem(i)"><Icon name="trash" :size="13" /></button>
+            <label class="ap-vis" :title="tr('是否参与预览与统计', 'Include in preview and statistics')"><input v-model="it.visible" type="checkbox" />{{ tr('显示', 'Show') }}</label>
+            <button class="btn btn-sm btn-icon btn-ghost" :title="tr('复制零件', 'Duplicate part')" @click="dupItem(it, i)"><Icon name="copy" :size="13" /></button>
+            <button class="btn btn-sm btn-icon btn-ghost" :title="tr('移除零件', 'Remove part')" @click="removeItem(i)"><Icon name="trash" :size="13" /></button>
           </div>
           <div class="ap-grid">
             <div class="st-field"><label>X</label><input v-model.number="it.x" class="input st-input-sm" type="number" step="any" /></div>
             <div class="st-field"><label>Y</label><input v-model.number="it.y" class="input st-input-sm" type="number" step="any" /></div>
             <div class="st-field"><label>Z</label><input v-model.number="it.z" class="input st-input-sm" type="number" step="any" /></div>
-            <div class="st-field"><label>旋转 X°</label><input v-model.number="it.rx" class="input st-input-sm" type="number" step="any" /></div>
-            <div class="st-field"><label>旋转 Y°</label><input v-model.number="it.ry" class="input st-input-sm" type="number" step="any" /></div>
-            <div class="st-field"><label>旋转 Z°</label><input v-model.number="it.rz" class="input st-input-sm" type="number" step="any" /></div>
-            <div class="st-field"><label>密度 g/cm³</label><input v-model.number="it.density" class="input st-input-sm" type="number" step="any" min="0" /></div>
-            <div class="st-field"><label>颜色（可空）</label><input v-model="it.color" class="input st-input-sm mono" placeholder="#9fc3f0" /></div>
+            <div class="st-field"><label>{{ tr('旋转 X°', 'Rotate X°') }}</label><input v-model.number="it.rx" class="input st-input-sm" type="number" step="any" /></div>
+            <div class="st-field"><label>{{ tr('旋转 Y°', 'Rotate Y°') }}</label><input v-model.number="it.ry" class="input st-input-sm" type="number" step="any" /></div>
+            <div class="st-field"><label>{{ tr('旋转 Z°', 'Rotate Z°') }}</label><input v-model.number="it.rz" class="input st-input-sm" type="number" step="any" /></div>
+            <div class="st-field"><label>{{ tr('密度 g/cm³', 'Density (g/cm³)') }}</label><input v-model.number="it.density" class="input st-input-sm" type="number" step="any" min="0" /></div>
+            <div class="st-field"><label>{{ tr('颜色（可空）', 'Color (optional)') }}</label><input v-model="it.color" class="input st-input-sm mono" placeholder="#9fc3f0" /></div>
           </div>
           <div v-if="it.volume_cm3 != null" class="ap-info dim">
-            体积 {{ fmtNum(it.volume_cm3, 2) }} cm³ · 质量 {{ fmtNum(it.mass_g, 1) }} g
-            <template v-if="Array.isArray(it.centroid)"> · 质心 ({{ fmtNum(it.centroid[0], 1) }}, {{ fmtNum(it.centroid[1], 1) }}, {{ fmtNum(it.centroid[2], 1) }})</template>
+            {{ tr(`体积 ${fmtNum(it.volume_cm3, 2)} cm³ · 质量 ${fmtNum(it.mass_g, 1)} g`, `Volume ${fmtNum(it.volume_cm3, 2)} cm³ · Mass ${fmtNum(it.mass_g, 1)} g`) }}
+            <template v-if="Array.isArray(it.centroid)"> · {{ tr('质心', 'Centroid') }} ({{ fmtNum(it.centroid[0], 1) }}, {{ fmtNum(it.centroid[1], 1) }}, {{ fmtNum(it.centroid[2], 1) }})</template>
           </div>
         </div>
       </div>
 
       <div class="st-kv ap-total">
-        <div><span>零件数</span><b class="mono">{{ total.count }}</b></div>
-        <div><span>总体积</span><b class="mono">{{ fmtNum(total.volume_cm3, 2) }} cm³</b></div>
-        <div><span>总质量</span><b class="mono">{{ fmtNum(total.mass_g, 1) }} g</b></div>
+        <div><span>{{ tr('零件数', 'Parts') }}</span><b class="mono">{{ total.count }}</b></div>
+        <div><span>{{ tr('总体积', 'Total volume') }}</span><b class="mono">{{ fmtNum(total.volume_cm3, 2) }} cm³</b></div>
+        <div><span>{{ tr('总质量', 'Total mass') }}</span><b class="mono">{{ fmtNum(total.mass_g, 1) }} g</b></div>
         <div>
-          <span>包围盒</span>
+          <span>{{ tr('包围盒', 'Bounding box') }}</span>
           <b class="mono" v-if="total.bbox">
             {{ fmtNum(total.bbox.max[0] - total.bbox.min[0], 1) }} × {{ fmtNum(total.bbox.max[1] - total.bbox.min[1], 1) }} × {{ fmtNum(total.bbox.max[2] - total.bbox.min[2], 1) }}
           </b>
@@ -291,105 +298,105 @@ async function preview() {
 
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy" @click="saveCheck()">
-          <Icon :name="busy === 'save' ? 'refresh' : 'save'" :size="14" :class="{ spin: busy === 'save' }" />保存并检查干涉
+          <Icon :name="busy === 'save' ? 'refresh' : 'save'" :size="14" :class="{ spin: busy === 'save' }" />{{ tr('保存并检查干涉', 'Save & check interferences') }}
         </button>
         <button class="btn" :disabled="!!busy || !items.length" @click="preview">
-          <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />预览装配
+          <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />{{ tr('预览装配', 'Preview assembly') }}
         </button>
       </div>
     </div>
 
     <div class="st-sec">
       <h4>
-        <Icon name="warn" :size="15" />干涉检查
-        <span v-if="interferences.length" class="st-pill err">{{ interferences.length }} 处干涉</span>
-        <span v-else-if="data" class="st-pill ok">无干涉</span>
+        <Icon name="warn" :size="15" />{{ tr('干涉检查', 'Interference check') }}
+        <span v-if="interferences.length" class="st-pill err">{{ tr(`${interferences.length} 处干涉`, `${interferences.length} interference(s)`) }}</span>
+        <span v-else-if="data" class="st-pill ok">{{ tr('无干涉', 'No interference') }}</span>
       </h4>
-      <div v-if="!data" class="st-empty">尚未计算。</div>
-      <div v-else-if="!interferences.length" class="st-ok">当前装配各零件之间没有检测到体积重叠。</div>
+      <div v-if="!data" class="st-empty">{{ tr('尚未计算。', 'Not calculated yet.') }}</div>
+      <div v-else-if="!interferences.length" class="st-ok">{{ tr('当前装配各零件之间没有检测到体积重叠。', 'No volumetric overlap detected between parts in this assembly.') }}</div>
       <div v-else class="st-list">
         <div v-for="(x, i) in interferences" :key="i" class="st-card ap-inter">
           <Icon name="warn" :size="14" />
           <b>{{ x.a_name }}</b> × <b>{{ x.b_name }}</b>
           <span class="st-pill err mono">{{ fmtNum(x.volume_mm3, 2) }} mm³</span>
           <span class="grow"></span>
-          <span class="dim">调整位置或配合后重新检查</span>
+          <span class="dim">{{ tr('调整位置或配合后重新检查', 'Adjust position or mates, then check again') }}</span>
         </div>
       </div>
     </div>
 
     <div class="st-sec">
       <h4>
-        <Icon name="link" :size="15" />配合关系
-        <span class="st-pill">{{ mates.length }} 条</span>
+        <Icon name="link" :size="15" />{{ tr('配合关系', 'Mates') }}
+        <span class="st-pill">{{ tr(`${mates.length} 条`, `${mates.length} mates`) }}</span>
         <span class="grow"></span>
-        <button class="btn btn-sm" :disabled="items.length < 2" @click="addMate"><Icon name="plus" :size="13" />添加配合</button>
+        <button class="btn btn-sm" :disabled="items.length < 2" @click="addMate"><Icon name="plus" :size="13" />{{ tr('添加配合', 'Add mate') }}</button>
       </h4>
-      <div v-if="!mates.length" class="st-empty">还没有配合。轴向配合：对齐（align：b 与 a 在指定轴坐标相同）/ 距离（distance：b = a + 值）。面级配合：同轴/同心（两圆柱面轴线重合）/ 相切（圆柱-圆柱外切或内切、圆柱-平面）/ 贴合（两平面共面贴紧）。</div>
+      <div v-if="!mates.length" class="st-empty">{{ tr('还没有配合。轴向配合：对齐（align：b 与 a 在指定轴坐标相同）/ 距离（distance：b = a + 值）。面级配合：同轴/同心（两圆柱面轴线重合）/ 相切（圆柱-圆柱外切或内切、圆柱-平面）/ 贴合（两平面共面贴紧）。', 'No mates yet. Axis mates: Align (b shares the same coordinate as a on the selected axis) / Distance (b = a + value). Face mates: Coaxial (two cylinder axes coincide) / Tangent (cylinder-cylinder external or internal, cylinder-plane) / Flush (two planes coplanar and in contact).') }}</div>
       <div v-else class="st-list">
         <div v-for="(m, i) in mates" :key="i" class="st-card ap-mate">
           <div class="ap-mate-row">
-            <select v-model="m.a" class="select st-input-sm" title="基准零件 a" @change="onItemChange(m, 'a')">
+            <select v-model="m.a" class="select st-input-sm" :title="tr('基准零件 a', 'Reference part a')" @change="onItemChange(m, 'a')">
               <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
             </select>
-            <select v-model="m.type" class="select st-input-sm ap-narrow" title="配合类型" @change="onTypeChange(m)">
-              <option value="align">对齐 align</option>
-              <option value="distance">距离 distance</option>
-              <option value="coaxial">同轴/同心 coaxial</option>
-              <option value="tangent">相切 tangent</option>
-              <option value="flush">贴合 flush</option>
+            <select v-model="m.type" class="select st-input-sm ap-narrow" :title="tr('配合类型', 'Mate type')" @change="onTypeChange(m)">
+              <option value="align">{{ tr('对齐 align', 'Align') }}</option>
+              <option value="distance">{{ tr('距离 distance', 'Distance') }}</option>
+              <option value="coaxial">{{ tr('同轴/同心 coaxial', 'Coaxial') }}</option>
+              <option value="tangent">{{ tr('相切 tangent', 'Tangent') }}</option>
+              <option value="flush">{{ tr('贴合 flush', 'Flush') }}</option>
             </select>
             <select v-if="!isFaceType(m.type)" v-model="m.axis" class="select st-input-sm ap-narrow">
-              <option value="x">X 轴</option>
-              <option value="y">Y 轴</option>
-              <option value="z">Z 轴</option>
+              <option value="x">{{ tr('X 轴', 'X axis') }}</option>
+              <option value="y">{{ tr('Y 轴', 'Y axis') }}</option>
+              <option value="z">{{ tr('Z 轴', 'Z axis') }}</option>
             </select>
-            <select v-model="m.b" class="select st-input-sm" title="被移动/旋转的零件 b" @change="onItemChange(m, 'b')">
+            <select v-model="m.b" class="select st-input-sm" :title="tr('被移动/旋转的零件 b', 'Moved/rotated part b')" @change="onItemChange(m, 'b')">
               <option v-for="it in items" :key="it.id" :value="it.id">{{ it.name }}</option>
             </select>
             <template v-if="!isFaceType(m.type)">
-              <input v-if="m.type === 'distance'" v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any" title="距离 mm" />
-              <span v-else class="st-pill">同 {{ String(m.axis).toUpperCase() }} 坐标</span>
+              <input v-if="m.type === 'distance'" v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any" :title="tr('距离 mm', 'Distance (mm)')" />
+              <span v-else class="st-pill">{{ tr(`同 ${String(m.axis).toUpperCase()} 坐标`, `Same ${String(m.axis).toUpperCase()} coordinate`) }}</span>
             </template>
             <input
               v-else v-model.number="m.value" class="input st-input-sm ap-val" type="number" step="any"
-              :title="m.type === 'coaxial' ? '沿轴偏移 mm（0=两特征点对齐）' : (m.type === 'tangent' ? '间隙/过盈 mm（正值留间隙，负值过盈）' : '沿法向偏移 mm（0=贴紧）')"
+              :title="m.type === 'coaxial' ? tr('沿轴偏移 mm（0=两特征点对齐）', 'Axial offset (mm); 0 = feature points aligned') : (m.type === 'tangent' ? tr('间隙/过盈 mm（正值留间隙，负值过盈）', 'Clearance/interference (mm); positive = clearance, negative = interference') : tr('沿法向偏移 mm（0=贴紧）', 'Normal offset (mm); 0 = flush'))"
             />
-            <button class="btn btn-sm btn-icon btn-ghost" title="删除配合" @click="mates.splice(i, 1)"><Icon name="close" :size="12" /></button>
+            <button class="btn btn-sm btn-icon btn-ghost" :title="tr('删除配合', 'Delete mate')" @click="mates.splice(i, 1)"><Icon name="close" :size="12" /></button>
           </div>
           <div v-if="isFaceType(m.type)" class="ap-mate-row ap-feats">
-            <label class="dim">a 特征</label>
-            <select v-model="m.af" class="select st-input-sm ap-feat" title="基准零件 a 上的特征面">
-              <option value="">请选择…</option>
+            <label class="dim">{{ tr('a 特征', 'a feature') }}</label>
+            <select v-model="m.af" class="select st-input-sm ap-feat" :title="tr('基准零件 a 上的特征面', 'Feature face on reference part a')">
+              <option value="">{{ tr('请选择…', 'Select…') }}</option>
               <option v-for="f in featList(m.a, typesFor(m, 'a'))" :key="f.i" :value="Number(f.i)">{{ featLabel(f) }}</option>
             </select>
-            <label class="dim">b 特征</label>
-            <select v-model="m.bf" class="select st-input-sm ap-feat" title="被移动零件 b 上的特征面">
-              <option value="">请选择…</option>
+            <label class="dim">{{ tr('b 特征', 'b feature') }}</label>
+            <select v-model="m.bf" class="select st-input-sm ap-feat" :title="tr('被移动零件 b 上的特征面', 'Feature face on moved part b')">
+              <option value="">{{ tr('请选择…', 'Select…') }}</option>
               <option v-for="f in featList(m.b, typesFor(m, 'b'))" :key="f.i" :value="Number(f.i)">{{ featLabel(f) }}</option>
             </select>
-            <span v-if="!featsOf(m.a).length || !featsOf(m.b).length" class="st-pill">先「保存并检查」以提取零件特征</span>
+            <span v-if="!featsOf(m.a).length || !featsOf(m.b).length" class="st-pill">{{ tr('先「保存并检查」以提取零件特征', 'Run "Save & Check" first to extract part features') }}</span>
           </div>
         </div>
       </div>
-      <p class="st-note">配合方向：以 a 为基准移动/旋转 b。例：<code>{{ itemName(mates[0]?.a || '') }}</code> 对齐 <code>{{ itemName(mates[0]?.b || '') }}</code> 的 Z 轴；面级配合需先在零件上「保存并检查」提取圆柱/平面特征，再选择两侧特征面。</p>
+      <p class="st-note">{{ tr('配合方向：以 a 为基准移动/旋转 b。例：', 'Mates move/rotate b relative to a. Example:') }}<code>{{ itemName(mates[0]?.a || '') }}</code> {{ tr('对齐', 'aligned with') }} <code>{{ itemName(mates[0]?.b || '') }}</code> {{ tr('的 Z 轴；面级配合需先在零件上「保存并检查」提取圆柱/平面特征，再选择两侧特征面。', 'along the Z axis. For face mates, run "Save & Check" on the parts first to extract cylinder/plane features, then pick the feature faces on both sides.') }}</p>
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy || !mates.length" @click="doApplyMates">
-          <Icon :name="busy === 'mates' ? 'refresh' : 'link'" :size="14" :class="{ spin: busy === 'mates' }" />应用配合
+          <Icon :name="busy === 'mates' ? 'refresh' : 'link'" :size="14" :class="{ spin: busy === 'mates' }" />{{ tr('应用配合', 'Apply mates') }}
         </button>
-        <button class="btn" :disabled="!mates.length" @click="clearMates">清空配合</button>
+        <button class="btn" :disabled="!mates.length" @click="clearMates">{{ tr('清空配合', 'Clear mates') }}</button>
       </div>
     </div>
 
     <div class="st-sec">
-      <h4><Icon name="bolt" :size="15" />爆炸视图</h4>
+      <h4><Icon name="bolt" :size="15" />{{ tr('爆炸视图', 'Exploded view') }}</h4>
       <div class="st-row">
-        <div class="st-field ap-factor"><label>爆炸系数（-1 ~ 5）</label><input v-model="explode.factor" class="input" type="number" step="0.1" min="-1" max="5" /></div>
+        <div class="st-field ap-factor"><label>{{ tr('爆炸系数（-1 ~ 5）', 'Explode factor (-1 to 5)') }}</label><input v-model="explode.factor" class="input" type="number" step="0.1" min="-1" max="5" /></div>
         <button class="btn" :disabled="!!busy || !items.length" @click="doExplode">
-          <Icon :name="busy === 'explode' ? 'refresh' : 'bolt'" :size="14" :class="{ spin: busy === 'explode' }" />按质心向外爆炸并保存
+          <Icon :name="busy === 'explode' ? 'refresh' : 'bolt'" :size="14" :class="{ spin: busy === 'explode' }" />{{ tr('按质心向外爆炸并保存', 'Explode outward from centroid & save') }}
         </button>
       </div>
-      <p class="st-note">爆炸会直接改写并保存各零件的位置坐标，可再次用「应用配合」或手动把坐标改回。</p>
+      <p class="st-note">{{ tr('爆炸会直接改写并保存各零件的位置坐标，可再次用「应用配合」或手动把坐标改回。', 'Exploding directly overwrites and saves each part position. You can restore coordinates with "Apply mates" or by editing them manually.') }}</p>
     </div>
   </div>
 </template>

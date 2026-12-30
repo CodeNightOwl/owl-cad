@@ -7,6 +7,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { fetchBlob, type Appearance, type HighlightSpec, type PickInfo as PickPayload } from '../api'
+import { tr } from '../i18n'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
@@ -83,14 +84,14 @@ interface PickEdgeMeta { t: string; l: number; s: number; n: number; r?: number;
 interface PickData { faces: PickFaceMeta[]; edges: PickEdgeMeta[]; parts: string[]; nTri: number; pos: Float32Array; triFace: Uint32Array; edgePts: Float32Array }
 interface PickHit { kind: 'face' | 'edge'; idx: number; point?: { x: number; y: number; z: number }; nearEdge?: number }
 interface PickInfo { kind: 'face' | 'edge'; type: string; tags: string[] }
-const FACE_NAMES: Record<string, string> = {
-  plane: '平面', cylinder: '圆柱面', cone: '圆锥面', sphere: '球面', torus: '圆环面',
-  bspline: 'B 样条曲面', bezier: 'Bezier 曲面', revolution: '旋转面', extrusion: '拉伸面', offset: '偏置面', other: '曲面',
-}
-const EDGE_NAMES: Record<string, string> = {
-  line: '直线', circle: '圆', ellipse: '椭圆', bspline: 'B 样条曲线', bezier: 'Bezier 曲线',
-  hyperbola: '双曲线', parabola: '抛物线', offset: '偏置曲线', other: '曲线',
-}
+const FACE_NAMES = computed<Record<string, string>>(() => ({
+  plane: tr('平面', 'Plane'), cylinder: tr('圆柱面', 'Cylinder'), cone: tr('圆锥面', 'Cone'), sphere: tr('球面', 'Sphere'), torus: tr('圆环面', 'Torus'),
+  bspline: tr('B 样条曲面', 'B-spline surface'), bezier: tr('Bezier 曲面', 'Bezier surface'), revolution: tr('旋转面', 'Surface of revolution'), extrusion: tr('拉伸面', 'Extruded surface'), offset: tr('偏置面', 'Offset surface'), other: tr('曲面', 'Surface'),
+}))
+const EDGE_NAMES = computed<Record<string, string>>(() => ({
+  line: tr('直线', 'Line'), circle: tr('圆', 'Circle'), ellipse: tr('椭圆', 'Ellipse'), bspline: tr('B 样条曲线', 'B-spline curve'), bezier: tr('Bezier 曲线', 'Bezier curve'),
+  hyperbola: tr('双曲线', 'Hyperbola'), parabola: tr('抛物线', 'Parabola'), offset: tr('偏置曲线', 'Offset curve'), other: tr('曲线', 'Curve'),
+}))
 const pickInfo = ref<PickInfo | null>(null)
 const pickReady = ref(false)
 let pickData: PickData | null = null
@@ -135,14 +136,14 @@ const VIEWS: Record<string, [number, number, number]> = {
   top: [0, -0.001, 1],
   bottom: [0, -0.001, -1],
 }
-const VIEW_BTNS: Array<{ key: string; label: string }> = [
-  { key: 'top', label: '顶' },
-  { key: 'left', label: '左' },
-  { key: 'front', label: '前' },
-  { key: 'right', label: '右' },
-  { key: 'back', label: '后' },
-  { key: 'bottom', label: '底' },
-]
+const VIEW_BTNS = computed<Array<{ key: string; label: string }>>(() => [
+  { key: 'top', label: tr('顶', 'Top') },
+  { key: 'left', label: tr('左', 'Left') },
+  { key: 'front', label: tr('前', 'Front') },
+  { key: 'right', label: tr('右', 'Right') },
+  { key: 'back', label: tr('后', 'Back') },
+  { key: 'bottom', label: tr('底', 'Bottom') },
+])
 
 function themeColor(varName: string, fallback: string): THREE.Color {
   try {
@@ -659,37 +660,37 @@ function describePick(hit: PickHit): PickInfo | null {
     const f = d.faces[hit.idx]
     if (!f) return null
     const tags: string[] = []
-    if (typeof f.a === 'number') tags.push(`面积 ${fmtNum(f.a, 2)} mm²`)
+    if (typeof f.a === 'number') tags.push(tr(`面积 ${fmtNum(f.a, 2)} mm²`, `Area ${fmtNum(f.a, 2)} mm²`))
     if (f.t === 'plane' && f.nrm) {
       const al = axisLabel(f.nrm)
-      if (al) tags.push(`法向 ${al}`)
+      if (al) tags.push(tr(`法向 ${al}`, `Normal ${al}`))
     }
     if ((f.t === 'cylinder' || f.t === 'sphere' || f.t === 'cone' || f.t === 'torus') && typeof f.r === 'number') {
       tags.push(`Ø${fmtNum(f.r * 2, 2)}`)
     }
     if (f.t === 'cylinder') {
-      if (typeof f.l === 'number') tags.push(`高 ${fmtNum(f.l, 2)} mm`)
+      if (typeof f.l === 'number') tags.push(tr(`高 ${fmtNum(f.l, 2)} mm`, `Height ${fmtNum(f.l, 2)} mm`))
       if (f.ax) {
         const al = axisLabel(f.ax)
-        if (al) tags.push(`轴向 ${al}`)
+        if (al) tags.push(tr(`轴向 ${al}`, `Axis ${al}`))
       }
     }
     if (typeof f.p === 'number' && d.parts && d.parts.length > 1) {
       const name = (d.parts[f.p] || '').trim()
-      tags.push(`零件 ${f.p + 1}/${d.parts.length}${name ? ' · ' + name : ''}`)
+      tags.push(tr(`零件 ${f.p + 1}/${d.parts.length}${name ? ' · ' + name : ''}`, `Part ${f.p + 1}/${d.parts.length}${name ? ' · ' + name : ''}`))
     }
-    return { kind: 'face', type: FACE_NAMES[f.t] || f.t || '面', tags }
+    return { kind: 'face', type: FACE_NAMES.value[f.t] || f.t || tr('面', 'Face'), tags }
   }
   const e = d.edges[hit.idx]
   if (!e) return null
   const tags: string[] = []
-  if (typeof e.l === 'number') tags.push(`长度 ${fmtNum(e.l, 2)} mm`)
+  if (typeof e.l === 'number') tags.push(tr(`长度 ${fmtNum(e.l, 2)} mm`, `Length ${fmtNum(e.l, 2)} mm`))
   if ((e.t === 'circle' || e.t === 'ellipse') && typeof e.r === 'number') {
     tags.push(e.t === 'circle' ? `R ${fmtNum(e.r, 2)} (Ø${fmtNum(e.r * 2, 2)})` : `R ${fmtNum(e.r, 2)}`)
   }
-  if (e.t === 'circle') tags.push(e.closed ? '整圆' : '圆弧')
-  else if (e.t === 'ellipse') tags.push(e.closed ? '整椭圆' : '椭圆弧')
-  return { kind: 'edge', type: EDGE_NAMES[e.t] || e.t || '边', tags }
+  if (e.t === 'circle') tags.push(e.closed ? tr('整圆', 'Full circle') : tr('圆弧', 'Arc'))
+  else if (e.t === 'ellipse') tags.push(e.closed ? tr('整椭圆', 'Full ellipse') : tr('椭圆弧', 'Ellipse arc'))
+  return { kind: 'edge', type: EDGE_NAMES.value[e.t] || e.t || tr('边', 'Edge'), tags }
 }
 
 function setHover(hit: PickHit | null) {
@@ -1422,7 +1423,7 @@ async function load(url: string | null) {
     if (seq !== loadSeq) return
     const loader = new STLLoader()
     const geo = loader.parse(buf)
-    if (!geo.attributes.position || geo.attributes.position.count === 0) throw new Error('模型为空')
+    if (!geo.attributes.position || geo.attributes.position.count === 0) throw new Error(tr('模型为空', 'Model is empty'))
     geo.computeVertexNormals()
     geo.computeBoundingBox()
     const bb = geo.boundingBox!
@@ -1517,7 +1518,7 @@ async function load(url: string | null) {
     void loadPick(props.pickUrl || null)
   } catch (e: any) {
     if (seq !== loadSeq) return
-    errMsg.value = e?.message || '模型加载失败'
+    errMsg.value = e?.message || tr('模型加载失败', 'Failed to load model')
     emit('error', errMsg.value)
   } finally {
     if (seq === loadSeq) busy.value = false
@@ -1638,21 +1639,21 @@ onBeforeUnmount(() => {
     <div class="hud-corner hc-br" aria-hidden="true" />
 
     <!-- 视角 ViewCube -->
-    <div v-if="hasModel" class="vcube" aria-label="视角预设">
+    <div v-if="hasModel" class="vcube" :aria-label="tr('视角预设', 'View presets')">
       <div class="vc-row">
-        <button class="vcb" :class="{ on: activeView === 'top' }" title="俯视图" @click="pickView('top')">顶</button>
+        <button class="vcb" :class="{ on: activeView === 'top' }" :title="tr('俯视图', 'Top view')" @click="pickView('top')">{{ tr('顶', 'Top') }}</button>
       </div>
       <div class="vc-row">
-        <button class="vcb" :class="{ on: activeView === 'left' }" title="左视图" @click="pickView('left')">左</button>
-        <button class="vcb" :class="{ on: activeView === 'front' }" title="主视图（前）" @click="pickView('front')">前</button>
-        <button class="vcb" :class="{ on: activeView === 'right' }" title="右视图" @click="pickView('right')">右</button>
-        <button class="vcb" :class="{ on: activeView === 'back' }" title="后视图" @click="pickView('back')">后</button>
+        <button class="vcb" :class="{ on: activeView === 'left' }" :title="tr('左视图', 'Left view')" @click="pickView('left')">{{ tr('左', 'Left') }}</button>
+        <button class="vcb" :class="{ on: activeView === 'front' }" :title="tr('主视图（前）', 'Front view')" @click="pickView('front')">{{ tr('前', 'Front') }}</button>
+        <button class="vcb" :class="{ on: activeView === 'right' }" :title="tr('右视图', 'Right view')" @click="pickView('right')">{{ tr('右', 'Right') }}</button>
+        <button class="vcb" :class="{ on: activeView === 'back' }" :title="tr('后视图', 'Back view')" @click="pickView('back')">{{ tr('后', 'Back') }}</button>
       </div>
       <div class="vc-row">
-        <button class="vcb" :class="{ on: activeView === 'bottom' }" title="仰视图" @click="pickView('bottom')">底</button>
+        <button class="vcb" :class="{ on: activeView === 'bottom' }" :title="tr('仰视图', 'Bottom view')" @click="pickView('bottom')">{{ tr('底', 'Bottom') }}</button>
       </div>
-      <button class="vc-iso" :class="{ on: activeView === 'iso' }" title="等轴测视图" @click="pickView('iso')">
-        <Icon name="cubeview" :size="12" /> 等轴
+      <button class="vc-iso" :class="{ on: activeView === 'iso' }" :title="tr('等轴测视图', 'Isometric view')" @click="pickView('iso')">
+        <Icon name="cubeview" :size="12" /> {{ tr('等轴', 'Iso') }}
       </button>
     </div>
 
@@ -1670,48 +1671,48 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="v-toolbar">
-      <button class="vbtn" title="复位视角" @click="resetView"><Icon name="reset" :size="16" /><span>复位</span></button>
-      <button class="vbtn" :class="{ on: wireframe }" title="线框模式" @click="toggleWire"><Icon name="grid" :size="16" /><span>线框</span></button>
-      <button class="vbtn" :class="{ on: edgesOn }" title="显示轮廓边线" @click="toggleEdges"><Icon name="edges" :size="16" /><span>边线</span></button>
-      <button class="vbtn" :class="{ on: showDims }" title="显示尺寸标注" @click="toggleDims"><Icon name="ruler" :size="16" /><span>标注</span></button>
-      <button class="vbtn" :class="{ on: secOn }" :disabled="!hasModel" title="3D 剖切预览：沿 X/Y/Z 平面切开模型，显示剖面轮廓" @click="toggleSection"><Icon name="layers" :size="16" /><span>剖切</span></button>
-      <button class="vbtn" :class="{ on: autoRotate }" title="自动旋转" @click="toggleRotate"><Icon name="rotate" :size="16" /><span>旋转</span></button>
-      <button class="vbtn" title="保存截图 PNG" @click="downloadShot"><Icon name="camera" :size="16" /><span>截图</span></button>
-      <button class="vbtn" :title="isFullAny ? '退出全屏' : '全屏查看'" @click="toggleFull"><Icon :name="isFullAny ? 'shrink' : 'fullscreen'" :size="16" /><span>{{ isFullAny ? '退出' : '全屏' }}</span></button>
+      <button class="vbtn" :title="tr('复位视角', 'Reset view')" @click="resetView"><Icon name="reset" :size="16" /><span>{{ tr('复位', 'Reset') }}</span></button>
+      <button class="vbtn" :class="{ on: wireframe }" :title="tr('线框模式', 'Wireframe mode')" @click="toggleWire"><Icon name="grid" :size="16" /><span>{{ tr('线框', 'Wireframe') }}</span></button>
+      <button class="vbtn" :class="{ on: edgesOn }" :title="tr('显示轮廓边线', 'Show outline edges')" @click="toggleEdges"><Icon name="edges" :size="16" /><span>{{ tr('边线', 'Edges') }}</span></button>
+      <button class="vbtn" :class="{ on: showDims }" :title="tr('显示尺寸标注', 'Show dimensions')" @click="toggleDims"><Icon name="ruler" :size="16" /><span>{{ tr('标注', 'Dims') }}</span></button>
+      <button class="vbtn" :class="{ on: secOn }" :disabled="!hasModel" :title="tr('3D 剖切预览：沿 X/Y/Z 平面切开模型，显示剖面轮廓', '3D section preview: cut the model along X/Y/Z planes and show the section contour')" @click="toggleSection"><Icon name="layers" :size="16" /><span>{{ tr('剖切', 'Section') }}</span></button>
+      <button class="vbtn" :class="{ on: autoRotate }" :title="tr('自动旋转', 'Auto rotate')" @click="toggleRotate"><Icon name="rotate" :size="16" /><span>{{ tr('旋转', 'Rotate') }}</span></button>
+      <button class="vbtn" :title="tr('保存截图 PNG', 'Save snapshot as PNG')" @click="downloadShot"><Icon name="camera" :size="16" /><span>{{ tr('截图', 'Snapshot') }}</span></button>
+      <button class="vbtn" :title="isFullAny ? tr('退出全屏', 'Exit fullscreen') : tr('全屏查看', 'Fullscreen view')" @click="toggleFull"><Icon :name="isFullAny ? 'shrink' : 'fullscreen'" :size="16" /><span>{{ isFullAny ? tr('退出', 'Exit') : tr('全屏', 'Fullscreen') }}</span></button>
     </div>
 
     <!-- 3D 剖切控制 -->
-    <div v-if="hasModel && secOn" class="v-sec" role="group" aria-label="剖切控制">
+    <div v-if="hasModel && secOn" class="v-sec" role="group" :aria-label="tr('剖切控制', 'Section controls')">
       <div class="vs-row">
-        <span class="vs-lbl">剖切面</span>
+        <span class="vs-lbl">{{ tr('剖切面', 'Section plane') }}</span>
         <div class="vs-axes">
-          <button v-for="a in SEC_AXES" :key="a" class="vs-ax" :class="{ on: secAxis === a }" :title="'沿 ' + a.toUpperCase() + ' 方向剖切'" @click="setSecAxis(a)">{{ a.toUpperCase() }}</button>
+          <button v-for="a in SEC_AXES" :key="a" class="vs-ax" :class="{ on: secAxis === a }" :title="tr('沿 ' + a.toUpperCase() + ' 方向剖切', 'Cut along ' + a.toUpperCase() + ' axis')" @click="setSecAxis(a)">{{ a.toUpperCase() }}</button>
         </div>
-        <button class="vs-flip" :class="{ on: secFlip }" title="反向：保留另一侧" @click="toggleSecFlip"><Icon name="rotate" :size="12" />反向</button>
+        <button class="vs-flip" :class="{ on: secFlip }" :title="tr('反向：保留另一侧', 'Reverse: keep the other side')" @click="toggleSecFlip"><Icon name="rotate" :size="12" />{{ tr('反向', 'Flip') }}</button>
       </div>
       <div class="vs-row">
         <span class="vs-lbl">{{ secAxis.toUpperCase() }} =</span>
         <input class="vs-num mono tnum" type="number" :min="secRange[0]" :max="secRange[1]" :step="secStep" :value="secPos.toFixed(2)" @change="onSecPosInput" />
         <span class="vs-unit">mm</span>
-        <span class="vs-cur">保留 {{ secFlip ? '≥' : '≤' }} 该坐标</span>
+        <span class="vs-cur">{{ tr('保留 ' + (secFlip ? '≥' : '≤') + ' 该坐标', 'Keep ' + (secFlip ? '≥' : '≤') + ' this coordinate') }}</span>
       </div>
       <div class="vs-row">
         <input class="vs-range" type="range" :min="secRange[0]" :max="secRange[1]" :step="secStep" :value="secPos" @input="onSecPosSlide" />
       </div>
       <div class="vs-foot">
-        <span class="vs-rng">范围 {{ secRange[0].toFixed(1) }} ~ {{ secRange[1].toFixed(1) }} mm</span>
-        <span class="vs-tip">黄线为剖面轮廓 · 剖切预览不封盖</span>
+        <span class="vs-rng">{{ tr(`范围 ${secRange[0].toFixed(1)} ~ ${secRange[1].toFixed(1)} mm`, `Range ${secRange[0].toFixed(1)} ~ ${secRange[1].toFixed(1)} mm`) }}</span>
+        <span class="vs-tip">{{ tr('黄线为剖面轮廓 · 剖切预览不封盖', 'Yellow line = section contour · section preview is not capped') }}</span>
       </div>
     </div>
 
-    <div v-show="!pickInfo" class="v-hint">{{ coarse ? '单指旋转 · 双指缩放/平移 · 点按拾取面/边 · Z 轴向上' : '左键旋转 · 右键平移 · 滚轮缩放 · 单击拾取面/边 · Z 轴向上' }}</div>
+    <div v-show="!pickInfo" class="v-hint">{{ coarse ? tr('单指旋转 · 双指缩放/平移 · 点按拾取面/边 · Z 轴向上', 'Drag to rotate · pinch to zoom/pan · tap to pick a face/edge · Z up') : tr('左键旋转 · 右键平移 · 滚轮缩放 · 单击拾取面/边 · Z 轴向上', 'Left-drag to rotate · right-drag to pan · scroll to zoom · click to pick a face/edge · Z up') }}</div>
 
     <!-- 已选元素信息（面 / 边） -->
     <div v-if="pickInfo" class="v-pick" :class="'pk-' + pickInfo.kind" role="status" aria-live="polite">
-      <span class="pk-kind">{{ pickInfo.kind === 'face' ? '面' : '边' }}</span>
+      <span class="pk-kind">{{ pickInfo.kind === 'face' ? tr('面', 'Face') : tr('边', 'Edge') }}</span>
       <b class="pk-type">{{ pickInfo.type }}</b>
       <span v-for="(t, i) in pickInfo.tags" :key="i" class="pk-tag">{{ t }}</span>
-      <button class="pk-x" title="取消选择" aria-label="取消选择" @click="clearSel"><Icon name="close" :size="12" /></button>
+      <button class="pk-x" :title="tr('取消选择', 'Deselect')" :aria-label="tr('取消选择', 'Deselect')" @click="clearSel"><Icon name="close" :size="12" /></button>
     </div>
 
     <!-- 生成中扫描动画 -->
@@ -1719,11 +1720,11 @@ onBeforeUnmount(() => {
     <div v-if="loading || busy" class="v-mask">
       <div class="v-spin">
         <span class="pulse-dot" />
-        <span>{{ loading ? '正在生成模型' : '加载模型' }}<span class="dots"></span></span>
+        <span>{{ loading ? tr('正在生成模型', 'Generating model') : tr('加载模型', 'Loading model') }}<span class="dots"></span></span>
       </div>
     </div>
     <div v-if="errMsg" class="v-err"><Icon name="warn" :size="16" />{{ errMsg }}</div>
-    <div v-if="!url && !loading" class="v-empty"><Icon name="cube" :size="34" /><span>暂无 3D 模型</span></div>
+    <div v-if="!url && !loading" class="v-empty"><Icon name="cube" :size="34" /><span>{{ tr('暂无 3D 模型', 'No 3D model yet') }}</span></div>
   </div>
 </template>
 

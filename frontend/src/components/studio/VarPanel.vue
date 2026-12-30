@@ -4,6 +4,7 @@ import { api, fmtNum, type FeatureVar } from '../../api'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText } from './ctx'
+import { tr } from '../../i18n'
 
 const ctx = useStudio()
 
@@ -24,7 +25,7 @@ async function load() {
     for (const k of Object.keys(drafts)) delete drafts[k]
     for (const v of vars.value) drafts[v.name] = v.expr
   } catch (e) {
-    error.value = errText(e, '加载变量失败')
+    error.value = errText(e, tr('加载变量失败', 'Failed to load variables'))
   } finally {
     loading.value = false
   }
@@ -54,7 +55,7 @@ function previewFormula(v: FeatureVar) {
 async function doSet(v: FeatureVar, preview: boolean) {
   const expr = (drafts[v.name] ?? v.expr).trim()
   if (!expr) {
-    toast('表达式不能为空', 'info')
+    toast(tr('表达式不能为空', 'Expression cannot be empty'), 'info')
     return
   }
   busy.value = v.name
@@ -63,15 +64,15 @@ async function doSet(v: FeatureVar, preview: boolean) {
     if (preview) {
       ctx.preview({
         preview: r.preview, code: r.code, title: `${v.name} = ${expr}`, source: 'direct',
-        note: `变量 ${v.name} = ${expr}（= ${fmtNum(r.value, 3)}）`,
+        note: tr(`变量 ${v.name} = ${expr}（= ${fmtNum(r.value, 3)}）`, `Variable ${v.name} = ${expr} (= ${fmtNum(r.value, 3)})`),
         apply: { url: `/api/projects/${ctx.pid.value}/variables`, body: { name: v.name, expr } },
       })
     } else {
-      toast(r.reply || '已应用', 'ok')
+      toast(r.reply || tr('已应用', 'Applied'), 'ok')
       ctx.applied(r)
     }
   } catch (e) {
-    toast(errText(e, '修改变量失败'), 'error', 5000)
+    toast(errText(e, tr('修改变量失败', 'Failed to update variable')), 'error', 5000)
   } finally {
     busy.value = ''
   }
@@ -79,13 +80,13 @@ async function doSet(v: FeatureVar, preview: boolean) {
 
 async function applyAll() {
   if (!dirty.value.length) {
-    toast('没有修改的变量', 'info')
+    toast(tr('没有修改的变量', 'No modified variables'), 'info')
     return
   }
   for (const v of dirty.value) {
     const expr = (drafts[v.name] ?? v.expr).trim()
     if (!expr) {
-      toast(`${v.name} 的表达式不能为空`, 'info')
+      toast(tr(`${v.name} 的表达式不能为空`, `Expression for ${v.name} cannot be empty`), 'info')
       return
     }
     busy.value = 'all'
@@ -97,13 +98,13 @@ async function applyAll() {
       vars.value = last.variables || []
       for (const x of vars.value) drafts[x.name] = x.expr
     } catch (e) {
-      toast(errText(e, '修改变量失败'), 'error', 5000)
+      toast(errText(e, tr('修改变量失败', 'Failed to update variable')), 'error', 5000)
       break
     } finally {
       busy.value = ''
     }
   }
-  toast('变量已更新并生成新版本', 'ok')
+  toast(tr('变量已更新并生成新版本', 'Variables updated; new version generated'), 'ok')
   ctx.applied({ created: false })
 }
 
@@ -117,46 +118,46 @@ function resetAll() {
     <div v-if="error" class="st-err">{{ error }}</div>
     <div class="st-sec">
       <h4>
-        <Icon name="sliders" :size="15" />脚本变量
-        <span class="st-pill">{{ vars.length }} 个</span>
+        <Icon name="sliders" :size="15" />{{ tr('脚本变量', 'Script Variables') }}
+        <span class="st-pill">{{ tr(`${vars.length} 个`, `${vars.length} variable${vars.length === 1 ? '' : 's'}`) }}</span>
         <span class="grow"></span>
-        <button class="btn btn-sm" :disabled="!dirty.length || !!busy" @click="resetAll"><Icon name="reset" :size="13" />重置</button>
-        <button class="btn btn-sm btn-icon" title="刷新" :disabled="loading" @click="load"><Icon name="refresh" :size="14" :class="{ spin: loading }" /></button>
+        <button class="btn btn-sm" :disabled="!dirty.length || !!busy" @click="resetAll"><Icon name="reset" :size="13" />{{ tr('重置', 'Reset') }}</button>
+        <button class="btn btn-sm btn-icon" :title="tr('刷新', 'Refresh')" :disabled="loading" @click="load"><Icon name="refresh" :size="14" :class="{ spin: loading }" /></button>
       </h4>
-      <div v-if="loading && !vars.length" class="st-empty"><span class="dots">正在读取变量…</span></div>
-      <div v-else-if="!vars.length" class="st-empty">当前脚本没有顶层数字常量变量。</div>
+      <div v-if="loading && !vars.length" class="st-empty"><span class="dots">{{ tr('正在读取变量…', 'Loading variables…') }}</span></div>
+      <div v-else-if="!vars.length" class="st-empty">{{ tr('当前脚本没有顶层数字常量变量。', 'This script has no top-level numeric constant variables.') }}</div>
       <div v-else class="vp-list">
         <div v-for="v in vars" :key="v.name" class="st-card vp-item" :class="{ changed: (drafts[v.name] ?? v.expr) !== v.expr }">
           <div class="vp-top">
             <b class="mono vp-name">{{ v.name }}</b>
             <span class="dim vp-label ellipsis" :title="v.label">{{ v.label }}</span>
-            <span class="st-pill mono" title="当前值">{{ fmtNum(v.value, 3) }}</span>
+            <span class="st-pill mono" :title="tr('当前值', 'Current value')">{{ fmtNum(v.value, 3) }}</span>
             <span class="grow"></span>
-            <span class="dim mono vp-line" title="定义所在行">L{{ v.line }}</span>
+            <span class="dim mono vp-line" :title="tr('定义所在行', 'Definition line')">L{{ v.line }}</span>
           </div>
           <div class="vp-edit">
             <input
               class="input mono" :value="drafts[v.name] ?? v.expr" :disabled="!!busy"
-              placeholder="数字或表达式，如 W / 2 + 4"
+              :placeholder="tr('数字或表达式，如 W / 2 + 4', 'Number or expression, e.g. W / 2 + 4')"
               @input="drafts[v.name] = ($event.target as HTMLInputElement).value"
               @keydown.enter="doSet(v, true)"
             />
-            <span v-if="previewFormula(v)" class="st-pill brand mono" title="按当前变量表估算">≈ {{ previewFormula(v) }}</span>
+            <span v-if="previewFormula(v)" class="st-pill brand mono" :title="tr('按当前变量表估算', 'Estimated from current variable values')">≈ {{ previewFormula(v) }}</span>
           </div>
           <div class="vp-actions">
-            <button class="btn btn-sm" :disabled="!!busy" title="预览变量修改后的模型" @click="doSet(v, true)">
-              <Icon name="eye" :size="13" />预览
+            <button class="btn btn-sm" :disabled="!!busy" :title="tr('预览变量修改后的模型', 'Preview model with modified variable')" @click="doSet(v, true)">
+              <Icon name="eye" :size="13" />{{ tr('预览', 'Preview') }}
             </button>
-            <button class="btn btn-sm btn-primary" :disabled="!!busy" title="直接生成新版本" @click="doSet(v, false)">
-              <Icon name="check" :size="13" />应用
+            <button class="btn btn-sm btn-primary" :disabled="!!busy" :title="tr('直接生成新版本', 'Generate a new version directly')" @click="doSet(v, false)">
+              <Icon name="check" :size="13" />{{ tr('应用', 'Apply') }}
             </button>
           </div>
         </div>
       </div>
-      <p class="st-note">表达式支持四则运算、括号、幂 ** 以及已定义的其他变量，例如 <code>W / 2 + 4</code>。修改后会同步改写脚本顶部的赋值行并生成新版本。</p>
+      <p class="st-note">{{ tr('表达式支持四则运算、括号、幂 ** 以及已定义的其他变量，例如', 'Expressions support arithmetic, parentheses, power ** and other defined variables, e.g.') }} <code>W / 2 + 4</code>{{ tr('。修改后会同步改写脚本顶部的赋值行并生成新版本。', '. Saving rewrites the top-level assignment lines in the script and generates a new version.') }}</p>
       <div v-if="dirty.length > 1" class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy" @click="applyAll">
-          <Icon :name="busy === 'all' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'all' }" />依次应用全部 {{ dirty.length }} 项修改
+          <Icon :name="busy === 'all' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'all' }" />{{ tr(`依次应用全部 ${dirty.length} 项修改`, `Apply all ${dirty.length} changes sequentially`) }}
         </button>
       </div>
     </div>

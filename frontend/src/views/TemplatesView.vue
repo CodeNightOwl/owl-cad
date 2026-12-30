@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, downloadWithName, type ProjectDetail, type ProjectSummary, type TemplateGroup, type TemplateInfo, type TemplateParam, type UserTemplate } from '../api'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
 import TopBar from '../components/TopBar.vue'
@@ -39,7 +40,7 @@ const CAT_ICONS: Record<string, string> = {
   plastic_enclosure: 'box', sheet_metal: 'layers', mechanical: 'gear', bracket: 'wrench', general: 'cube', user: 'save',
 }
 
-const userGroup = computed<TemplateGroup>(() => ({ category: 'user', name: '我的模板', items: userTemplates.value }))
+const userGroup = computed<TemplateGroup>(() => ({ category: 'user', name: tr('我的模板', 'My Templates'), items: userTemplates.value }))
 const shownGroups = computed<TemplateGroup[]>(() => {
   if (filter.value === 'user') return userTemplates.value.length ? [userGroup.value] : []
   if (filter.value === 'all') return userTemplates.value.length ? [userGroup.value, ...groups.value] : groups.value
@@ -48,8 +49,15 @@ const shownGroups = computed<TemplateGroup[]>(() => {
 const total = computed(() => groups.value.reduce((n, g) => n + g.items.length, 0) + userTemplates.value.length)
 const codeCats = computed(() => {
   const list = groups.value.map((g) => ({ key: g.category, name: g.name }))
-  if (!list.some((c) => c.key === 'general')) list.push({ key: 'general', name: '通用零件' })
+  if (!list.some((c) => c.key === 'general')) list.push({ key: 'general', name: tr('通用零件', 'General Parts') })
   return list
+})
+const batchPlaceholder = computed(() => {
+  const p = current.value?.params[0]
+  return tr(
+    `小号 | ${p ? p.name + '=' + p.default : ''}\n大号 | ${p ? p.name + '=200' : ''}`,
+    `Small | ${p ? p.name + '=' + p.default : ''}\nLarge | ${p ? p.name + '=200' : ''}`,
+  )
 })
 
 async function loadUserTemplates() {
@@ -70,7 +78,7 @@ async function load() {
     ])
     groups.value = r.groups
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '加载失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('加载失败', 'Failed to load'), 'error')
   } finally {
     loading.value = false
   }
@@ -101,13 +109,13 @@ function closeModal() {
 }
 
 async function delUserTpl(t: TemplateInfo) {
-  if (!window.confirm(`确定删除我的模板「${t.name}」吗？`)) return
+  if (!window.confirm(tr(`确定删除我的模板「${t.name}」吗？`, `Delete my template "${t.name}"?`))) return
   try {
     await api.del('/api/user-templates/' + t.id)
     await loadUserTemplates()
-    toast('模板已删除', 'ok')
+    toast(tr('模板已删除', 'Template deleted'), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '删除失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('删除失败', 'Failed to delete'), 'error')
   }
 }
 
@@ -120,20 +128,28 @@ function openCodeModal() {
   codeOpen.value = true
 }
 
-const CODE_SAMPLE = `# 顶层数字常量会自动成为可调参数，行尾 # 注释会作为参数名/单位
+const CODE_SAMPLE = computed(() => tr(
+  `# 顶层数字常量会自动成为可调参数，行尾 # 注释会作为参数名/单位
 L = 120.0  # 长 (mm)
 W = 80.0  # 宽 (mm)
 H = 30.0  # 高 (mm)
 T = 2.5  # 壁厚 (mm)
-`
+`,
+  `# Top-level numeric constants become adjustable parameters; trailing # comments are used as the name/unit
+L = 120.0  # Length (mm)
+W = 80.0  # Width (mm)
+H = 30.0  # Height (mm)
+T = 2.5  # Wall thickness (mm)
+`,
+))
 
 async function saveCodeTpl() {
   if (!codeForm.name.trim()) {
-    codeErr.value = '请填写模板名称'
+    codeErr.value = tr('请填写模板名称', 'Please enter a template name')
     return
   }
   if (!codeForm.code.trim()) {
-    codeErr.value = '请粘贴参数化脚本（build123d 代码）'
+    codeErr.value = tr('请粘贴参数化脚本（build123d 代码）', 'Please paste a parametric script (build123d code)')
     return
   }
   codeBusy.value = true
@@ -145,9 +161,9 @@ async function saveCodeTpl() {
     codeOpen.value = false
     await loadUserTemplates()
     filter.value = 'user'
-    toast('已保存到「我的模板」', 'ok')
+    toast(tr('已保存到「我的模板」', 'Saved to My Templates'), 'ok')
   } catch (e) {
-    codeErr.value = e instanceof ApiError ? e.message : '保存失败'
+    codeErr.value = e instanceof ApiError ? e.message : tr('保存失败', 'Failed to save')
   } finally {
     codeBusy.value = false
   }
@@ -192,14 +208,15 @@ function parseBatch(text: string, tpl: TemplateInfo): BatchParsed {
           if (!segT) continue
           const eq = segT.search(/[=:：]/)
           if (eq < 0) {
-            bad = `无法识别「${segT}」（应为 参数=值）`
+            bad = tr(`无法识别「${segT}」（应为 参数=值）`, `Cannot parse "${segT}" (expected param=value)`)
             break
           }
           const k = segT.slice(0, eq).trim()
           const v = segT.slice(eq + 1).trim()
           const p = byName[k]
           if (!p) {
-            bad = `未知参数「${k}」（可用：${tpl.params.map((x) => x.name).join(', ') || '无'}）`
+            const avail = tpl.params.map((x) => x.name).join(', ')
+            bad = tr(`未知参数「${k}」（可用：${avail || '无'}）`, `Unknown parameter "${k}" (available: ${avail || 'none'})`)
             break
           }
           if (v === '') continue
@@ -208,13 +225,17 @@ function parseBatch(text: string, tpl: TemplateInfo): BatchParsed {
       }
     }
     if (bad) {
-      errors.push({ index: idx, name: namePart || `第 ${ln + 1} 行`, error: bad })
+      errors.push({ index: idx, name: namePart || tr(`第 ${ln + 1} 行`, `Line ${ln + 1}`), error: bad })
       continue
     }
     items.push({ name: namePart, params })
   }
   if (items.length > 30) {
-    errors.push({ index: -1, name: '超出上限', error: `单次最多批量生成 30 个，当前解析出 ${items.length} 个，已截断` })
+    errors.push({
+      index: -1,
+      name: tr('超出上限', 'Limit exceeded'),
+      error: tr(`单次最多批量生成 30 个，当前解析出 ${items.length} 个，已截断`, `At most 30 items per batch; parsed ${items.length}, output truncated`),
+    })
     items.length = 30
   }
   return { items, errors }
@@ -226,7 +247,7 @@ async function runBatch() {
   batchRes.value = null
   const parsed = parseBatch(batchText.value, current.value)
   if (!parsed.items.length && !parsed.errors.length) {
-    batchErr.value = '请至少填写一行，例如：小号外壳 | L=90, W=60'
+    batchErr.value = tr('请至少填写一行，例如：小号外壳 | L=90, W=60', 'Enter at least one line, e.g. Small enclosure | L=90, W=60')
     return
   }
   if (!parsed.items.length) {
@@ -239,9 +260,9 @@ async function runBatch() {
       template_id: current.value.id, items: parsed.items,
     })
     batchRes.value = { created: r.created || [], errors: [...parsed.errors, ...(r.errors || [])] }
-    if ((r.created || []).length) toast(`已批量生成 ${r.created.length} 个项目`, 'ok')
+    if ((r.created || []).length) toast(tr(`已批量生成 ${r.created.length} 个项目`, `Generated ${r.created.length} projects`), 'ok')
   } catch (e) {
-    batchErr.value = e instanceof ApiError ? e.message : '批量生成失败'
+    batchErr.value = e instanceof ApiError ? e.message : tr('批量生成失败', 'Batch generation failed')
   } finally {
     batchBusy.value = false
   }
@@ -280,7 +301,7 @@ async function create() {
     current.value = null
     router.push('/p/' + p.id)
   } catch (e) {
-    createErr.value = e instanceof ApiError ? e.message : '创建失败'
+    createErr.value = e instanceof ApiError ? e.message : tr('创建失败', 'Failed to create')
   } finally {
     creating.value = false
   }
@@ -295,15 +316,15 @@ interface PackImportResp { ok: boolean; imported: number; skipped: PackSkipped[]
 async function exportPack() {
   if (packBusy.value) return
   if (!userTemplates.value.length) {
-    toast('「我的模板」为空，暂无可导出的模板', 'info')
+    toast(tr('「我的模板」为空，暂无可导出的模板', 'My Templates is empty, nothing to export'), 'info')
     return
   }
   packBusy.value = true
   try {
     const name = await downloadWithName('/api/user-templates/export?download=1', 'owl-cad-templates.owlpack')
-    toast('已导出模板包 ' + name, 'ok')
+    toast(tr('已导出模板包 ' + name, 'Exported template pack ' + name), 'ok')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '导出失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('导出失败', 'Export failed'), 'error')
   } finally {
     packBusy.value = false
   }
@@ -319,18 +340,18 @@ async function onPackFile(ev: Event) {
   inp.value = ''
   if (!file) return
   if (file.size > 20 * 1024 * 1024) {
-    toast('模板包过大（超过 20 MB）', 'error')
+    toast(tr('模板包过大（超过 20 MB）', 'Template pack too large (over 20 MB)'), 'error')
     return
   }
   let data: any
   try {
     data = JSON.parse(await file.text())
   } catch {
-    toast('文件不是有效的模板包（应为 .owlpack JSON）', 'error')
+    toast(tr('文件不是有效的模板包（应为 .owlpack JSON）', 'Not a valid template pack (expected .owlpack JSON)'), 'error')
     return
   }
   if (!data || typeof data !== 'object' || data.format !== 'owlpack') {
-    toast('文件格式不正确：缺少 format="owlpack"', 'error')
+    toast(tr('文件格式不正确：缺少 format="owlpack"', 'Invalid file format: missing format="owlpack"'), 'error')
     return
   }
   packBusy.value = true
@@ -343,15 +364,15 @@ async function onPackFile(ev: Event) {
     }
     let r = await api.post<PackImportResp>('/api/user-templates/import', body)
     const conflicts = (r.skipped || []).filter((s) => /同名/.test(s.reason))
-    if (conflicts.length && window.confirm(`有 ${conflicts.length} 个同名模板（脚本不同）。是否覆盖导入？`)) {
+    if (conflicts.length && window.confirm(tr(`有 ${conflicts.length} 个同名模板（脚本不同）。是否覆盖导入？`, `${conflicts.length} template(s) with the same name already exist (with different scripts). Overwrite them?`))) {
       r = await api.post<PackImportResp>('/api/user-templates/import', { ...body, overwrite: true })
     }
     await loadUserTemplates()
-    const parts = [`已导入 ${r.imported} 个模板`]
-    if (r.skipped?.length) parts.push(`跳过 ${r.skipped.length} 个`)
-    toast(parts.join('，'), r.imported ? 'ok' : 'info')
+    const parts = [tr(`已导入 ${r.imported} 个模板`, `Imported ${r.imported} templates`)]
+    if (r.skipped?.length) parts.push(tr(`跳过 ${r.skipped.length} 个`, `skipped ${r.skipped.length}`))
+    toast(parts.join(tr('，', ', ')), r.imported ? 'ok' : 'info')
   } catch (e) {
-    toast(e instanceof ApiError ? e.message : '导入失败', 'error')
+    toast(e instanceof ApiError ? e.message : tr('导入失败', 'Import failed'), 'error')
   } finally {
     packBusy.value = false
   }
@@ -366,38 +387,38 @@ onMounted(load)
     <main class="main">
       <div class="head">
         <div class="grow">
-          <h1>参数化模板库</h1>
-          <p class="dim">共 {{ total }} 个模板 · 调整尺寸参数即可直接生成 3D 模型，支持一次批量生成多个规格，之后还能继续用 AI 对话修改</p>
+          <h1>{{ tr('参数化模板库', 'Parametric Template Library') }}</h1>
+          <p class="dim">{{ tr(`共 ${total} 个模板 · 调整尺寸参数即可直接生成 3D 模型，支持一次批量生成多个规格，之后还能继续用 AI 对话修改`, `${total} templates · Adjust dimensions to generate a 3D model directly, batch-generate multiple variants at once, and keep refining with AI chat`) }}</p>
         </div>
         <div class="row head-actions">
-          <button class="btn" :disabled="packBusy || !userTemplates.length" title="把「我的模板」打包导出为 .owlpack 文件（可分享 / 备份）" @click="exportPack">
-            <Icon name="download" :size="16" /><span>导出模板包</span>
+          <button class="btn" :disabled="packBusy || !userTemplates.length" :title="tr('把「我的模板」打包导出为 .owlpack 文件（可分享 / 备份）', 'Export My Templates as a .owlpack file (for sharing / backup)')" @click="exportPack">
+            <Icon name="download" :size="16" /><span>{{ tr('导出模板包', 'Export Template Pack') }}</span>
           </button>
-          <button class="btn" :disabled="packBusy" title="从 .owlpack 模板包导入到「我的模板」" @click="pickPack">
-            <Icon :name="packBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: packBusy }" /><span>导入模板包</span>
+          <button class="btn" :disabled="packBusy" :title="tr('从 .owlpack 模板包导入到「我的模板」', 'Import a .owlpack template pack into My Templates')" @click="pickPack">
+            <Icon :name="packBusy ? 'refresh' : 'upload'" :size="16" :class="{ spin: packBusy }" /><span>{{ tr('导入模板包', 'Import Template Pack') }}</span>
           </button>
-          <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" /><span>新建代码模板</span></button>
+          <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" /><span>{{ tr('新建代码模板', 'New Code Template') }}</span></button>
           <input ref="packInput" type="file" accept=".owlpack,.json,application/json" class="hidden-input" @change="onPackFile" />
         </div>
       </div>
 
       <div class="filters">
-        <button class="chip" :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 <span>{{ total }}</span></button>
+        <button class="chip" :class="{ on: filter === 'all' }" @click="filter = 'all'">{{ tr('全部', 'All') }} <span>{{ total }}</span></button>
         <button v-if="userTemplates.length" class="chip" :class="{ on: filter === 'user' }" @click="filter = 'user'">
-          <span class="dot" :style="{ background: CAT_COLORS.user }"></span>我的模板 <span>{{ userTemplates.length }}</span>
+          <span class="dot" :style="{ background: CAT_COLORS.user }"></span>{{ tr('我的模板', 'My Templates') }} <span>{{ userTemplates.length }}</span>
         </button>
         <button v-for="g in groups" :key="g.category" class="chip" :class="{ on: filter === g.category }" @click="filter = g.category">
           <span class="dot" :style="{ background: CAT_COLORS[g.category] }"></span>{{ g.name }} <span>{{ g.items.length }}</span>
         </button>
       </div>
 
-      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />加载模板中…</div>
+      <div v-if="loading" class="empty"><Icon name="refresh" :size="28" class="spin" />{{ tr('加载模板中…', 'Loading templates…') }}</div>
       <template v-else>
         <div v-if="!shownGroups.length" class="empty card empty-card">
           <div class="empty-icon"><Icon name="template" :size="30" /></div>
-          <h3>还没有自定义模板</h3>
-          <p>在项目中把满意的模型「另存为模板」，或直接粘贴一段参数化脚本新建代码模板</p>
-          <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" />新建代码模板</button>
+          <h3>{{ tr('还没有自定义模板', 'No custom templates yet') }}</h3>
+          <p>{{ tr('在项目中把满意的模型「另存为模板」，或直接粘贴一段参数化脚本新建代码模板', 'In a project, use "Save as Template" on a model you like, or paste a parametric script to create a code template') }}</p>
+          <button class="btn btn-primary" @click="openCodeModal"><Icon name="plus" :size="16" />{{ tr('新建代码模板', 'New Code Template') }}</button>
         </div>
         <section v-for="g in shownGroups" :key="g.category" class="group">
           <h2 class="gh"><span class="dot" :style="{ background: CAT_COLORS[g.category] }"></span>{{ g.name }}<span class="gh-n">{{ g.items.length }}</span></h2>
@@ -406,13 +427,13 @@ onMounted(load)
               <div class="thead">
                 <span class="ticon" :style="{ background: CAT_COLORS[t.category] + '26', color: CAT_COLORS[t.category], borderColor: CAT_COLORS[t.category] + '44' }"><Icon :name="CAT_ICONS[t.category]" :size="19" /></span>
                 <div class="grow">
-                  <div class="tname">{{ t.name }} <span v-if="(t as UserTemplate).user" class="badge badge-mine">我的</span></div>
-                  <div class="tgroup">{{ t.group }} · {{ t.params.length }} 个参数</div>
+                  <div class="tname">{{ t.name }} <span v-if="(t as UserTemplate).user" class="badge badge-mine">{{ tr('我的', 'Mine') }}</span></div>
+                  <div class="tgroup">{{ t.group }} · {{ tr(`${t.params.length} 个参数`, `${t.params.length} params`) }}</div>
                 </div>
-                <button v-if="(t as UserTemplate).user" class="btn btn-ghost btn-icon btn-sm tdel" title="删除此模板" @click.stop="delUserTpl(t)"><Icon name="trash" :size="15" /></button>
+                <button v-if="(t as UserTemplate).user" class="btn btn-ghost btn-icon btn-sm tdel" :title="tr('删除此模板', 'Delete this template')" @click.stop="delUserTpl(t)"><Icon name="trash" :size="15" /></button>
                 <Icon v-else name="chevron" :size="16" class="muted" />
               </div>
-              <p class="tdesc">{{ t.desc || '（无说明）' }}</p>
+              <p class="tdesc">{{ t.desc || tr('（无说明）', '(No description)') }}</p>
               <div class="tparams">
                 <span v-for="p in t.params.slice(0, 4)" :key="p.name" class="badge">{{ p.label }}</span>
                 <span v-if="t.params.length > 4" class="badge">+{{ t.params.length - 4 }}</span>
@@ -436,8 +457,8 @@ onMounted(load)
           </div>
           <div class="modal-body">
             <div class="mode-tabs">
-              <button class="m-tab" :class="{ on: !batchMode }" @click="batchMode = false"><Icon name="sliders" :size="15" />单个生成</button>
-              <button class="m-tab" :class="{ on: batchMode }" @click="batchMode = true"><Icon name="layers" :size="15" />批量生成<span v-if="!batchMode" class="m-tab-tip">多规格</span></button>
+              <button class="m-tab" :class="{ on: !batchMode }" @click="batchMode = false"><Icon name="sliders" :size="15" />{{ tr('单个生成', 'Single') }}</button>
+              <button class="m-tab" :class="{ on: batchMode }" @click="batchMode = true"><Icon name="layers" :size="15" />{{ tr('批量生成', 'Batch') }}<span v-if="!batchMode" class="m-tab-tip">{{ tr('多规格', 'Multi-size') }}</span></button>
             </div>
 
             <template v-if="!batchMode">
@@ -457,32 +478,32 @@ onMounted(load)
                     <span>{{ p.label }}<em v-if="p.unit">（{{ p.unit }}）</em></span>
                     <input type="number" class="input" :value="values[p.name]" :min="p.min" :max="p.max" :step="p.step || (p.type === 'int' ? 1 : 0.5)"
                            @input="values[p.name] = ($event.target as HTMLInputElement).value" />
-                    <small v-if="p.min !== undefined || p.max !== undefined" class="muted">范围 {{ p.min }} ~ {{ p.max }}</small>
+                    <small v-if="p.min !== undefined || p.max !== undefined" class="muted">{{ tr(`范围 ${p.min} ~ ${p.max}`, `Range ${p.min} ~ ${p.max}`) }}</small>
                   </label>
                 </template>
               </div>
               <div class="sep"></div>
-              <div class="label">项目名称（可选）</div>
-              <input v-model="projName" class="input" maxlength="120" :placeholder="'留空则使用模板名称：' + current.name" />
+              <div class="label">{{ tr('项目名称（可选）', 'Project name (optional)') }}</div>
+              <input v-model="projName" class="input" maxlength="120" :placeholder="tr('留空则使用模板名称：', 'Leave blank to use the template name: ') + current.name" />
               <div class="coderow">
-                <button class="btn btn-ghost btn-sm" @click="showCode = !showCode"><Icon name="code" :size="15" />{{ showCode ? '收起脚本' : '查看生成的参数化脚本' }}</button>
+                <button class="btn btn-ghost btn-sm" @click="showCode = !showCode"><Icon name="code" :size="15" />{{ showCode ? tr('收起脚本', 'Hide Script') : tr('查看生成的参数化脚本', 'View Generated Parametric Script') }}</button>
               </div>
               <pre v-if="showCode && current.code" class="codebox mono">{{ current.code }}</pre>
               <div v-if="createErr" class="badge badge-err" style="height: auto; padding: 8px 10px; margin-top: 12px; white-space: normal">{{ createErr }}</div>
             </template>
 
             <template v-else>
-              <p class="batch-hint">每行一个规格，格式：<code>名称 | 参数=值, 参数2=值</code>（不写参数则全部用默认值；以 <code>#</code> 开头的行会忽略）。单次最多 30 行。</p>
+              <p class="batch-hint">{{ tr('每行一个规格，格式：', 'One variant per line, format: ') }}<code>{{ tr('名称 | 参数=值, 参数2=值', 'name | param=value, param2=value') }}</code>{{ tr('（不写参数则全部用默认值；以 ', ' (omitted parameters use defaults; lines starting with ') }}<code>#</code>{{ tr(' 开头的行会忽略）。单次最多 30 行。', ' are ignored). Up to 30 lines per batch.') }}</p>
               <div class="batch-params">
-                <span class="dim">可用参数：</span>
-                <span v-for="p in current.params" :key="p.name" class="badge" :title="p.label">{{ p.name }}<template v-if="p.type === 'select'">（{{ (p.options || []).map((o) => o.value).join('/') }}）</template><template v-else-if="p.type === 'bool'">（true/false）</template></span>
+                <span class="dim">{{ tr('可用参数：', 'Available parameters:') }}</span>
+                <span v-for="p in current.params" :key="p.name" class="badge" :title="p.label">{{ p.name }}<template v-if="p.type === 'select'">{{ tr('（', ' (') }}{{ (p.options || []).map((o) => o.value).join('/') }}{{ tr('）', ')') }}</template><template v-else-if="p.type === 'bool'">{{ tr('（', ' (') }}true/false{{ tr('）', ')') }}</template></span>
               </div>
               <textarea v-model="batchText" class="textarea mono batch-ta" rows="8" spellcheck="false"
-                        :placeholder="'小号 | ' + (current.params[0] ? current.params[0].name + '=' + current.params[0].default : '') + '\n大号 | ' + (current.params[0] ? current.params[0].name + '=200' : '')"></textarea>
+                        :placeholder="batchPlaceholder"></textarea>
               <div v-if="batchErr" class="badge badge-err" style="height: auto; padding: 8px 10px; margin-top: 10px; white-space: normal">{{ batchErr }}</div>
               <div v-if="batchRes" class="batch-res">
                 <div v-if="batchRes.created.length" class="br-block">
-                  <div class="label" style="color: var(--ok)"><Icon name="check" :size="14" style="margin-right: 4px" />已生成 {{ batchRes.created.length }} 个项目（点击打开）</div>
+                  <div class="label" style="color: var(--ok)"><Icon name="check" :size="14" style="margin-right: 4px" />{{ tr(`已生成 ${batchRes.created.length} 个项目（点击打开）`, `Generated ${batchRes.created.length} projects (click to open)`) }}</div>
                   <div class="br-list">
                     <button v-for="p in batchRes.created" :key="p.id" class="br-item br-ok" @click="openBatchProject(p.id)">
                       <Icon name="box" :size="14" /><span class="ellipsis">{{ p.name }}</span><Icon name="chevron" :size="13" class="muted" />
@@ -490,10 +511,10 @@ onMounted(load)
                   </div>
                 </div>
                 <div v-if="batchRes.errors.length" class="br-block">
-                  <div class="label" style="color: var(--warn)"><Icon name="warn" :size="14" style="margin-right: 4px" />{{ batchRes.errors.length }} 项失败</div>
+                  <div class="label" style="color: var(--warn)"><Icon name="warn" :size="14" style="margin-right: 4px" />{{ tr(`${batchRes.errors.length} 项失败`, `${batchRes.errors.length} failed`) }}</div>
                   <div class="br-list">
                     <div v-for="(er, i) in batchRes.errors" :key="i" class="br-item br-err">
-                      <span class="br-name">{{ er.name || '第 ' + (er.index + 1) + ' 行' }}</span><span class="br-msg">{{ er.error }}</span>
+                      <span class="br-name">{{ er.name || tr(`第 ${er.index + 1} 行`, `Line ${er.index + 1}`) }}</span><span class="br-msg">{{ er.error }}</span>
                     </div>
                   </div>
                 </div>
@@ -501,12 +522,12 @@ onMounted(load)
             </template>
           </div>
           <div class="modal-foot">
-            <button class="btn" @click="closeModal">取消</button>
+            <button class="btn" @click="closeModal">{{ tr('取消', 'Cancel') }}</button>
             <button v-if="!batchMode" class="btn btn-primary" :disabled="creating" @click="create">
-              <Icon v-if="creating" name="refresh" :size="16" class="spin" />{{ creating ? '正在生成模型…' : '按参数生成 3D 模型' }}
+              <Icon v-if="creating" name="refresh" :size="16" class="spin" />{{ creating ? tr('正在生成模型…', 'Generating model…') : tr('按参数生成 3D 模型', 'Generate 3D Model') }}
             </button>
             <button v-else class="btn btn-primary" :disabled="batchBusy" @click="runBatch">
-              <Icon v-if="batchBusy" name="refresh" :size="16" class="spin" />{{ batchBusy ? '正在批量生成…' : '批量生成项目' }}
+              <Icon v-if="batchBusy" name="refresh" :size="16" class="spin" />{{ batchBusy ? tr('正在批量生成…', 'Generating batch…') : tr('批量生成项目', 'Generate Projects') }}
             </button>
           </div>
         </div>
@@ -516,37 +537,37 @@ onMounted(load)
       <div v-if="codeOpen" class="modal-mask" @click.self="codeOpen = false">
         <div class="modal" style="width: 700px">
           <div class="modal-head">
-            <h3><Icon name="code" :size="17" style="margin-right: 6px" />新建代码模板</h3>
+            <h3><Icon name="code" :size="17" style="margin-right: 6px" />{{ tr('新建代码模板', 'New Code Template') }}</h3>
             <button class="btn btn-ghost btn-icon btn-sm" @click="codeOpen = false"><Icon name="close" :size="16" /></button>
           </div>
           <div class="modal-body">
             <div class="form-grid">
               <label class="pfield">
-                <span>模板名称</span>
-                <input v-model="codeForm.name" class="input" maxlength="120" placeholder="例如：可调铰链座" />
+                <span>{{ tr('模板名称', 'Template name') }}</span>
+                <input v-model="codeForm.name" class="input" maxlength="120" :placeholder="tr('例如：可调铰链座', 'e.g. Adjustable hinge mount')" />
               </label>
               <label class="pfield">
-                <span>所属分类</span>
+                <span>{{ tr('所属分类', 'Category') }}</span>
                 <select v-model="codeForm.category" class="select">
                   <option v-for="c in codeCats" :key="c.key" :value="c.key">{{ c.name }}</option>
                 </select>
               </label>
             </div>
             <div class="sep" style="margin: 14px 0 12px"></div>
-            <div class="label">说明（可选）</div>
-            <input v-model="codeForm.description" class="input" maxlength="600" placeholder="这个模板用来做什么、适用场景" />
+            <div class="label">{{ tr('说明（可选）', 'Description (optional)') }}</div>
+            <input v-model="codeForm.description" class="input" maxlength="600" :placeholder="tr('这个模板用来做什么、适用场景', 'What this template is for and when to use it')" />
             <div class="label" style="margin-top: 14px; display: flex; align-items: center">
-              <span class="grow">参数化脚本（build123d / Python）</span>
-              <button class="btn btn-ghost btn-sm" type="button" @click="codeForm.code = CODE_SAMPLE"><Icon name="template" :size="14" />填入示例</button>
+              <span class="grow">{{ tr('参数化脚本（build123d / Python）', 'Parametric script (build123d / Python)') }}</span>
+              <button class="btn btn-ghost btn-sm" type="button" @click="codeForm.code = CODE_SAMPLE"><Icon name="template" :size="14" />{{ tr('填入示例', 'Fill Sample') }}</button>
             </div>
-            <textarea v-model="codeForm.code" class="textarea mono batch-ta" rows="11" spellcheck="false" placeholder="把项目里「查看脚本」得到的代码粘贴到这里，顶层数字常量会自动变成可调参数"></textarea>
-            <p class="batch-hint" style="margin-top: 8px">脚本中的顶层数字常量（如 <code>L = 120.0  # 长 (mm)</code>）会自动识别为参数，可在生成时调整；脚本必须能正常构建出实体。</p>
+            <textarea v-model="codeForm.code" class="textarea mono batch-ta" rows="11" spellcheck="false" :placeholder="tr('把项目里「查看脚本」得到的代码粘贴到这里，顶层数字常量会自动变成可调参数', 'Paste the code from &quot;View Script&quot; in a project here; top-level numeric constants automatically become adjustable parameters')"></textarea>
+            <p class="batch-hint" style="margin-top: 8px">{{ tr('脚本中的顶层数字常量（如 ', 'Top-level numeric constants in the script (e.g. ') }}<code>{{ tr('L = 120.0  # 长 (mm)', 'L = 120.0  # length (mm)') }}</code>{{ tr('）会自动识别为参数，可在生成时调整；脚本必须能正常构建出实体。', ') are automatically detected as parameters and can be adjusted during generation; the script must build a valid solid.') }}</p>
             <div v-if="codeErr" class="badge badge-err" style="height: auto; padding: 8px 10px; margin-top: 10px; white-space: normal">{{ codeErr }}</div>
           </div>
           <div class="modal-foot">
-            <button class="btn" @click="codeOpen = false">取消</button>
+            <button class="btn" @click="codeOpen = false">{{ tr('取消', 'Cancel') }}</button>
             <button class="btn btn-primary" :disabled="codeBusy" @click="saveCodeTpl">
-              <Icon v-if="codeBusy" name="refresh" :size="16" class="spin" /><Icon v-else name="save" :size="16" />{{ codeBusy ? '保存中…' : '保存模板' }}
+              <Icon v-if="codeBusy" name="refresh" :size="16" class="spin" /><Icon v-else name="save" :size="16" />{{ codeBusy ? tr('保存中…', 'Saving…') : tr('保存模板', 'Save Template') }}
             </button>
           </div>
         </div>

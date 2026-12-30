@@ -1,4 +1,5 @@
 // Owl-cad API 客户端与类型定义
+import { tr } from './i18n'
 export interface User {
   id: number
   username: string
@@ -930,12 +931,12 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   try {
     res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined })
   } catch (e) {
-    throw new ApiError(0, '网络错误：无法连接服务器')
+    throw new ApiError(0, tr('网络错误：无法连接服务器', 'Network error: cannot reach the server'))
   }
   if (res.status === 401 && !opts?.raw) {
     clearAuth()
     if (onUnauthorized) onUnauthorized()
-    throw new ApiError(401, '登录已过期，请重新登录')
+    throw new ApiError(401, tr('登录已过期，请重新登录', 'Session expired, please sign in again'))
   }
   let data: any = null
   const ct = res.headers.get('content-type') || ''
@@ -943,7 +944,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     data = await res.json().catch(() => null)
   }
   if (!res.ok) {
-    const msg = errText(data?.detail) || `请求失败（HTTP ${res.status}）`
+    const msg = errText(data?.detail) || tr(`请求失败（HTTP ${res.status}）`, `Request failed (HTTP ${res.status})`)
     throw new ApiError(res.status, msg, data)
   }
   return data as T
@@ -966,10 +967,10 @@ export async function fetchBlob(path: string): Promise<Blob> {
   if (res.status === 401) {
     clearAuth()
     if (onUnauthorized) onUnauthorized()
-    throw new ApiError(401, '登录已过期，请重新登录')
+    throw new ApiError(401, tr('登录已过期，请重新登录', 'Session expired, please sign in again'))
   }
   if (!res.ok) {
-    let msg = `加载失败（HTTP ${res.status}）`
+    let msg = tr(`加载失败（HTTP ${res.status}）`, `Load failed (HTTP ${res.status})`)
     try {
       const j = await res.json()
       msg = errText(j?.detail) || msg
@@ -1028,10 +1029,10 @@ export async function downloadWithName(path: string, fallback: string): Promise<
   if (res.status === 401) {
     clearAuth()
     if (onUnauthorized) onUnauthorized()
-    throw new ApiError(401, '登录已过期，请重新登录')
+    throw new ApiError(401, tr('登录已过期，请重新登录', 'Session expired, please sign in again'))
   }
   if (!res.ok) {
-    let msg = `下载失败（HTTP ${res.status}）`
+    let msg = tr(`下载失败（HTTP ${res.status}）`, `Download failed (HTTP ${res.status})`)
     try {
       const j = await res.json()
       msg = errText(j?.detail) || msg

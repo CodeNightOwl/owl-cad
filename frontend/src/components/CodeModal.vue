@@ -4,12 +4,13 @@ import { api, ApiError, type PreviewInfo, type VersionInfo } from '../api'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 import PreviewBox from './studio/PreviewBox.vue'
+import { tr } from '../i18n'
 
 const props = defineProps<{ pid: string; version: number; code: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', v: VersionInfo): void }>()
 
 const code = ref(props.code || '')
-const note = ref('手动编辑脚本')
+const note = ref(tr('手动编辑脚本', 'Manual script edit'))
 const running = ref(false)
 const previewing = ref(false)
 const applying = ref(false)
@@ -108,7 +109,7 @@ async function preview() {
     pv.value = r.preview
     pvCode.value = code.value
   } catch (e: any) {
-    err.value = e instanceof ApiError ? e.message : '预览失败'
+    err.value = e instanceof ApiError ? e.message : tr('预览失败', 'Preview failed')
   } finally {
     previewing.value = false
   }
@@ -121,12 +122,12 @@ async function applyPreview() {
   try {
     const r = await api.post<{ ok: boolean; version: VersionInfo; reply?: string }>(`/api/projects/${props.pid}/code/apply`, {
       code: pvCode.value,
-      note: note.value.trim() || '手动编辑脚本',
+      note: note.value.trim() || tr('手动编辑脚本', 'Manual script edit'),
       source: 'manual',
     })
     emit('done', r.version)
   } catch (e: any) {
-    err.value = e instanceof ApiError ? e.message : '应用失败'
+    err.value = e instanceof ApiError ? e.message : tr('应用失败', 'Apply failed')
   } finally {
     applying.value = false
   }
@@ -138,11 +139,11 @@ async function run() {
   err.value = ''
   try {
     const r = await api.post<{ ok: boolean; version: VersionInfo }>(`/api/projects/${props.pid}/run`, {
-      code: code.value, note: note.value.trim() || '手动编辑脚本',
+      code: code.value, note: note.value.trim() || tr('手动编辑脚本', 'Manual script edit'),
     })
     emit('done', r.version)
   } catch (e: any) {
-    err.value = e instanceof ApiError ? e.message : '运行失败'
+    err.value = e instanceof ApiError ? e.message : tr('运行失败', 'Run failed')
   } finally {
     running.value = false
   }
@@ -152,7 +153,7 @@ function onReset() {
   if (running.value || previewing.value || applying.value) return
   if (code.value === props.code) return
   setCode(props.code || '')
-  toast('已还原为当前版本脚本（可撤销）', 'info')
+  toast(tr('已还原为当前版本脚本（可撤销）', 'Restored to current version script (undoable)'), 'info')
 }
 
 const busy = () => running.value || previewing.value || applying.value
@@ -167,30 +168,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
       <div class="modal code-modal" :class="{ 'with-pv': !!pv }" style="width: 900px; height: 88vh">
         <div class="modal-head">
           <Icon name="code" :size="18" />
-          <h3>参数化脚本 <span class="sub">当前 v{{ version }} · 可直接编辑后运行生成新版本</span></h3>
+          <h3>{{ tr('参数化脚本', 'Parametric Script') }} <span class="sub">{{ tr(`当前 v${version} · 可直接编辑后运行生成新版本`, `Current v${version} · Edit and run to generate a new version`) }}</span></h3>
           <button class="btn btn-sm btn-icon" :disabled="busy()" @click="emit('close')"><Icon name="close" :size="17" /></button>
         </div>
         <div class="modal-body code-body">
           <div class="code-tip">
             <Icon name="info" :size="14" />
-            <span>使用 Python 建模脚本，可用库：<b>build123d</b>、<b>cadlib</b>、<b>sheetlib</b>、<b>mechlib</b>、<b>gb</b> 及标准 math。把最终实体赋值给 <code>result</code>；钣金件可额外设置 <code>flat</code> 展开实体。脚本在安全沙箱中执行，失败不会影响当前版本。</span>
+            <span>{{ tr('使用 Python 建模脚本，可用库：', 'Write modeling scripts in Python. Available libraries: ') }}<b>build123d</b>{{ tr('、', ', ') }}<b>cadlib</b>{{ tr('、', ', ') }}<b>sheetlib</b>{{ tr('、', ', ') }}<b>mechlib</b>{{ tr('、', ', ') }}<b>gb</b>{{ tr(' 及标准 math。把最终实体赋值给 ', ' and standard math. Assign the final solid to ') }}<code>result</code>{{ tr('；钣金件可额外设置 ', '; for sheet metal parts you can also set ') }}<code>flat</code>{{ tr(' 展开实体。脚本在安全沙箱中执行，失败不会影响当前版本。', ' as the flat pattern solid. Scripts run in a secure sandbox; failures do not affect the current version.') }}</span>
           </div>
           <div class="code-main">
             <div class="code-col">
               <div class="code-bar">
-                <button class="btn btn-sm" :disabled="!undoStack.length || busy()" title="撤销 (Ctrl+Z)" @click="undo">
-                  <Icon name="back" :size="14" /> 撤销
+                <button class="btn btn-sm" :disabled="!undoStack.length || busy()" :title="tr('撤销 (Ctrl+Z)', 'Undo (Ctrl+Z)')" @click="undo">
+                  <Icon name="back" :size="14" /> {{ tr('撤销', 'Undo') }}
                 </button>
-                <button class="btn btn-sm" :disabled="!redoStack.length || busy()" title="重做 (Ctrl+Y)" @click="redo">
-                  <Icon name="refresh" :size="14" /> 重做
+                <button class="btn btn-sm" :disabled="!redoStack.length || busy()" :title="tr('重做 (Ctrl+Y)', 'Redo (Ctrl+Y)')" @click="redo">
+                  <Icon name="refresh" :size="14" /> {{ tr('重做', 'Redo') }}
                 </button>
-                <button class="btn btn-sm" :disabled="code === (props.code || '') || busy()" title="还原为当前版本脚本" @click="onReset">
-                  <Icon name="reset" :size="14" /> 还原
+                <button class="btn btn-sm" :disabled="code === (props.code || '') || busy()" :title="tr('还原为当前版本脚本', 'Restore to current version script')" @click="onReset">
+                  <Icon name="reset" :size="14" /> {{ tr('还原', 'Restore') }}
                 </button>
                 <span class="grow" />
-                <span class="dim code-lines">{{ code.split('\n').length }} 行</span>
-                <button class="btn btn-sm" :disabled="busy() || !code.trim()" title="先在沙箱构建并预览 3D 模型，确认无误再应用" @click="preview">
-                  <Icon :name="previewing ? 'refresh' : 'eye'" :size="14" :class="{ spin: previewing }" /> {{ previewing ? '预览中…' : '预览' }}
+                <span class="dim code-lines">{{ tr(`${code.split('\n').length} 行`, `${code.split('\n').length} line${code.split('\n').length === 1 ? '' : 's'}`) }}</span>
+                <button class="btn btn-sm" :disabled="busy() || !code.trim()" :title="tr('先在沙箱构建并预览 3D 模型，确认无误再应用', 'Build and preview the 3D model in the sandbox before applying')" @click="preview">
+                  <Icon :name="previewing ? 'refresh' : 'eye'" :size="14" :class="{ spin: previewing }" /> {{ previewing ? tr('预览中…', 'Previewing…') : tr('预览', 'Preview') }}
                 </button>
               </div>
               <textarea
@@ -208,10 +209,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
             <div v-if="pv" class="code-pv">
               <PreviewBox
                 :info="pv"
-                title="脚本修改预览"
+                :title="tr('脚本修改预览', 'Script modification preview')"
                 :code="pvCode"
                 :busy="applying"
-                apply-label="应用并生成新版本"
+                :apply-label="tr('应用并生成新版本', 'Apply and generate new version')"
                 @apply="applyPreview"
                 @close="clearPreview"
               />
@@ -221,13 +222,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
         </div>
         <div class="modal-foot">
           <div class="note-wrap">
-            <span class="muted">版本说明</span>
-            <input v-model="note" class="input" maxlength="200" :disabled="busy()" placeholder="这次修改了什么" />
+            <span class="muted">{{ tr('版本说明', 'Version note') }}</span>
+            <input v-model="note" class="input" maxlength="200" :disabled="busy()" :placeholder="tr('这次修改了什么', 'What changed in this revision?')" />
           </div>
-          <button class="btn" :disabled="busy()" @click="emit('close')">取消</button>
+          <button class="btn" :disabled="busy()" @click="emit('close')">{{ tr('取消', 'Cancel') }}</button>
           <button class="btn btn-primary" :disabled="busy() || !code.trim()" @click="run">
             <Icon :name="running ? 'refresh' : 'play'" :size="15" :class="{ spin: running }" />
-            {{ running ? '正在沙箱中运行…' : '运行并生成新版本' }}
+            {{ running ? tr('正在沙箱中运行…', 'Running in sandbox…') : tr('运行并生成新版本', 'Run and generate new version') }}
           </button>
         </div>
       </div>

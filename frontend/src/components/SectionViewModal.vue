@@ -4,6 +4,7 @@ import { api, downloadFile, fmtNum } from '../api'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 import { useBlobUrl } from './studio/craftUtil'
+import { tr } from '../i18n'
 
 type Axis = 'x' | 'y' | 'z'
 const props = defineProps<{
@@ -68,7 +69,7 @@ async function build() {
     if (r.svg) svgUrl.setText(r.svg, 'image/svg+xml')
   } catch (e: any) {
     if (my !== seq) return
-    err.value = e?.message || '剖面图生成失败'
+    err.value = e?.message || tr('剖面图生成失败', 'Failed to generate section view')
     res.value = null
     svgUrl.clear()
   } finally {
@@ -112,9 +113,9 @@ async function doDownload(kind: 'svg' | 'dxf' | 'pdf') {
   if (!url) return
   dl.value = kind
   try {
-    await downloadFile(url, `${props.name || 'model'}-剖面图-v${props.version}.${kind}`)
+    await downloadFile(url, tr(`${props.name || 'model'}-剖面图-v${props.version}.${kind}`, `${props.name || 'model'}-section-v${props.version}.${kind}`))
   } catch (e: any) {
-    toast(e?.message || '下载失败', 'error')
+    toast(e?.message || tr('下载失败', 'Download failed'), 'error')
   } finally {
     dl.value = ''
   }
@@ -130,30 +131,30 @@ onMounted(build)
         <div class="modal-head">
           <Icon name="layers" :size="18" />
           <h3>
-            剖面图<span class="sub">{{ name }} · v{{ version }}</span>
+            {{ tr('剖面图', 'Section View') }}<span class="sub">{{ name }} · v{{ version }}</span>
           </h3>
           <div class="zoom">
-            <button class="btn btn-sm btn-icon" title="缩小" @click="setZoom(zoom - 0.25)"><span style="font-size: 16px; line-height: 1">−</span></button>
+            <button class="btn btn-sm btn-icon" :title="tr('缩小', 'Zoom out')" @click="setZoom(zoom - 0.25)"><span style="font-size: 16px; line-height: 1">−</span></button>
             <span class="zval mono">{{ Math.round(zoom * 100) }}%</span>
-            <button class="btn btn-sm btn-icon" title="放大" @click="setZoom(zoom + 0.25)"><span style="font-size: 16px; line-height: 1">+</span></button>
-            <button class="btn btn-sm" title="适应窗口" @click="setZoom(1)">适应</button>
+            <button class="btn btn-sm btn-icon" :title="tr('放大', 'Zoom in')" @click="setZoom(zoom + 0.25)"><span style="font-size: 16px; line-height: 1">+</span></button>
+            <button class="btn btn-sm" :title="tr('适应窗口', 'Fit to window')" @click="setZoom(1)">{{ tr('适应', 'Fit') }}</button>
           </div>
-          <button class="btn btn-sm" :class="{ 'btn-primary': true }" :disabled="!canDownload || dl === 'svg'" title="下载 SVG 矢量剖面图" @click="doDownload('svg')">
+          <button class="btn btn-sm" :class="{ 'btn-primary': true }" :disabled="!canDownload || dl === 'svg'" :title="tr('下载 SVG 矢量剖面图', 'Download SVG vector section view')" @click="doDownload('svg')">
             <Icon :name="dl === 'svg' ? 'refresh' : 'download'" :size="15" :class="{ spin: dl === 'svg' }" />SVG
           </button>
-          <button class="btn btn-sm" :disabled="!canDownload || dl === 'dxf'" title="下载 DXF（AutoCAD / 中望 / 浩辰 / UG 可打开）" @click="doDownload('dxf')">
+          <button class="btn btn-sm" :disabled="!canDownload || dl === 'dxf'" :title="tr('下载 DXF（AutoCAD / 中望 / 浩辰 / UG 可打开）', 'Download DXF (opens in AutoCAD / ZWCAD / GstarCAD / UG)')" @click="doDownload('dxf')">
             <Icon :name="dl === 'dxf' ? 'refresh' : 'download'" :size="15" :class="{ spin: dl === 'dxf' }" />DXF
           </button>
-          <button class="btn btn-sm" :disabled="!canDownload || dl === 'pdf'" title="下载 A3 单页 PDF 剖面图" @click="doDownload('pdf')">
+          <button class="btn btn-sm" :disabled="!canDownload || dl === 'pdf'" :title="tr('下载 A3 单页 PDF 剖面图', 'Download A3 single-page PDF section view')" @click="doDownload('pdf')">
             <Icon :name="dl === 'pdf' ? 'refresh' : 'download'" :size="15" :class="{ spin: dl === 'pdf' }" />PDF
           </button>
-          <button class="btn btn-sm btn-icon" title="关闭" @click="emit('close')"><Icon name="close" :size="17" /></button>
+          <button class="btn btn-sm btn-icon" :title="tr('关闭', 'Close')" @click="emit('close')"><Icon name="close" :size="17" /></button>
         </div>
 
         <div class="sec-ctrl">
-          <span class="lbl">剖切面</span>
+          <span class="lbl">{{ tr('剖切面', 'Section plane') }}</span>
           <div class="axes">
-            <button v-for="a in AXES" :key="a.k" class="ax" :class="{ on: axis === a.k }" :title="`沿 ${a.label} 轴垂直剖切（${a.k === 'x' ? 'YZ' : a.k === 'y' ? 'XZ' : 'XY'} 平面）`" @click="setAxis(a.k)">{{ a.label }}</button>
+            <button v-for="a in AXES" :key="a.k" class="ax" :class="{ on: axis === a.k }" :title="tr(`沿 ${a.label} 轴垂直剖切（${a.k === 'x' ? 'YZ' : a.k === 'y' ? 'XZ' : 'XY'} 平面）`, `Cut perpendicular to the ${a.label} axis (${a.k === 'x' ? 'YZ' : a.k === 'y' ? 'XZ' : 'XY'} plane)`)" @click="setAxis(a.k)">{{ a.label }}</button>
           </div>
           <span class="lbl">{{ axis.toUpperCase() }} =</span>
           <input
@@ -183,23 +184,23 @@ onMounted(build)
         </div>
 
         <div class="svg-body">
-          <div v-if="loading && !svgUrl.url.value" class="svg-state"><Icon name="refresh" :size="24" class="spin" />正在计算剖面…</div>
+          <div v-if="loading && !svgUrl.url.value" class="svg-state"><Icon name="refresh" :size="24" class="spin" />{{ tr('正在计算剖面…', 'Computing section…') }}</div>
           <div v-else-if="err" class="svg-state err"><Icon name="warn" :size="20" />{{ err }}</div>
           <div v-else-if="svgUrl.url.value" class="svg-scroll">
-            <img :src="svgUrl.url.value" :style="{ width: zoom * 100 + '%' }" alt="剖面图预览" draggable="false" />
+            <img :src="svgUrl.url.value" :style="{ width: zoom * 100 + '%' }" :alt="tr('剖面图预览', 'Section view preview')" draggable="false" />
           </div>
-          <div v-else class="svg-state">暂无可显示的剖面</div>
-          <div v-if="loading && svgUrl.url.value" class="sec-busy"><Icon name="refresh" :size="18" class="spin" />正在更新剖面…</div>
+          <div v-else class="svg-state">{{ tr('暂无可显示的剖面', 'No section to display') }}</div>
+          <div v-if="loading && svgUrl.url.value" class="sec-busy"><Icon name="refresh" :size="18" class="spin" />{{ tr('正在更新剖面…', 'Updating section…') }}</div>
         </div>
 
         <div v-if="res" class="sec-info">
           <span class="pill strong">{{ res.plane_label || res.plane }}</span>
-          <span class="pill">剖面面积 <b class="mono tnum">{{ fmtNum(res.area, 2) }}</b> mm²</span>
-          <span class="pill">{{ res.closed ? '闭合轮廓' : '开放轮廓' }} <b class="mono tnum">{{ res.loops }}</b> 个</span>
-          <span class="pill">轮廓段 <b class="mono tnum">{{ res.segments }}</b></span>
-          <span class="pill">45° 剖面线 <b class="mono tnum">{{ res.hatch }}</b> 条</span>
+          <span class="pill">{{ tr('剖面面积', 'Section area') }} <b class="mono tnum">{{ fmtNum(res.area, 2) }}</b> mm²</span>
+          <span class="pill">{{ res.closed ? tr('闭合轮廓', 'Closed contours') : tr('开放轮廓', 'Open contours') }} <b class="mono tnum">{{ res.loops }}</b>{{ tr(' 个', '') }}</span>
+          <span class="pill">{{ tr('轮廓段', 'Contour segments') }} <b class="mono tnum">{{ res.segments }}</b></span>
+          <span class="pill">{{ tr('45° 剖面线', '45° hatch lines') }} <b class="mono tnum">{{ res.hatch }}</b>{{ tr(' 条', '') }}</span>
           <span class="grow"></span>
-          <span class="dim">平面-三角网格精确求交 · 与 3D 视图「剖切」联动的剖切位置一致</span>
+          <span class="dim">{{ tr('平面-三角网格精确求交 · 与 3D 视图「剖切」联动的剖切位置一致', 'Exact plane–triangle mesh intersection · Shares the cut position with "Section" in the 3D view') }}</span>
         </div>
       </div>
     </div>

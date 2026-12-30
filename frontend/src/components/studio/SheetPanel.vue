@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, downloadWithName, fmtNum, type SheetCompute, type SheetTable } from '../../api'
+import { tr } from '../../i18n'
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText, clone } from './ctx'
@@ -14,17 +15,17 @@ const table = ref<SheetTable>({ material: 'spcc', thickness: 1.5, k_factor: 0.4,
 const result = ref<SheetCompute | null>(null)
 const dirty = ref(false)
 
-const MATERIALS = [
-  { v: 'spcc', t: 'SPCC 冷轧板' },
-  { v: 'sgcc', t: 'SGCC 镀锌板' },
-  { v: 'secc', t: 'SECC 电镀锌板' },
-  { v: 'al5052', t: 'AL5052 铝板' },
-  { v: 'al6061', t: 'AL6061 铝板' },
-  { v: 'sus304', t: 'SUS304 不锈钢' },
-  { v: 'sus301', t: 'SUS301 不锈钢' },
-  { v: 'brass', t: '黄铜' },
-  { v: 'copper', t: '紫铜' },
-]
+const MATERIALS = computed(() => [
+  { v: 'spcc', t: tr('SPCC 冷轧板', 'SPCC cold-rolled steel') },
+  { v: 'sgcc', t: tr('SGCC 镀锌板', 'SGCC galvanized steel') },
+  { v: 'secc', t: tr('SECC 电镀锌板', 'SECC electro-galvanized steel') },
+  { v: 'al5052', t: tr('AL5052 铝板', 'AL5052 aluminum') },
+  { v: 'al6061', t: tr('AL6061 铝板', 'AL6061 aluminum') },
+  { v: 'sus304', t: tr('SUS304 不锈钢', 'SUS304 stainless steel') },
+  { v: 'sus301', t: tr('SUS301 不锈钢', 'SUS301 stainless steel') },
+  { v: 'brass', t: tr('黄铜', 'Brass') },
+  { v: 'copper', t: tr('紫铜', 'Copper') },
+])
 
 function ensureShape(t: SheetTable) {
   if (!t.bends) t.bends = []
@@ -41,7 +42,7 @@ async function load() {
     result.value = r.result
     dirty.value = false
   } catch (e) {
-    error.value = errText(e, '加载钣金参数失败')
+    error.value = errText(e, tr('加载钣金参数失败', 'Failed to load sheet metal settings'))
   } finally {
     loading.value = false
   }
@@ -62,9 +63,9 @@ async function calc() {
   try {
     const r = await api.post<{ ok: boolean; result: SheetCompute }>(`/api/projects/${ctx.pid.value}/sheet/calc`, { table: table.value })
     result.value = r.result
-    toast('已重新计算', 'ok')
+    toast(tr('已重新计算', 'Recalculated'), 'ok')
   } catch (e) {
-    toast(errText(e, '计算失败'), 'error', 5000)
+    toast(errText(e, tr('计算失败', 'Calculation failed')), 'error', 5000)
   } finally {
     busy.value = ''
   }
@@ -77,9 +78,9 @@ async function save() {
     table.value = ensureShape(clone(r.table))
     result.value = r.result
     dirty.value = false
-    toast('折弯表已保存', 'ok')
+    toast(tr('折弯表已保存', 'Bend table saved'), 'ok')
   } catch (e) {
-    toast(errText(e, '保存失败'), 'error', 5000)
+    toast(errText(e, tr('保存失败', 'Save failed')), 'error', 5000)
   } finally {
     busy.value = ''
   }
@@ -91,7 +92,7 @@ function exportCsv() {
 
 function addBend() {
   table.value.bends.push({
-    name: `折弯${table.value.bends.length + 1}`,
+    name: tr(`折弯${table.value.bends.length + 1}`, `Bend ${table.value.bends.length + 1}`),
     angle: 90,
     r: table.value.bend_r || table.value.thickness,
     k: table.value.k_factor,
@@ -107,7 +108,7 @@ function removeBend(i: number) {
 }
 
 function addHole() {
-  table.value.holes.push({ name: `孔${table.value.holes.length + 1}`, d: 5, to_bend: 12 })
+  table.value.holes.push({ name: tr(`孔${table.value.holes.length + 1}`, `Hole ${table.value.holes.length + 1}`), d: 5, to_bend: 12 })
   changed()
 }
 
@@ -125,115 +126,115 @@ const warnings = computed(() => result.value?.warnings || [])
   <div class="st-sec">
     <div class="st-row">
       <div class="st-note grow">
-        钣金折弯展开：按 K 因子计算 BA / BD / 展开长度，检查折弯间距与孔到折弯边距。
+        {{ tr('钣金折弯展开：按 K 因子计算 BA / BD / 展开长度，检查折弯间距与孔到折弯边距。', 'Sheet metal bend unfolding: computes BA / BD / flat length using the K-factor, and checks bend spacing and hole-to-bend distances.') }}
       </div>
-      <button class="btn btn-sm" :disabled="!!busy" @click="exportCsv"><Icon name="download" :size="14" /> 导出 CSV</button>
+      <button class="btn btn-sm" :disabled="!!busy" @click="exportCsv"><Icon name="download" :size="14" /> {{ tr('导出 CSV', 'Export CSV') }}</button>
     </div>
     <div v-if="error" class="st-err">{{ error }}</div>
-    <div v-if="loading && !result" class="st-empty"><span class="spin" /> 加载中…</div>
+    <div v-if="loading && !result" class="st-empty"><span class="spin" /> {{ tr('加载中…', 'Loading…') }}</div>
     <template v-else>
       <div class="st-row st-form">
         <label class="st-field">
-          <span>材料</span>
+          <span>{{ tr('材料', 'Material') }}</span>
           <select class="select" v-model="table.material" @change="changed">
             <option v-for="m in MATERIALS" :key="m.v" :value="m.v">{{ m.t }}</option>
           </select>
         </label>
         <label class="st-field">
-          <span>板厚 T (mm)</span>
+          <span>{{ tr('板厚 T (mm)', 'Thickness T (mm)') }}</span>
           <input class="input" type="number" step="0.1" min="0.3" v-model.number="table.thickness" @input="changed" />
         </label>
         <label class="st-field">
-          <span>默认 K 因子</span>
+          <span>{{ tr('默认 K 因子', 'Default K-factor') }}</span>
           <input class="input" type="number" step="0.01" min="0" max="1" v-model.number="table.k_factor" @input="changed" />
         </label>
         <label class="st-field">
-          <span>默认内 R (mm)</span>
+          <span>{{ tr('默认内 R (mm)', 'Default inside radius (mm)') }}</span>
           <input class="input" type="number" step="0.1" min="0" v-model.number="table.bend_r" @input="changed" />
         </label>
       </div>
       <div class="st-actions">
-        <button class="btn btn-sm" :disabled="!!busy" @click="calc"><Icon name="refresh" :size="14" /> 计算</button>
-        <button class="btn btn-primary btn-sm" :disabled="!!busy || !dirty" @click="save"><Icon name="save" :size="14" /> 保存折弯表</button>
-        <span v-if="dirty" class="st-pill warn">有未保存修改</span>
-        <span v-if="result" class="dim">推荐最小内 R：{{ fmtNum(result.min_bend_r, 2) }} mm</span>
+        <button class="btn btn-sm" :disabled="!!busy" @click="calc"><Icon name="refresh" :size="14" /> {{ tr('计算', 'Calculate') }}</button>
+        <button class="btn btn-primary btn-sm" :disabled="!!busy || !dirty" @click="save"><Icon name="save" :size="14" /> {{ tr('保存折弯表', 'Save bend table') }}</button>
+        <span v-if="dirty" class="st-pill warn">{{ tr('有未保存修改', 'Unsaved changes') }}</span>
+        <span v-if="result" class="dim">{{ tr(`推荐最小内 R：${fmtNum(result.min_bend_r, 2)} mm`, `Recommended min inside radius: ${fmtNum(result.min_bend_r, 2)} mm`) }}</span>
       </div>
 
       <div class="st-row" style="justify-content: space-between; margin-top: 10px">
-        <b>折弯列表</b>
-        <button class="btn btn-sm" @click="addBend"><Icon name="plus" :size="14" /> 添加折弯</button>
+        <b>{{ tr('折弯列表', 'Bends') }}</b>
+        <button class="btn btn-sm" @click="addBend"><Icon name="plus" :size="14" /> {{ tr('添加折弯', 'Add bend') }}</button>
       </div>
-      <div v-if="!table.bends.length" class="st-empty">暂无折弯，点击「添加折弯」。</div>
+      <div v-if="!table.bends.length" class="st-empty">{{ tr('暂无折弯，点击「添加折弯」。', 'No bends yet. Click "Add bend".') }}</div>
       <div v-for="(b, i) in table.bends" :key="i" class="st-card">
         <div class="st-row st-form">
           <label class="st-field">
-            <span>名称</span>
+            <span>{{ tr('名称', 'Name') }}</span>
             <input class="input st-input-sm" v-model="b.name" @input="changed" />
           </label>
           <label class="st-field">
-            <span>角度 (°)</span>
+            <span>{{ tr('角度 (°)', 'Angle (°)') }}</span>
             <input class="input st-input-sm" type="number" step="1" v-model.number="b.angle" @input="changed" />
           </label>
           <label class="st-field">
-            <span>内 R (mm)</span>
+            <span>{{ tr('内 R (mm)', 'Inside R (mm)') }}</span>
             <input class="input st-input-sm" type="number" step="0.1" v-model.number="b.r" @input="changed" />
           </label>
           <label class="st-field">
-            <span>K 因子</span>
+            <span>{{ tr('K 因子', 'K-factor') }}</span>
             <input class="input st-input-sm" type="number" step="0.01" v-model.number="b.k" @input="changed" />
           </label>
           <label class="st-field">
-            <span>法兰 A (mm)</span>
+            <span>{{ tr('法兰 A (mm)', 'Flange A (mm)') }}</span>
             <input class="input st-input-sm" type="number" step="1" v-model.number="b.flange_a" @input="changed" />
           </label>
           <label class="st-field">
-            <span>法兰 B (mm)</span>
+            <span>{{ tr('法兰 B (mm)', 'Flange B (mm)') }}</span>
             <input class="input st-input-sm" type="number" step="1" v-model.number="b.flange_b" @input="changed" />
           </label>
-          <button class="btn btn-sm btn-ghost btn-icon" title="删除折弯" @click="removeBend(i)"><Icon name="trash" :size="14" /></button>
+          <button class="btn btn-sm btn-ghost btn-icon" :title="tr('删除折弯', 'Delete bend')" @click="removeBend(i)"><Icon name="trash" :size="14" /></button>
         </div>
       </div>
 
       <div class="st-row" style="justify-content: space-between; margin-top: 10px">
-        <b>孔位检查</b>
-        <button class="btn btn-sm" @click="addHole"><Icon name="plus" :size="14" /> 添加孔</button>
+        <b>{{ tr('孔位检查', 'Hole check') }}</b>
+        <button class="btn btn-sm" @click="addHole"><Icon name="plus" :size="14" /> {{ tr('添加孔', 'Add hole') }}</button>
       </div>
-      <div v-if="!table.holes.length" class="st-empty">暂无孔位。</div>
+      <div v-if="!table.holes.length" class="st-empty">{{ tr('暂无孔位。', 'No holes yet.') }}</div>
       <div v-for="(h, i) in table.holes" :key="'h' + i" class="st-card">
         <div class="st-row st-form">
           <label class="st-field">
-            <span>名称</span>
+            <span>{{ tr('名称', 'Name') }}</span>
             <input class="input st-input-sm" v-model="h.name" @input="changed" />
           </label>
           <label class="st-field">
-            <span>孔径 d (mm)</span>
+            <span>{{ tr('孔径 d (mm)', 'Hole diameter d (mm)') }}</span>
             <input class="input st-input-sm" type="number" step="0.5" v-model.number="h.d" @input="changed" />
           </label>
           <label class="st-field">
-            <span>孔心到折弯线 (mm)</span>
+            <span>{{ tr('孔心到折弯线 (mm)', 'Hole center to bend line (mm)') }}</span>
             <input class="input st-input-sm" type="number" step="1" v-model.number="h.to_bend" @input="changed" />
           </label>
-          <button class="btn btn-sm btn-ghost btn-icon" title="删除孔" @click="removeHole(i)"><Icon name="trash" :size="14" /></button>
+          <button class="btn btn-sm btn-ghost btn-icon" :title="tr('删除孔', 'Delete hole')" @click="removeHole(i)"><Icon name="trash" :size="14" /></button>
         </div>
       </div>
 
       <template v-if="result">
         <div class="st-kv" style="margin-top: 12px">
-          <div><span>总 BA</span><b>{{ fmtNum(result.total_ba, 2) }} mm</b></div>
-          <div><span>总 BD</span><b>{{ fmtNum(result.total_bd, 2) }} mm</b></div>
-          <div><span>展开长度（外尺寸链）</span><b>{{ fmtNum(result.flat_length_chain, 2) }} mm</b></div>
-          <div><span>展开长度（逐条累加）</span><b>{{ fmtNum(result.flat_length_sum, 2) }} mm</b></div>
+          <div><span>{{ tr('总 BA', 'Total BA') }}</span><b>{{ fmtNum(result.total_ba, 2) }} mm</b></div>
+          <div><span>{{ tr('总 BD', 'Total BD') }}</span><b>{{ fmtNum(result.total_bd, 2) }} mm</b></div>
+          <div><span>{{ tr('展开长度（外尺寸链）', 'Flat length (outer chain)') }}</span><b>{{ fmtNum(result.flat_length_chain, 2) }} mm</b></div>
+          <div><span>{{ tr('展开长度（逐条累加）', 'Flat length (per-bend sum)') }}</span><b>{{ fmtNum(result.flat_length_sum, 2) }} mm</b></div>
         </div>
         <div v-if="warnings.length" class="st-sec" style="margin-top: 10px">
-          <b>警告（{{ warnings.length }}）</b>
+          <b>{{ tr(`警告（${warnings.length}）`, `Warnings (${warnings.length})`) }}</b>
           <div v-for="(w, i) in warnings" :key="i" class="st-pill err" style="margin-top: 4px; display: inline-block">{{ w }}</div>
         </div>
-        <div v-else class="st-ok" style="margin-top: 8px"><Icon name="check" :size="14" /> 未发现折弯/孔位干涉警告</div>
+        <div v-else class="st-ok" style="margin-top: 8px"><Icon name="check" :size="14" /> {{ tr('未发现折弯/孔位干涉警告', 'No bend/hole interference warnings') }}</div>
 
         <div v-if="bendsRes.length" class="st-table-wrap" style="margin-top: 10px">
           <table class="st-table">
             <thead>
-              <tr><th>#</th><th>名称</th><th>角度</th><th>内 R</th><th>K</th><th>法兰 A</th><th>法兰 B</th><th>BA</th><th>BD</th><th>展开长</th></tr>
+              <tr><th>#</th><th>{{ tr('名称', 'Name') }}</th><th>{{ tr('角度', 'Angle') }}</th><th>{{ tr('内 R', 'Inside R') }}</th><th>K</th><th>{{ tr('法兰 A', 'Flange A') }}</th><th>{{ tr('法兰 B', 'Flange B') }}</th><th>BA</th><th>BD</th><th>{{ tr('展开长', 'Flat length') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="b in bendsRes" :key="b.index">
@@ -246,20 +247,20 @@ const warnings = computed(() => result.value?.warnings || [])
         </div>
         <div v-if="holesRes.length" class="st-table-wrap" style="margin-top: 10px">
           <table class="st-table">
-            <thead><tr><th>孔</th><th>孔径</th><th>到折弯线</th><th>边距</th><th>最小边距</th><th>结果</th></tr></thead>
+            <thead><tr><th>{{ tr('孔', 'Hole') }}</th><th>{{ tr('孔径', 'Diameter') }}</th><th>{{ tr('到折弯线', 'To bend line') }}</th><th>{{ tr('边距', 'Edge distance') }}</th><th>{{ tr('最小边距', 'Min edge distance') }}</th><th>{{ tr('结果', 'Result') }}</th></tr></thead>
             <tbody>
               <tr v-for="(h, i) in holesRes" :key="i">
-                <td>{{ h.name || `孔${i + 1}` }}</td><td>{{ fmtNum(h.d, 2) }}</td>
+                <td>{{ h.name || tr(`孔${i + 1}`, `Hole ${i + 1}`) }}</td><td>{{ fmtNum(h.d, 2) }}</td>
                 <td>{{ h.dist_bend == null ? '—' : fmtNum(Number(h.dist_bend), 1) }}</td>
                 <td>{{ h.edge_dist == null ? '—' : fmtNum(h.edge_dist, 2) }}</td>
                 <td>{{ fmtNum(h.min_edge, 2) }}</td>
-                <td><span class="st-pill" :class="h.ok ? 'ok' : 'err'">{{ h.ok ? '合格' : '不足' }}</span></td>
+                <td><span class="st-pill" :class="h.ok ? 'ok' : 'err'">{{ h.ok ? tr('合格', 'Pass') : tr('不足', 'Insufficient') }}</span></td>
               </tr>
             </tbody>
           </table>
         </div>
         <div v-if="result.formula" class="st-note" style="margin-top: 8px">
-          公式：BA = {{ result.formula.BA }}；BD = {{ result.formula.BD }}；展开 = {{ result.formula.flat }}
+          {{ tr(`公式：BA = ${result.formula.BA}；BD = ${result.formula.BD}；展开 = ${result.formula.flat}`, `Formula: BA = ${result.formula.BA}; BD = ${result.formula.BD}; Flat = ${result.formula.flat}`) }}
         </div>
       </template>
     </template>

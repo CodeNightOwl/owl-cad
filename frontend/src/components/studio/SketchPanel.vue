@@ -4,6 +4,7 @@ import { api, fmtNum, type ProjectDetail, type Sketch, type SketchConstraint, ty
 import { toast } from '../../toast'
 import Icon from '../Icon.vue'
 import { useStudio, errText, clone } from './ctx'
+import { tr } from '../../i18n'
 import SketchCanvas from './SketchCanvas.vue'
 
 const ctx = useStudio()
@@ -59,7 +60,7 @@ async function load() {
     activeSec.value = 0
     solveInfo.value = null
   } catch (e) {
-    error.value = errText(e, '加载草图失败')
+    error.value = errText(e, tr('加载草图失败', 'Failed to load sketch'))
   } finally {
     loading.value = false
   }
@@ -68,7 +69,7 @@ watch(ctx.pid, load)
 onMounted(load)
 
 async function loadDefault() {
-  if (!window.confirm('用示例草图替换当前草图？未保存的修改会丢失。')) return
+  if (!window.confirm(tr('用示例草图替换当前草图？未保存的修改会丢失。', 'Replace the current sketch with the sample sketch? Unsaved changes will be lost.'))) return
   try {
     const r = await api.get<{ sketch: Sketch }>('/api/sketch/default')
     sketch.value = clone(r.sketch)
@@ -79,7 +80,7 @@ async function loadDefault() {
     activeSec.value = 0
     solveInfo.value = null
   } catch (e) {
-    toast(errText(e, '加载示例失败'), 'error')
+    toast(errText(e, tr('加载示例失败', 'Failed to load sample')), 'error')
   }
 }
 
@@ -88,22 +89,22 @@ const ents = computed(() => sketch.value.entities || [])
 const lineEnts = computed(() => ents.value.filter((e) => e.type === 'line'))
 const roundEnts = computed(() => ents.value.filter((e) => e.type === 'circle' || e.type === 'arc'))
 
-const CTYPES: Array<{ value: string; label: string }> = [
-  { value: 'horizontal', label: '水平（直线）' },
-  { value: 'vertical', label: '竖直（直线）' },
-  { value: 'coincident', label: '两点重合' },
-  { value: 'fix_point', label: '固定点' },
-  { value: 'fix_entity', label: '固定直线' },
-  { value: 'parallel', label: '平行（两直线）' },
-  { value: 'perpendicular', label: '垂直（两直线）' },
-  { value: 'equal', label: '等长 / 等半径' },
-  { value: 'concentric', label: '同心' },
-  { value: 'tangent', label: '相切' },
-  { value: 'distance_line', label: '直线长度 = 值' },
-  { value: 'distance_pts', label: '两点距离 = 值' },
-  { value: 'radius', label: '半径 = 值' },
-  { value: 'angle', label: '两直线夹角 = 值（度）' },
-]
+const CTYPES = computed<Array<{ value: string; label: string }>>(() => [
+  { value: 'horizontal', label: tr('水平（直线）', 'Horizontal (line)') },
+  { value: 'vertical', label: tr('竖直（直线）', 'Vertical (line)') },
+  { value: 'coincident', label: tr('两点重合', 'Coincident points') },
+  { value: 'fix_point', label: tr('固定点', 'Fix point') },
+  { value: 'fix_entity', label: tr('固定直线', 'Fix line') },
+  { value: 'parallel', label: tr('平行（两直线）', 'Parallel (two lines)') },
+  { value: 'perpendicular', label: tr('垂直（两直线）', 'Perpendicular (two lines)') },
+  { value: 'equal', label: tr('等长 / 等半径', 'Equal length / radius') },
+  { value: 'concentric', label: tr('同心', 'Concentric') },
+  { value: 'tangent', label: tr('相切', 'Tangent') },
+  { value: 'distance_line', label: tr('直线长度 = 值', 'Line length = value') },
+  { value: 'distance_pts', label: tr('两点距离 = 值', 'Point distance = value') },
+  { value: 'radius', label: tr('半径 = 值', 'Radius = value') },
+  { value: 'angle', label: tr('两直线夹角 = 值（度）', 'Angle between lines = value (deg)') },
+])
 
 const cf = reactive({ type: 'horizontal', e: '', e1: '', e2: '', p1: '', p2: '', p: '', value: '' })
 
@@ -117,18 +118,27 @@ function needAny(type: string) {
 function cLabel(c: SketchConstraint): string {
   const t = c.type
   const names: Record<string, string> = {
-    fix: '固定', horizontal: '水平', vertical: '竖直', coincident: '重合', parallel: '平行',
-    perpendicular: '垂直', equal: '相等', concentric: '同心', tangent: '相切',
-    distance: '距离', radius: '半径', angle: '角度',
+    fix: tr('固定', 'Fixed'), horizontal: tr('水平', 'Horizontal'), vertical: tr('竖直', 'Vertical'),
+    coincident: tr('重合', 'Coincident'), parallel: tr('平行', 'Parallel'),
+    perpendicular: tr('垂直', 'Perpendicular'), equal: tr('相等', 'Equal'), concentric: tr('同心', 'Concentric'),
+    tangent: tr('相切', 'Tangent'), distance: tr('距离', 'Distance'), radius: tr('半径', 'Radius'), angle: tr('角度', 'Angle'),
   }
   const head = names[t] || t
-  if (t === 'fix') return c.p ? `${head}点 ${c.p} (${fmtNum(c.x, 2)}, ${fmtNum(c.y, 2)})` : `${head}图元 ${c.e}`
-  if (t === 'horizontal' || t === 'vertical') return `${head}：${c.e}`
-  if (t === 'coincident') return `${head}：${c.p1} ↔ ${c.p2}`
-  if (t === 'distance') return c.p1 && c.p2 ? `${c.p1}–${c.p2} 距离 = ${c.value}` : `${c.e} 长度 = ${c.value}`
-  if (t === 'radius') return `${c.e} 半径 = ${c.value}`
-  if (t === 'angle') return `${head}：${c.e1} / ${c.e2} = ${c.value}°`
-  return `${head}：${c.e1 || ''} / ${c.e2 || ''}`
+  if (t === 'fix') {
+    return c.p
+      ? tr(`${head}点 ${c.p} (${fmtNum(c.x, 2)}, ${fmtNum(c.y, 2)})`, `${head} point ${c.p} (${fmtNum(c.x, 2)}, ${fmtNum(c.y, 2)})`)
+      : tr(`${head}图元 ${c.e}`, `${head} entity ${c.e}`)
+  }
+  if (t === 'horizontal' || t === 'vertical') return tr(`${head}：${c.e}`, `${head}: ${c.e}`)
+  if (t === 'coincident') return tr(`${head}：${c.p1} ↔ ${c.p2}`, `${head}: ${c.p1} ↔ ${c.p2}`)
+  if (t === 'distance') {
+    return c.p1 && c.p2
+      ? tr(`${c.p1}–${c.p2} 距离 = ${c.value}`, `${c.p1}–${c.p2} distance = ${c.value}`)
+      : tr(`${c.e} 长度 = ${c.value}`, `${c.e} length = ${c.value}`)
+  }
+  if (t === 'radius') return tr(`${c.e} 半径 = ${c.value}`, `${c.e} radius = ${c.value}`)
+  if (t === 'angle') return tr(`${head}：${c.e1} / ${c.e2} = ${c.value}°`, `${head}: ${c.e1} / ${c.e2} = ${c.value}°`)
+  return tr(`${head}：${c.e1 || ''} / ${c.e2 || ''}`, `${head}: ${c.e1 || ''} / ${c.e2 || ''}`)
 }
 
 function addConstraint() {
@@ -136,48 +146,48 @@ function addConstraint() {
   const t = cf.type
   const val = Number(cf.value)
   if (t === 'horizontal' || t === 'vertical') {
-    if (!cf.e) { toast('请选择直线', 'info'); return }
+    if (!cf.e) { toast(tr('请选择直线', 'Select a line'), 'info'); return }
     c.type = t; c.e = cf.e
   } else if (t === 'coincident') {
-    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast('请选择两个不同的点', 'info'); return }
+    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast(tr('请选择两个不同的点', 'Select two different points'), 'info'); return }
     c.type = t; c.p1 = cf.p1; c.p2 = cf.p2
   } else if (t === 'fix_point') {
     const p = pts.value.find((x) => x.id === cf.p)
-    if (!p) { toast('请选择要固定的点', 'info'); return }
+    if (!p) { toast(tr('请选择要固定的点', 'Select a point to fix'), 'info'); return }
     c.type = 'fix'; c.p = p.id; c.x = p.x; c.y = p.y
   } else if (t === 'fix_entity') {
-    if (!cf.e) { toast('请选择直线', 'info'); return }
+    if (!cf.e) { toast(tr('请选择直线', 'Select a line'), 'info'); return }
     c.type = 'fix'; c.e = cf.e
   } else if (t === 'parallel' || t === 'perpendicular' || t === 'angle') {
-    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast('请选择两条不同的直线', 'info'); return }
+    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast(tr('请选择两条不同的直线', 'Select two different lines'), 'info'); return }
     c.type = t; c.e1 = cf.e1; c.e2 = cf.e2
     if (t === 'angle') {
       const v = cf.value === '' ? 90 : val
-      if (!Number.isFinite(v)) { toast('角度无效', 'info'); return }
+      if (!Number.isFinite(v)) { toast(tr('角度无效', 'Invalid angle'), 'info'); return }
       c.value = v
     }
   } else if (t === 'equal' || t === 'concentric' || t === 'tangent') {
-    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast('请选择两个不同的图元', 'info'); return }
+    if (!cf.e1 || !cf.e2 || cf.e1 === cf.e2) { toast(tr('请选择两个不同的图元', 'Select two different entities'), 'info'); return }
     c.type = t; c.e1 = cf.e1; c.e2 = cf.e2
   } else if (t === 'distance_line') {
-    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast('请选择直线并填写长度', 'info'); return }
+    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast(tr('请选择直线并填写长度', 'Select a line and enter its length'), 'info'); return }
     c.type = 'distance'; c.e = cf.e; c.value = val
   } else if (t === 'distance_pts') {
-    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast('请选择两个不同的点', 'info'); return }
+    if (!cf.p1 || !cf.p2 || cf.p1 === cf.p2) { toast(tr('请选择两个不同的点', 'Select two different points'), 'info'); return }
     let v = val
     if (cf.value === '') {
       const a = pts.value.find((x) => x.id === cf.p1), b = pts.value.find((x) => x.id === cf.p2)
       v = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : NaN
     }
-    if (!Number.isFinite(v)) { toast('距离无效', 'info'); return }
+    if (!Number.isFinite(v)) { toast(tr('距离无效', 'Invalid distance'), 'info'); return }
     c.type = 'distance'; c.p1 = cf.p1; c.p2 = cf.p2; c.value = Number(v.toFixed(3))
   } else if (t === 'radius') {
-    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast('请选择圆/圆弧并填写半径', 'info'); return }
+    if (!cf.e || cf.value === '' || !Number.isFinite(val)) { toast(tr('请选择圆/圆弧并填写半径', 'Select a circle/arc and enter its radius'), 'info'); return }
     c.type = 'radius'; c.e = cf.e; c.value = val
   }
   sketch.value.constraints.push(c)
   cf.value = ''
-  toast('已添加约束，记得点击「求解」', 'ok')
+  toast(tr('已添加约束，记得点击「求解」', 'Constraint added — click Solve to apply'), 'ok')
 }
 
 function removeConstraint(i: number) {
@@ -313,9 +323,9 @@ async function solve() {
     const r = await api.post<{ ok: boolean; sketch: Sketch; max_residual: number; iterations: number; error?: string }>(`/api/projects/${ctx.pid.value}/sketch/solve`, { sketch: sketch.value })
     if (r.sketch) adoptSketch(r.sketch)
     solveInfo.value = { ok: r.ok, max_residual: r.max_residual, iterations: r.iterations, error: r.error }
-    if (!r.ok) toast(r.error || '草图约束未收敛', 'error', 5000)
+    if (!r.ok) toast(r.error || tr('草图约束未收敛', 'Sketch constraints did not converge'), 'error', 5000)
   } catch (e) {
-    toast(errText(e, '求解失败'), 'error', 5000)
+    toast(errText(e, tr('求解失败', 'Solve failed')), 'error', 5000)
   } finally {
     busy.value = ''
   }
@@ -326,21 +336,21 @@ async function saveSketch() {
   syncExtras()
   try {
     await api.put(`/api/projects/${ctx.pid.value}/sketch`, { sketch: sketch.value })
-    toast('草图已保存', 'ok')
+    toast(tr('草图已保存', 'Sketch saved'), 'ok')
   } catch (e) {
-    toast(errText(e, '保存失败'), 'error')
+    toast(errText(e, tr('保存失败', 'Save failed')), 'error')
   } finally {
     busy.value = ''
   }
 }
 
-const FEATURES = [
-  { value: 'extrude', label: '拉伸 Extrude' },
-  { value: 'revolve', label: '旋转 Revolve' },
-  { value: 'sweep', label: '扫掠 Sweep' },
-  { value: 'loft', label: '放样/混合 Loft' },
-]
-const featLabel = computed(() => FEATURES.find((f) => f.value === feature.value)?.label || feature.value)
+const FEATURES = computed(() => [
+  { value: 'extrude', label: tr('拉伸 Extrude', 'Extrude') },
+  { value: 'revolve', label: tr('旋转 Revolve', 'Revolve') },
+  { value: 'sweep', label: tr('扫掠 Sweep', 'Sweep') },
+  { value: 'loft', label: tr('放样/混合 Loft', 'Loft') },
+])
+const featLabel = computed(() => FEATURES.value.find((f) => f.value === feature.value)?.label || feature.value)
 
 function buildParams(): Record<string, unknown> {
   syncExtras()
@@ -389,15 +399,16 @@ async function build(preview: boolean) {
     if (r.sketch) adoptSketch(r.sketch)
     if (preview) {
       ctx.preview({
-        preview: r.preview, code: r.code, source: 'sketch', title: `草图${featLabel.value}预览`,
-        note: note.value.trim() || `草图建模：${feature.value}`,
+        preview: r.preview, code: r.code, source: 'sketch',
+        title: tr(`草图${featLabel.value}预览`, `Sketch ${featLabel.value} preview`),
+        note: note.value.trim() || tr(`草图建模：${feature.value}`, `Sketch modeling: ${feature.value}`),
       })
     } else {
-      toast(r.reply || '已生成模型', 'ok')
+      toast(r.reply || tr('已生成模型', 'Model generated'), 'ok')
       ctx.applied(r)
     }
   } catch (e) {
-    toast(errText(e, '生成失败'), 'error', 6000)
+    toast(errText(e, tr('生成失败', 'Generation failed')), 'error', 6000)
   } finally {
     busy.value = ''
   }
@@ -405,7 +416,7 @@ async function build(preview: boolean) {
 
 async function saveAsProject() {
   if (!newName.value.trim()) {
-    toast('请填写新项目名称', 'info')
+    toast(tr('请填写新项目名称', 'Enter a new project name'), 'info')
     return
   }
   busy.value = 'new'
@@ -414,10 +425,10 @@ async function saveAsProject() {
       name: newName.value.trim(), sketch: sketch.value, feature: feature.value,
       params: { ...buildParams(), combine: 'new' }, category: newCategory.value,
     })
-    toast(`已创建新项目「${r.name}」`, 'ok')
+    toast(tr(`已创建新项目「${r.name}」`, `Created project "${r.name}"`), 'ok')
     ctx.applied({ created: true, detail: r })
   } catch (e) {
-    toast(errText(e, '创建失败'), 'error', 6000)
+    toast(errText(e, tr('创建失败', 'Create failed')), 'error', 6000)
   } finally {
     busy.value = ''
   }
@@ -429,303 +440,303 @@ async function saveAsProject() {
     <div v-if="error" class="st-err">{{ error }}</div>
     <div class="st-sec">
       <h4>
-        <Icon name="ruler" :size="15" />2D 约束草图
+        <Icon name="ruler" :size="15" />{{ tr('2D 约束草图', '2D Constrained Sketch') }}
         <span class="grow"></span>
-        <button class="btn btn-sm" title="载入示例草图（60×40 带孔板）" @click="loadDefault"><Icon name="template" :size="13" />示例</button>
-        <button class="btn btn-sm" :disabled="!!busy" title="保存草图到项目" @click="saveSketch"><Icon :name="busy === 'save' ? 'refresh' : 'save'" :size="13" :class="{ spin: busy === 'save' }" />保存草图</button>
-        <button class="btn btn-sm btn-primary" :disabled="!!busy" title="按约束求解所有点的位置" @click="solve"><Icon :name="busy === 'solve' ? 'refresh' : 'target'" :size="13" :class="{ spin: busy === 'solve' }" />求解约束</button>
+        <button class="btn btn-sm" :title="tr('载入示例草图（60×40 带孔板）', 'Load sample sketch (60×40 plate with hole)')" @click="loadDefault"><Icon name="template" :size="13" />{{ tr('示例', 'Sample') }}</button>
+        <button class="btn btn-sm" :disabled="!!busy" :title="tr('保存草图到项目', 'Save sketch to project')" @click="saveSketch"><Icon :name="busy === 'save' ? 'refresh' : 'save'" :size="13" :class="{ spin: busy === 'save' }" />{{ tr('保存草图', 'Save Sketch') }}</button>
+        <button class="btn btn-sm btn-primary" :disabled="!!busy" :title="tr('按约束求解所有点的位置', 'Solve all point positions from constraints')" @click="solve"><Icon :name="busy === 'solve' ? 'refresh' : 'target'" :size="13" :class="{ spin: busy === 'solve' }" />{{ tr('求解约束', 'Solve Constraints') }}</button>
       </h4>
-      <div v-if="loading" class="st-empty"><span class="dots">正在读取草图…</span></div>
+      <div v-if="loading" class="st-empty"><span class="dots">{{ tr('正在读取草图…', 'Loading sketch…') }}</span></div>
       <template v-else>
         <div class="st-form sp-plane">
           <div class="st-field">
-            <label>草图平面</label>
+            <label>{{ tr('草图平面', 'Sketch Plane') }}</label>
             <select v-model="plane" class="select">
-              <option value="XY">XY 平面（俯视，法向 +Z）</option>
-              <option value="XZ">XZ 平面（前视，画布纵轴 = Z）</option>
-              <option value="YZ">YZ 平面（侧视，画布横轴 = Y，纵轴 = Z）</option>
+              <option value="XY">{{ tr('XY 平面（俯视，法向 +Z）', 'XY plane (top view, normal +Z)') }}</option>
+              <option value="XZ">{{ tr('XZ 平面（前视，画布纵轴 = Z）', 'XZ plane (front view, canvas Y = Z)') }}</option>
+              <option value="YZ">{{ tr('YZ 平面（侧视，画布横轴 = Y，纵轴 = Z）', 'YZ plane (side view, canvas X = Y, Y = Z)') }}</option>
             </select>
           </div>
           <div class="st-field">
-            <label>平面偏移 mm</label>
+            <label>{{ tr('平面偏移 mm', 'Plane offset mm') }}</label>
             <input v-model="offset" class="input" type="number" step="any" placeholder="0" />
           </div>
         </div>
         <SketchCanvas :sketch="sketch" @change="solveInfo = null" />
       </template>
       <div v-if="solveInfo" :class="solveInfo.ok ? 'st-ok' : 'st-err'">
-        <template v-if="solveInfo.ok">约束已收敛：最大残差 {{ fmtNum(solveInfo.max_residual, 6) }}，迭代 {{ solveInfo.iterations }} 次</template>
-        <template v-else>约束未收敛：{{ solveInfo.error || '请检查约束是否冲突或过约束' }}（残差 {{ fmtNum(solveInfo.max_residual, 4) }}）</template>
+        <template v-if="solveInfo.ok">{{ tr(`约束已收敛：最大残差 ${fmtNum(solveInfo.max_residual, 6)}，迭代 ${solveInfo.iterations} 次`, `Converged: max residual ${fmtNum(solveInfo.max_residual, 6)}, ${solveInfo.iterations} iterations`) }}</template>
+        <template v-else>{{ tr(`约束未收敛：${solveInfo.error || '请检查约束是否冲突或过约束'}（残差 ${fmtNum(solveInfo.max_residual, 4)}）`, `Not converged: ${solveInfo.error || 'check for conflicting or redundant constraints'} (residual ${fmtNum(solveInfo.max_residual, 4)})`) }}</template>
       </div>
     </div>
 
     <div class="st-sec">
-      <h4><Icon name="lock" :size="15" />约束 <span class="st-pill">{{ sketch.constraints.length }} 条</span></h4>
-      <div v-if="!sketch.constraints.length" class="st-empty">还没有约束。自由拖动点后，用下面的约束固定尺寸与关系。</div>
+      <h4><Icon name="lock" :size="15" />{{ tr('约束', 'Constraints') }} <span class="st-pill">{{ tr(`${sketch.constraints.length} 条`, `${sketch.constraints.length} constraints`) }}</span></h4>
+      <div v-if="!sketch.constraints.length" class="st-empty">{{ tr('还没有约束。自由拖动点后，用下面的约束固定尺寸与关系。', 'No constraints yet. Drag points freely, then use the constraints below to lock dimensions and relationships.') }}</div>
       <div v-else class="sp-cons">
         <div v-for="(c, i) in sketch.constraints" :key="i" class="sp-con">
           <span class="st-pill">{{ c.type }}</span>
           <span class="mono ellipsis">{{ cLabel(c) }}</span>
           <span class="grow"></span>
-          <button class="btn btn-sm btn-icon btn-ghost" title="删除约束" @click="removeConstraint(i)"><Icon name="close" :size="12" /></button>
+          <button class="btn btn-sm btn-icon btn-ghost" :title="tr('删除约束', 'Delete constraint')" @click="removeConstraint(i)"><Icon name="close" :size="12" /></button>
         </div>
       </div>
       <div class="st-card sp-add">
         <div class="st-form">
           <div class="st-field">
-            <label>约束类型</label>
+            <label>{{ tr('约束类型', 'Constraint Type') }}</label>
             <select v-model="cf.type" class="select">
               <option v-for="t in CTYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
             </select>
           </div>
           <div v-if="['horizontal', 'vertical', 'fix_entity', 'distance_line'].includes(cf.type)" class="st-field">
-            <label>直线</label>
+            <label>{{ tr('直线', 'Line') }}</label>
             <select v-model="cf.e" class="select">
-              <option value="">选择直线…</option>
+              <option value="">{{ tr('选择直线…', 'Select line…') }}</option>
               <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
             </select>
           </div>
           <div v-if="['parallel', 'perpendicular', 'angle'].includes(cf.type)" class="st-field">
-            <label>直线 1</label>
+            <label>{{ tr('直线 1', 'Line 1') }}</label>
             <select v-model="cf.e1" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
             </select>
           </div>
           <div v-if="['parallel', 'perpendicular', 'angle'].includes(cf.type)" class="st-field">
-            <label>直线 2</label>
+            <label>{{ tr('直线 2', 'Line 2') }}</label>
             <select v-model="cf.e2" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in lineEnts" :key="e.id" :value="e.id">{{ e.id }} ({{ e.p1 }}–{{ e.p2 }})</option>
             </select>
           </div>
           <div v-if="needAny(cf.type)" class="st-field">
-            <label>图元 1</label>
+            <label>{{ tr('图元 1', 'Entity 1') }}</label>
             <select v-model="cf.e1" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
           <div v-if="needAny(cf.type)" class="st-field">
-            <label>图元 2</label>
+            <label>{{ tr('图元 2', 'Entity 2') }}</label>
             <select v-model="cf.e2" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in ents" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
           <div v-if="cf.type === 'radius'" class="st-field">
-            <label>圆 / 圆弧</label>
+            <label>{{ tr('圆 / 圆弧', 'Circle / Arc') }}</label>
             <select v-model="cf.e" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="e in roundEnts" :key="e.id" :value="e.id">{{ e.id }} · {{ e.type }}</option>
             </select>
           </div>
           <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
-            <label>点 1</label>
+            <label>{{ tr('点 1', 'Point 1') }}</label>
             <select v-model="cf.p1" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
           <div v-if="['coincident', 'distance_pts'].includes(cf.type)" class="st-field">
-            <label>点 2</label>
+            <label>{{ tr('点 2', 'Point 2') }}</label>
             <select v-model="cf.p2" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
           <div v-if="cf.type === 'fix_point'" class="st-field">
-            <label>固定点</label>
+            <label>{{ tr('固定点', 'Fix Point') }}</label>
             <select v-model="cf.p" class="select">
-              <option value="">选择…</option>
+              <option value="">{{ tr('选择…', 'Select…') }}</option>
               <option v-for="p in pts" :key="p.id" :value="p.id">{{ p.id }} @ ({{ fmtNum(p.x, 1) }}, {{ fmtNum(p.y, 1) }})</option>
             </select>
           </div>
           <div v-if="['distance_line', 'distance_pts', 'radius', 'angle'].includes(cf.type)" class="st-field">
-            <label>{{ cf.type === 'angle' ? '角度（度）' : '数值 mm' }}</label>
-            <input v-model="cf.value" class="input" type="number" step="any" :placeholder="cf.type === 'angle' ? '90' : '留空取当前值'" />
+            <label>{{ cf.type === 'angle' ? tr('角度（度）', 'Angle (deg)') : tr('数值 mm', 'Value mm') }}</label>
+            <input v-model="cf.value" class="input" type="number" step="any" :placeholder="cf.type === 'angle' ? '90' : tr('留空取当前值', 'Blank = current value')" />
           </div>
         </div>
         <div class="st-actions">
-          <button class="btn btn-primary btn-sm" @click="addConstraint"><Icon name="plus" :size="13" />添加约束</button>
-          <span class="st-note" style="margin: 0">水平/竖直只用于直线；固定点会锁定当前坐标。</span>
+          <button class="btn btn-primary btn-sm" @click="addConstraint"><Icon name="plus" :size="13" />{{ tr('添加约束', 'Add Constraint') }}</button>
+          <span class="st-note" style="margin: 0">{{ tr('水平/竖直只用于直线；固定点会锁定当前坐标。', 'Horizontal/Vertical apply to lines only; fixed points lock their current coordinates.') }}</span>
         </div>
       </div>
     </div>
 
     <div class="st-sec">
-      <h4><Icon name="cube" :size="15" />生成 3D 实体</h4>
+      <h4><Icon name="cube" :size="15" />{{ tr('生成 3D 实体', 'Generate 3D Solid') }}</h4>
       <div class="st-form">
         <div class="st-field">
-          <label>造型方式</label>
+          <label>{{ tr('造型方式', 'Feature Type') }}</label>
           <select v-model="feature" class="select">
             <option v-for="f in FEATURES" :key="f.value" :value="f.value">{{ f.label }}</option>
           </select>
         </div>
         <div class="st-field">
-          <label>布尔方式</label>
+          <label>{{ tr('布尔方式', 'Boolean Operation') }}</label>
           <select v-model="combine" class="select">
-            <option value="new">新建模型（替换当前脚本）</option>
-            <option value="add">加材料（合并到当前模型）</option>
-            <option value="cut">减材料（从当前模型切除）</option>
-            <option value="intersect">相交（保留交集）</option>
+            <option value="new">{{ tr('新建模型（替换当前脚本）', 'New model (replace current script)') }}</option>
+            <option value="add">{{ tr('加材料（合并到当前模型）', 'Add material (merge into current model)') }}</option>
+            <option value="cut">{{ tr('减材料（从当前模型切除）', 'Cut material (subtract from current model)') }}</option>
+            <option value="intersect">{{ tr('相交（保留交集）', 'Intersect (keep common volume)') }}</option>
           </select>
         </div>
         <template v-if="feature === 'extrude'">
-          <div class="st-field"><label>拉伸高度 mm</label><input v-model="height" class="input" type="number" step="any" /></div>
-          <div class="st-field"><label>拔模斜度 °（0 为无）</label><input v-model="taper" class="input" type="number" step="any" /></div>
+          <div class="st-field"><label>{{ tr('拉伸高度 mm', 'Extrude height mm') }}</label><input v-model="height" class="input" type="number" step="any" /></div>
+          <div class="st-field"><label>{{ tr('拔模斜度 °（0 为无）', 'Draft angle ° (0 = none)') }}</label><input v-model="taper" class="input" type="number" step="any" /></div>
           <div class="st-field">
-            <label>拉伸方向</label>
+            <label>{{ tr('拉伸方向', 'Extrude direction') }}</label>
             <select v-model="direction" class="select">
-              <option value="one">正向（沿平面法向）</option>
-              <option value="reverse">反向</option>
-              <option value="both">两侧对称</option>
+              <option value="one">{{ tr('正向（沿平面法向）', 'Forward (along plane normal)') }}</option>
+              <option value="reverse">{{ tr('反向', 'Reverse') }}</option>
+              <option value="both">{{ tr('两侧对称', 'Symmetric both sides') }}</option>
             </select>
           </div>
         </template>
         <template v-else-if="feature === 'revolve'">
-          <div class="st-field"><label>旋转角度 °</label><input v-model="angle" class="input" type="number" step="any" /></div>
+          <div class="st-field"><label>{{ tr('旋转角度 °', 'Revolve angle °') }}</label><input v-model="angle" class="input" type="number" step="any" /></div>
           <div class="st-field">
-            <label>旋转轴</label>
-            <select v-model="axis" class="select"><option value="X">X 轴</option><option value="Y">Y 轴</option></select>
+            <label>{{ tr('旋转轴', 'Revolve axis') }}</label>
+            <select v-model="axis" class="select"><option value="X">{{ tr('X 轴', 'X axis') }}</option><option value="Y">{{ tr('Y 轴', 'Y axis') }}</option></select>
           </div>
         </template>
         <template v-else-if="feature === 'loft'">
           <div class="st-field">
-            <label>过渡方式</label>
+            <label>{{ tr('过渡方式', 'Transition type') }}</label>
             <select v-model="loftRuled" class="select">
-              <option value="no">平滑过渡（光顺曲面）</option>
-              <option value="yes">直纹过渡（直线连接对应轮廓）</option>
+              <option value="no">{{ tr('平滑过渡（光顺曲面）', 'Smooth (fair surface)') }}</option>
+              <option value="yes">{{ tr('直纹过渡（直线连接对应轮廓）', 'Ruled (straight lines between matched profiles)') }}</option>
             </select>
           </div>
         </template>
         <template v-else>
           <div class="st-field">
-            <label>扫掠路径</label>
+            <label>{{ tr('扫掠路径', 'Sweep path') }}</label>
             <select v-model="path" class="select">
-              <option value="line">直线（沿 Z 轴）</option>
-              <option value="helix">螺旋线（弹簧）</option>
-              <option value="circle">圆环</option>
-              <option value="custom">自定义引导线（在下方画布绘制）</option>
+              <option value="line">{{ tr('直线（沿 Z 轴）', 'Line (along Z axis)') }}</option>
+              <option value="helix">{{ tr('螺旋线（弹簧）', 'Helix (spring)') }}</option>
+              <option value="circle">{{ tr('圆环', 'Circle (ring)') }}</option>
+              <option value="custom">{{ tr('自定义引导线（在下方画布绘制）', 'Custom guide curve (draw on canvas below)') }}</option>
             </select>
           </div>
           <template v-if="path !== 'custom'">
-            <div class="st-field"><label>路径长度 mm</label><input v-model="pathLen" class="input" type="number" step="any" /></div>
+            <div class="st-field"><label>{{ tr('路径长度 mm', 'Path length mm') }}</label><input v-model="pathLen" class="input" type="number" step="any" /></div>
             <template v-if="path === 'helix'">
-              <div class="st-field"><label>螺距 mm</label><input v-model="pitch" class="input" type="number" step="any" /></div>
-              <div class="st-field"><label>螺旋直径 mm</label><input v-model="diameter" class="input" type="number" step="any" /></div>
+              <div class="st-field"><label>{{ tr('螺距 mm', 'Pitch mm') }}</label><input v-model="pitch" class="input" type="number" step="any" /></div>
+              <div class="st-field"><label>{{ tr('螺旋直径 mm', 'Helix diameter mm') }}</label><input v-model="diameter" class="input" type="number" step="any" /></div>
             </template>
-            <div v-if="path === 'circle'" class="st-field"><label>路径圆半径 mm</label><input v-model="radius" class="input" type="number" step="any" /></div>
+            <div v-if="path === 'circle'" class="st-field"><label>{{ tr('路径圆半径 mm', 'Path circle radius mm') }}</label><input v-model="radius" class="input" type="number" step="any" /></div>
           </template>
         </template>
-        <div class="st-field wide"><label>版本说明（可选）</label><input v-model="note" class="input" placeholder="例如：草图拉伸外壳" /></div>
+        <div class="st-field wide"><label>{{ tr('版本说明（可选）', 'Version note (optional)') }}</label><input v-model="note" class="input" :placeholder="tr('例如：草图拉伸外壳', 'e.g. Sketch-extruded housing')" /></div>
       </div>
       <template v-if="feature === 'sweep' && path === 'custom'">
         <div class="sp-path">
           <div class="sp-path-head">
-            <Icon name="ruler" :size="13" />扫掠引导线（画布横轴 = X，纵轴 = Z）
+            <Icon name="ruler" :size="13" />{{ tr('扫掠引导线（画布横轴 = X，纵轴 = Z）', 'Sweep guide curve (canvas X = X, Y = Z)') }}
             <span class="grow"></span>
-            <button class="btn btn-sm" title="清空引导线" @click="pathSketch = { points: [], entities: [], constraints: [] }; onPathChange()"><Icon name="trash" :size="12" />清空</button>
+            <button class="btn btn-sm" :title="tr('清空引导线', 'Clear guide curve')" @click="pathSketch = { points: [], entities: [], constraints: [] }; onPathChange()"><Icon name="trash" :size="12" />{{ tr('清空', 'Clear') }}</button>
           </div>
           <SketchCanvas :sketch="pathSketch" compact path-mode @change="onPathChange" />
-          <p class="st-note">引导线应从原点 (0, 0) 出发沿 +Z（画布向上）延伸，支持连续直线与圆弧（右键结束连线），可点「适应窗口」看全貌。扫掠时截面（上方草图）会自动放到引导线起点并垂直于起点切线方向，不受草图平面/偏移影响；直线/螺旋/圆路径同理自动对齐。</p>
+          <p class="st-note">{{ tr('引导线应从原点 (0, 0) 出发沿 +Z（画布向上）延伸，支持连续直线与圆弧（右键结束连线），可点「适应窗口」看全貌。扫掠时截面（上方草图）会自动放到引导线起点并垂直于起点切线方向，不受草图平面/偏移影响；直线/螺旋/圆路径同理自动对齐。', 'The guide curve should start at the origin (0, 0) and extend along +Z (canvas up); connected lines and arcs are supported (right-click to end the chain). Use Fit View to see the whole curve. When sweeping, the profile (sketch above) is placed at the guide start and oriented perpendicular to the start tangent, regardless of sketch plane/offset; line/helix/circle paths align the same way.') }}</p>
         </div>
       </template>
       <template v-if="feature === 'loft'">
         <div class="sp-path">
           <div class="sp-path-head">
-            <Icon name="layers" :size="13" />放样截面（至少 2 个：主草图 + 额外截面）
+            <Icon name="layers" :size="13" />{{ tr('放样截面（至少 2 个：主草图 + 额外截面）', 'Loft sections (at least 2: main sketch + extra sections)') }}
             <span class="grow"></span>
-            <button class="btn btn-sm" title="添加一个截面（复制当前截面，偏移 +20mm）" @click="addLoftSection"><Icon name="plus" :size="12" />添加截面</button>
+            <button class="btn btn-sm" :title="tr('添加一个截面（复制当前截面，偏移 +20mm）', 'Add a section (copy current section, offset +20 mm)')" @click="addLoftSection"><Icon name="plus" :size="12" />{{ tr('添加截面', 'Add Section') }}</button>
           </div>
           <div class="st-form">
             <div class="st-field">
-              <label>当前编辑截面</label>
+              <label>{{ tr('当前编辑截面', 'Section being edited') }}</label>
               <select v-model.number="activeSec" class="select">
-                <option :value="0">截面 1（主草图，偏移 {{ offset }} mm）</option>
-                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">截面 {{ i + 2 }}（偏移 {{ s.offset ?? 0 }} mm）</option>
+                <option :value="0">{{ tr(`截面 1（主草图，偏移 ${offset} mm）`, `Section 1 (main sketch, offset ${offset} mm)`) }}</option>
+                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">{{ tr(`截面 ${i + 2}（偏移 ${s.offset ?? 0} mm）`, `Section ${i + 2} (offset ${s.offset ?? 0} mm)`) }}</option>
               </select>
             </div>
             <div class="st-field">
-              <label>本截面平面偏移 mm（沿平面法向）</label>
+              <label>{{ tr('本截面平面偏移 mm（沿平面法向）', 'Section plane offset mm (along plane normal)') }}</label>
               <input v-model="activeOffset" class="input" type="number" step="any" />
             </div>
             <template v-if="activeSec > 0">
               <div class="st-field">
-                <label>截面操作</label>
+                <label>{{ tr('截面操作', 'Section actions') }}</label>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                  <button class="btn btn-sm" title="用主草图的图形覆盖当前截面（保留当前偏移）" @click="copyMainToSection"><Icon name="copy" :size="12" />复制主草图</button>
-                  <button class="btn btn-sm" title="删除当前截面" @click="removeLoftSection"><Icon name="trash" :size="12" />删除截面</button>
+                  <button class="btn btn-sm" :title="tr('用主草图的图形覆盖当前截面（保留当前偏移）', 'Overwrite current section with main sketch geometry (keep current offset)')" @click="copyMainToSection"><Icon name="copy" :size="12" />{{ tr('复制主草图', 'Copy Main Sketch') }}</button>
+                  <button class="btn btn-sm" :title="tr('删除当前截面', 'Delete current section')" @click="removeLoftSection"><Icon name="trash" :size="12" />{{ tr('删除截面', 'Delete Section') }}</button>
                 </div>
               </div>
             </template>
           </div>
           <SketchCanvas :sketch="activeSketch" compact @change="onLoftEdit" />
-          <p class="st-note">放样/混合：依次连接各截面轮廓生成过渡实体（对应 UG 的通过曲线组 / 边界混合 / 放样）。截面 1 使用上方主草图，额外截面可单独绘制并设置平面偏移（XY 平面偏移即 Z 高度，XZ 偏移即 Y，YZ 偏移即 X）；各截面需为闭合线框或圆，按偏移从小到大依次排列，带孔截面需保持各截面孔数一致（如矩形带孔 → 矩形带孔）。可在上方切换「当前编辑截面」分别修改每个截面。</p>
+          <p class="st-note">{{ tr('放样/混合：依次连接各截面轮廓生成过渡实体（对应 UG 的通过曲线组 / 边界混合 / 放样）。截面 1 使用上方主草图，额外截面可单独绘制并设置平面偏移（XY 平面偏移即 Z 高度，XZ 偏移即 Y，YZ 偏移即 X）；各截面需为闭合线框或圆，按偏移从小到大依次排列，带孔截面需保持各截面孔数一致（如矩形带孔 → 矩形带孔）。可在上方切换「当前编辑截面」分别修改每个截面。', 'Loft/blend: connect the section profiles in order to create a transitional solid (equivalent to UG Through Curves / Boundary Blend / Loft). Section 1 uses the main sketch above; extra sections can be drawn independently and given a plane offset (XY offset = Z height, XZ offset = Y, YZ offset = X). Each section must be a closed profile or circle, ordered by increasing offset; sections with holes must keep the same number of holes (e.g. rectangle with hole → rectangle with hole). Switch the "Section being edited" above to modify each section.') }}</p>
         </div>
       </template>
       <template v-else-if="feature === 'sweep'">
         <div class="sp-path">
           <div class="sp-path-head">
-            <Icon name="layers" :size="13" />扫掠截面（主草图位于路径起点，可添加额外截面实现沿路径缩放 / 过渡）
+            <Icon name="layers" :size="13" />{{ tr('扫掠截面（主草图位于路径起点，可添加额外截面实现沿路径缩放 / 过渡）', 'Sweep sections (main sketch at path start; add extra sections for scaling/transition along the path)') }}
             <span class="grow"></span>
-            <button class="btn btn-sm" title="添加一个截面（复制当前截面，路径位置 t +0.5）" @click="addLoftSection"><Icon name="plus" :size="12" />添加截面</button>
+            <button class="btn btn-sm" :title="tr('添加一个截面（复制当前截面，路径位置 t +0.5）', 'Add a section (copy current section, path position t +0.5)')" @click="addLoftSection"><Icon name="plus" :size="12" />{{ tr('添加截面', 'Add Section') }}</button>
           </div>
           <div class="st-form">
             <div class="st-field">
-              <label>当前编辑截面</label>
+              <label>{{ tr('当前编辑截面', 'Section being edited') }}</label>
               <select v-model.number="activeSec" class="select">
-                <option :value="0">截面 1（主草图，路径起点 t = 0）</option>
-                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">截面 {{ i + 2 }}（t = {{ s.t ?? defaultT(i) }}）</option>
+                <option :value="0">{{ tr('截面 1（主草图，路径起点 t = 0）', 'Section 1 (main sketch, path start t = 0)') }}</option>
+                <option v-for="(s, i) in loftSections" :key="i" :value="i + 1">{{ tr(`截面 ${i + 2}（t = ${s.t ?? defaultT(i)}）`, `Section ${i + 2} (t = ${s.t ?? defaultT(i)})`) }}</option>
               </select>
             </div>
             <template v-if="activeSec > 0">
               <div class="st-field">
-                <label>路径位置 t（0~1，沿引导线长度，需递增）</label>
+                <label>{{ tr('路径位置 t（0~1，沿引导线长度，需递增）', 'Path position t (0–1, along guide curve length, must increase)') }}</label>
                 <input v-model="activeT" class="input" type="number" step="0.05" min="0" max="1" />
               </div>
               <div class="st-field">
-                <label>截面操作</label>
+                <label>{{ tr('截面操作', 'Section actions') }}</label>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                  <button class="btn btn-sm" title="用主草图的图形覆盖当前截面（保留路径位置 t）" @click="copyMainToSection"><Icon name="copy" :size="12" />复制主草图</button>
-                  <button class="btn btn-sm" title="删除当前截面" @click="removeLoftSection"><Icon name="trash" :size="12" />删除截面</button>
+                  <button class="btn btn-sm" :title="tr('用主草图的图形覆盖当前截面（保留路径位置 t）', 'Overwrite current section with main sketch geometry (keep path position t)')" @click="copyMainToSection"><Icon name="copy" :size="12" />{{ tr('复制主草图', 'Copy Main Sketch') }}</button>
+                  <button class="btn btn-sm" :title="tr('删除当前截面', 'Delete current section')" @click="removeLoftSection"><Icon name="trash" :size="12" />{{ tr('删除截面', 'Delete Section') }}</button>
                 </div>
               </div>
             </template>
           </div>
           <SketchCanvas :sketch="activeSketch" compact @change="onLoftEdit" />
-          <p class="st-note">多截面扫掠：沿引导线依次放置各截面生成带缩放 / 锥度过渡的实体（对应 UG 的沿导引线扫掠）。截面 1 为主草图（位于引导线起点并垂直于切线），额外截面按路径位置 t（0~1，沿引导线长度比例）自动对齐到引导线对应位置并旋转到切线方向；各截面需为闭合线框或圆，纯圆同心/内含的圆自动作为内孔形成空心截面。不添加额外截面时为等截面扫掠。</p>
+          <p class="st-note">{{ tr('多截面扫掠：沿引导线依次放置各截面生成带缩放 / 锥度过渡的实体（对应 UG 的沿导引线扫掠）。截面 1 为主草图（位于引导线起点并垂直于切线），额外截面按路径位置 t（0~1，沿引导线长度比例）自动对齐到引导线对应位置并旋转到切线方向；各截面需为闭合线框或圆，纯圆同心/内含的圆自动作为内孔形成空心截面。不添加额外截面时为等截面扫掠。', 'Multi-section sweep: place sections along the guide curve to create a solid with scaling/taper transitions (equivalent to UG Sweep Along Guide). Section 1 is the main sketch (at the guide start, perpendicular to the tangent); extra sections are aligned along the guide at path position t (0–1, fraction of guide length) and rotated to the tangent direction. Each section must be a closed profile or circle; concentric/nested circles automatically become inner holes to form a hollow section. With no extra sections, the sweep has a constant section.') }}</p>
         </div>
       </template>
       <div class="st-actions">
         <button class="btn btn-primary" :disabled="!!busy" @click="build(true)">
-          <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />预览
+          <Icon :name="busy === 'pv' ? 'refresh' : 'eye'" :size="14" :class="{ spin: busy === 'pv' }" />{{ tr('预览', 'Preview') }}
         </button>
         <button class="btn" :disabled="!!busy" @click="build(false)">
-          <Icon :name="busy === 'ap' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'ap' }" />生成到当前项目
+          <Icon :name="busy === 'ap' ? 'refresh' : 'check'" :size="14" :class="{ spin: busy === 'ap' }" />{{ tr('生成到当前项目', 'Generate to Current Project') }}
         </button>
       </div>
-      <p class="st-note">生成前会自动先求解约束；若约束冲突或未收敛，后端会返回具体原因。选择「加材料 / 减材料 / 相交」会把本次特征追加到当前项目脚本末尾（需要当前脚本为 result 建模格式）；「另存为新项目」始终新建模型。</p>
+      <p class="st-note">{{ tr('生成前会自动先求解约束；若约束冲突或未收敛，后端会返回具体原因。选择「加材料 / 减材料 / 相交」会把本次特征追加到当前项目脚本末尾（需要当前脚本为 result 建模格式）；「另存为新项目」始终新建模型。', 'Constraints are solved automatically before generation; if they conflict or fail to converge, the backend returns the specific reason. Choosing "Add / Cut / Intersect" appends this feature to the end of the current project script (the current script must use the result modeling format); "Save as new project" always creates a new model.') }}</p>
     </div>
 
     <div class="st-sec">
-      <h4><Icon name="plus" :size="15" />用草图另存为新项目</h4>
+      <h4><Icon name="plus" :size="15" />{{ tr('用草图另存为新项目', 'Save Sketch as New Project') }}</h4>
       <div class="st-form">
-        <div class="st-field"><label>新项目名称</label><input v-model="newName" class="input" placeholder="例如：草图支架" /></div>
+        <div class="st-field"><label>{{ tr('新项目名称', 'New project name') }}</label><input v-model="newName" class="input" :placeholder="tr('例如：草图支架', 'e.g. Sketch bracket')" /></div>
         <div class="st-field">
-          <label>分类</label>
+          <label>{{ tr('分类', 'Category') }}</label>
           <select v-model="newCategory" class="select">
-            <option value="mechanical">机械零件</option>
-            <option value="plastic">塑胶外壳</option>
-            <option value="sheet">钣金</option>
-            <option value="pcb">电子 / PCB</option>
-            <option value="general">通用</option>
+            <option value="mechanical">{{ tr('机械零件', 'Mechanical parts') }}</option>
+            <option value="plastic">{{ tr('塑胶外壳', 'Plastic housing') }}</option>
+            <option value="sheet">{{ tr('钣金', 'Sheet metal') }}</option>
+            <option value="pcb">{{ tr('电子 / PCB', 'Electronics / PCB') }}</option>
+            <option value="general">{{ tr('通用', 'General') }}</option>
           </select>
         </div>
       </div>
       <div class="st-actions">
         <button class="btn" :disabled="!!busy" @click="saveAsProject">
-          <Icon :name="busy === 'new' ? 'refresh' : 'plus'" :size="14" :class="{ spin: busy === 'new' }" />创建新项目
+          <Icon :name="busy === 'new' ? 'refresh' : 'plus'" :size="14" :class="{ spin: busy === 'new' }" />{{ tr('创建新项目', 'Create New Project') }}
         </button>
       </div>
     </div>

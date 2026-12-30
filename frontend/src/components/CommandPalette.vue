@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, getToken, type ProjectSummary } from '../api'
 import { THEMES, applyTheme, themeState } from '../themes'
+import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
@@ -17,6 +18,7 @@ interface Item {
   icon: string
   label: string
   hint?: string
+  keywords?: string
   swatch?: string[]
   run: () => void
 }
@@ -35,14 +37,15 @@ function go(path: string) {
 
 const items = computed<Item[]>(() => {
   const list: Item[] = []
-  list.push({ id: 'nav-home', group: '页面', icon: 'home', label: '项目中心', hint: '所有项目', run: () => go('/') })
-  list.push({ id: 'nav-tpl', group: '页面', icon: 'template', label: '模板库', hint: '标准件 / 行业模板', run: () => go('/templates') })
+  list.push({ id: 'nav-home', group: tr('页面', 'Pages'), icon: 'home', label: tr('项目中心', 'Project Hub'), hint: tr('所有项目', 'All projects'), keywords: '项目中心 所有项目 首页 项目 project hub all projects home', run: () => go('/') })
+  list.push({ id: 'nav-tpl', group: tr('页面', 'Pages'), icon: 'template', label: tr('模板库', 'Template Library'), hint: tr('标准件 / 行业模板', 'Standard parts / industry templates'), keywords: '模板库 模板 标准件 行业模板 template library templates standard parts', run: () => go('/templates') })
   list.push({
     id: 'new-proj',
-    group: '操作',
+    group: tr('操作', 'Actions'),
     icon: 'plus',
-    label: '新建项目',
-    hint: '打开新建对话框',
+    label: tr('新建项目', 'New Project'),
+    hint: tr('打开新建对话框', 'Open the new project dialog'),
+    keywords: '新建项目 新建 操作 new project create action',
     run: () => {
       emit('close')
       router.push({ path: '/', query: { new: '1' } })
@@ -51,14 +54,15 @@ const items = computed<Item[]>(() => {
   for (const t of THEMES) {
     list.push({
       id: 'theme-' + t.key,
-      group: '主题',
+      group: tr('主题', 'Themes'),
       icon: 'palette',
-      label: '切换主题 · ' + t.name,
-      hint: themeState.key === t.key ? '当前' : t.desc,
+      label: tr('切换主题 · ' + t.name, 'Switch theme · ' + t.nameEn),
+      hint: themeState.key === t.key ? tr('当前', 'Current') : tr(t.desc, t.descEn),
+      keywords: '主题 切换主题 当前 theme switch ' + t.name + ' ' + t.nameEn + ' ' + t.descEn,
       swatch: t.colors,
       run: () => {
         applyTheme(t.key)
-        toast('已切换主题：' + t.name, 'ok')
+        toast(tr('已切换主题：' + t.name, 'Theme switched: ' + t.nameEn), 'ok')
         emit('close')
       },
     })
@@ -66,10 +70,11 @@ const items = computed<Item[]>(() => {
   for (const p of projects.value) {
     list.push({
       id: 'proj-' + p.id,
-      group: '项目',
+      group: tr('项目', 'Projects'),
       icon: p.category_icon || 'box',
       label: p.name,
       hint: `${p.category_name} · v${p.current_version}`,
+      keywords: `${p.name} ${p.category_name || ''} 项目 project`,
       run: () => go('/p/' + p.id),
     })
   }
@@ -82,7 +87,8 @@ const items = computed<Item[]>(() => {
     if (l.startsWith(kw)) return 1
     if (l.includes(kw)) return 2
     if (h.includes(kw)) return 3
-    if (it.id.toLowerCase().includes(kw)) return 4
+    if ((it.keywords || '').toLowerCase().includes(kw)) return 4
+    if (it.id.toLowerCase().includes(kw)) return 5
     return -1
   }
   return list
@@ -164,14 +170,14 @@ function doLogout() {
 <template>
   <teleport to="body">
     <div class="cp-mask" @mousedown.self="emit('close')">
-      <div class="cp card glow-frame" role="dialog" aria-label="命令面板">
+      <div class="cp card glow-frame" role="dialog" :aria-label="tr('命令面板', 'Command Palette')">
         <div class="cp-head">
           <Icon name="key" :size="17" />
           <input
             ref="inputEl"
             v-model="q"
             class="cp-input"
-            placeholder="搜索命令、项目或主题…"
+            :placeholder="tr('搜索命令、项目或主题…', 'Search commands, projects, or themes…')"
             spellcheck="false"
             autocomplete="off"
             @input="onInput"
@@ -197,15 +203,15 @@ function doLogout() {
           </template>
           <div v-if="!items.length" class="empty" style="padding: 28px 16px">
             <Icon name="zoom" :size="22" />
-            <span>{{ projectsLoaded ? '没有匹配的命令' : '正在搜索…' }}</span>
+            <span>{{ projectsLoaded ? tr('没有匹配的命令', 'No matching commands') : tr('正在搜索…', 'Searching…') }}</span>
           </div>
         </div>
         <div class="cp-foot">
-          <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-          <span><kbd>Enter</kbd> 执行</span>
-          <span><kbd>Esc</kbd> 关闭</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> {{ tr('选择', 'Navigate') }}</span>
+          <span><kbd>Enter</kbd> {{ tr('执行', 'Run') }}</span>
+          <span><kbd>Esc</kbd> {{ tr('关闭', 'Close') }}</span>
           <span class="grow" />
-          <button class="cp-link" @click="doLogout"><Icon name="logout" :size="13" /> 退出登录</button>
+          <button class="cp-link" @click="doLogout"><Icon name="logout" :size="13" /> {{ tr('退出登录', 'Log Out') }}</button>
         </div>
       </div>
     </div>

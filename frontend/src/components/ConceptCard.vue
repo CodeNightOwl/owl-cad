@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { fmtNum, type Concept } from '../api'
+import { tr } from '../i18n'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ concept: Concept; confirming?: boolean; previewing?: boolean; disabled?: boolean }>()
@@ -12,9 +13,9 @@ const features = computed(() => Array.isArray(spec.value.features) ? spec.value.
 const notes = computed(() => Array.isArray(spec.value.notes) ? spec.value.notes.filter((n) => typeof n === 'string') : [])
 
 const statusText = computed(() => {
-  if (props.concept.status === 'pending') return '待确认'
-  if (props.concept.status === 'confirmed') return '已生成 v' + props.concept.version
-  return '已失效'
+  if (props.concept.status === 'pending') return tr('待确认', 'Pending')
+  if (props.concept.status === 'confirmed') return tr('已生成 v' + props.concept.version, 'Generated v' + props.concept.version)
+  return tr('已失效', 'Superseded')
 })
 const statusClass = computed(() => {
   if (props.concept.status === 'pending') return 'badge-warn'
@@ -35,7 +36,7 @@ function featLine(f: Record<string, unknown>): string {
   <div class="cc" :class="concept.status">
     <div class="cc-head">
       <span class="cc-icon"><Icon name="image" :size="16" /></span>
-      <b>外观方案</b>
+      <b>{{ tr('外观方案', 'Appearance Concept') }}</b>
       <span v-if="spec.product" class="cc-prod ellipsis">{{ spec.product }}</span>
       <span class="badge" :class="statusClass">{{ statusText }}</span>
     </div>
@@ -43,21 +44,21 @@ function featLine(f: Record<string, unknown>): string {
 
     <div class="cc-grid">
       <div class="cc-item">
-        <span>外形尺寸</span>
+        <span>{{ tr('外形尺寸', 'Overall Size') }}</span>
         <b>{{ fmtNum(overall.length) }} × {{ fmtNum(overall.width) }} × {{ fmtNum(overall.height) }} mm</b>
       </div>
-      <div class="cc-item"><span>壁厚 / 板厚</span><b>{{ spec.wall != null ? fmtNum(spec.wall) + ' mm' : '—' }}</b></div>
-      <div v-if="spec.material" class="cc-item"><span>材质</span><b>{{ spec.material }}</b></div>
-      <div v-if="spec.color" class="cc-item"><span>外观配色</span><b>{{ spec.color }}</b></div>
+      <div class="cc-item"><span>{{ tr('壁厚 / 板厚', 'Wall / Sheet Thickness') }}</span><b>{{ spec.wall != null ? fmtNum(spec.wall) + ' mm' : '—' }}</b></div>
+      <div v-if="spec.material" class="cc-item"><span>{{ tr('材质', 'Material') }}</span><b>{{ spec.material }}</b></div>
+      <div v-if="spec.color" class="cc-item"><span>{{ tr('外观配色', 'Color / Finish') }}</span><b>{{ spec.color }}</b></div>
     </div>
 
     <div v-if="spec.description" class="cc-desc">{{ spec.description }}</div>
 
     <div v-if="features.length" class="cc-sec">
-      <div class="cc-label">外观特征</div>
+      <div class="cc-label">{{ tr('外观特征', 'Appearance Features') }}</div>
       <div class="cc-feats">
         <span v-for="(f, i) in features" :key="i" class="badge">
-          <b>{{ f.name || ('特征 ' + (i + 1)) }}</b><em v-if="featLine(f)">{{ featLine(f) }}</em>
+          <b>{{ f.name || tr('特征 ' + (i + 1), 'Feature ' + (i + 1)) }}</b><em v-if="featLine(f)">{{ featLine(f) }}</em>
         </span>
       </div>
     </div>
@@ -68,13 +69,13 @@ function featLine(f: Record<string, unknown>): string {
 
     <div class="cc-actions">
       <button class="btn btn-sm" :disabled="disabled || !concept.stl_url || previewing" @click="emit('preview', concept)">
-        <Icon :name="previewing ? 'refresh' : 'eye'" :size="15" :class="{ spin: previewing }" />{{ previewing ? '加载外观模型…' : '预览外观模型' }}
+        <Icon :name="previewing ? 'refresh' : 'eye'" :size="15" :class="{ spin: previewing }" />{{ previewing ? tr('加载外观模型…', 'Loading concept model…') : tr('预览外观模型', 'Preview Concept Model') }}
       </button>
       <button v-if="concept.status === 'pending'" class="btn btn-sm btn-primary" :disabled="disabled || confirming" @click="emit('confirm', concept)">
         <Icon :name="confirming ? 'refresh' : 'check'" :size="15" :class="{ spin: confirming }" />
-        {{ confirming ? '正在生成结构模型…' : '确认方案，生成结构模型' }}
+        {{ confirming ? tr('正在生成结构模型…', 'Generating structural model…') : tr('确认方案，生成结构模型', 'Confirm & Generate Structural Model') }}
       </button>
-      <span v-else-if="concept.status === 'confirmed'" class="cc-done"><Icon name="check" :size="14" /> 已确认并生成版本 v{{ concept.version }}</span>
+      <span v-else-if="concept.status === 'confirmed'" class="cc-done"><Icon name="check" :size="14" /> {{ tr(`已确认并生成版本 v${concept.version}`, `Confirmed and generated version v${concept.version}`) }}</span>
     </div>
   </div>
 </template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { downloadFile, fmtNum, fmtTime, type VersionInfo } from '../api'
+import { tr } from '../i18n'
 import { toast } from '../toast'
 import Icon from './Icon.vue'
 
@@ -9,10 +10,10 @@ const emit = defineEmits<{ (e: 'restore', version: number): void; (e: 'compare',
 
 const dl = ref('')
 
-const SRC: Record<string, string> = {
-  default: '默认示例', template: '模板参数', chat: 'AI 对话', manual: '手动脚本', concept: '外观方案',
-  param: '参数调整', import: '导入备份', restore: '版本恢复',
-}
+const SRC = computed<Record<string, string>>(() => ({
+  default: tr('默认示例', 'Default sample'), template: tr('模板参数', 'Template params'), chat: tr('AI 对话', 'AI chat'), manual: tr('手动脚本', 'Manual script'), concept: tr('外观方案', 'Appearance concept'),
+  param: tr('参数调整', 'Param tweak'), import: tr('导入备份', 'Imported backup'), restore: tr('版本恢复', 'Version restore'),
+}))
 
 function srcCls(v: VersionInfo): string {
   if (v.source === 'param') return 'badge-brand'
@@ -36,7 +37,7 @@ async function download(v: VersionInfo, kind: 'stl' | 'step') {
     if (kind === 'stl' && v.stl_url) await downloadFile(v.stl_url, base + '.stl')
     if (kind === 'step' && v.step_url) await downloadFile(v.step_url, base + '.step')
   } catch (e: any) {
-    toast(e?.message || '下载失败', 'error')
+    toast(e?.message || tr('下载失败', 'Download failed'), 'error')
   } finally {
     dl.value = ''
   }
@@ -45,33 +46,33 @@ async function download(v: VersionInfo, kind: 'stl' | 'step') {
 
 <template>
   <div class="vp">
-    <div class="vp-tip"><Icon name="history" :size="14" /><span>每次 AI 修改都会生成一个新版本，可随时恢复或下载历史版本。</span></div>
+    <div class="vp-tip"><Icon name="history" :size="14" /><span>{{ tr('每次 AI 修改都会生成一个新版本，可随时恢复或下载历史版本。', 'Each AI revision creates a new version; you can restore or download any historical version at any time.') }}</span></div>
     <div class="vp-list">
       <div v-for="v in [...versions].reverse()" :key="v.version" class="vitem" :class="{ cur: v.version === currentVersion }">
         <div class="vtop">
           <span class="vnum">v{{ v.version }}</span>
           <span class="badge" :class="srcCls(v)">{{ SRC[v.source] || v.source }}</span>
-          <span v-if="v.version === currentVersion" class="badge badge-ok"><Icon name="check" :size="12" />当前</span>
+          <span v-if="v.version === currentVersion" class="badge badge-ok"><Icon name="check" :size="12" />{{ tr('当前', 'Current') }}</span>
           <time class="muted">{{ fmtTime(v.created_at) }}</time>
         </div>
-        <div class="vnote">{{ v.note || '未命名版本' }}</div>
+        <div class="vnote">{{ v.note || tr('未命名版本', 'Untitled version') }}</div>
         <div class="vmeta">
           <span v-if="dims(v)"><Icon name="ruler" :size="12" />{{ dims(v) }} mm</span>
           <span v-if="v.meta?.volume"><Icon name="cube" :size="12" />{{ fmtNum((v.meta.volume || 0) / 1000, 2) }} cm³</span>
-          <span v-if="v.meta?.flat" class="badge badge-warn" style="height: 18px; font-size: 11px">含展开图</span>
+          <span v-if="v.meta?.flat" class="badge badge-warn" style="height: 18px; font-size: 11px">{{ tr('含展开图', 'Flat pattern included') }}</span>
         </div>
         <div class="vacts">
           <button class="btn btn-sm" :disabled="busy || v.version === currentVersion" @click="emit('restore', v.version)">
-            <Icon name="reset" :size="14" />{{ v.version === currentVersion ? '当前版本' : '恢复此版本' }}
+            <Icon name="reset" :size="14" />{{ v.version === currentVersion ? tr('当前版本', 'Current version') : tr('恢复此版本', 'Restore this version') }}
           </button>
-          <button v-if="v.files?.stl && v.stl_url" class="btn btn-sm btn-ghost" :disabled="dl === v.version + '-stl'" title="下载 STL" @click="download(v, 'stl')">
+          <button v-if="v.files?.stl && v.stl_url" class="btn btn-sm btn-ghost" :disabled="dl === v.version + '-stl'" :title="tr('下载 STL', 'Download STL')" @click="download(v, 'stl')">
             <Icon :name="dl === v.version + '-stl' ? 'refresh' : 'download'" :size="14" :class="{ spin: dl === v.version + '-stl' }" />STL
           </button>
-          <button v-if="v.files?.step && v.step_url" class="btn btn-sm btn-ghost" :disabled="dl === v.version + '-step'" title="下载 STEP" @click="download(v, 'step')">
+          <button v-if="v.files?.step && v.step_url" class="btn btn-sm btn-ghost" :disabled="dl === v.version + '-step'" :title="tr('下载 STEP', 'Download STEP')" @click="download(v, 'step')">
             <Icon :name="dl === v.version + '-step' ? 'refresh' : 'download'" :size="14" :class="{ spin: dl === v.version + '-step' }" />STEP
           </button>
-          <button class="btn btn-sm btn-ghost vcmp" :disabled="versions.length < 2" title="与当前版本对比尺寸 / 孔位 / 脚本差异" @click="emit('compare', v.version)">
-            <Icon name="compare" :size="14" />对比
+          <button class="btn btn-sm btn-ghost vcmp" :disabled="versions.length < 2" :title="tr('与当前版本对比尺寸 / 孔位 / 脚本差异', 'Compare dimensions / holes / script diff with the current version')" @click="emit('compare', v.version)">
+            <Icon name="compare" :size="14" />{{ tr('对比', 'Compare') }}
           </button>
         </div>
       </div>
